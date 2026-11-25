@@ -119,7 +119,8 @@ function cube_boundary_points(::Val{D}, p::Int, a::R) where {D,R}
 end
 
 # FFT of the circulant kernel table for offset `off` (units of w), lattice spacing h:
-# entry m ∈ [-(p-1), p-1]^D at wrapped index mod(m, 2p) + 1.
+# entry m ∈ [-(p-1), p-1]^D at wrapped index mod(m, 2p) + 1. Single-threaded transforms
+# (see SpectralWorkspace: FFTW's global thread default is not ours to rely on).
 function _kernel_tables(K, ::Val{D}, p::Int, h::R, off::SVector{D,R}, w::R) where {D,R}
     nc = ncomp(K, Val(D))
     n = 2p
@@ -135,7 +136,7 @@ function _kernel_tables(K, ::Val{D}, p::Int, h::R, off::SVector{D,R}, w::R) wher
             tabs[(a - 1) * nc + b][idx] = nc == 1 ? k : k[a, b]
         end
     end
-    return [vec(fft(t)) for t in tabs]
+    return [vec(FFTW.plan_fft(t; num_threads=1) * t) for t in tabs]
 end
 
 """
@@ -161,7 +162,7 @@ function apply!(out::AbstractVector{S}, op::SpectralM2L{R,D}, x::AbstractVector,
             for i in 1:N
                 σ̂[b][op.embed[i]] = _cpart(x[(b - 1) * N + i], k)
             end
-            fft!(σ̂[b])
+            FFTW.plan_fft!(σ̂[b]; num_threads=1) * σ̂[b]
         end
         for a in 1:nc
             fill!(û[a], 0)
@@ -169,7 +170,7 @@ function apply!(out::AbstractVector{S}, op::SpectralM2L{R,D}, x::AbstractVector,
                 i = (a - 1) * nc + b
                 û[a] .+= reshape(complex.(op.tr[i], op.ti[i]), dims) .* σ̂[b]
             end
-            ifft!(û[a])
+            FFTW.plan_ifft!(û[a]; num_threads=1) * û[a]
             copyto!(parts[k, a], vec(û[a]))
         end
     end
@@ -228,18 +229,22 @@ function SpectralWorkspace(::Type{R}, ::Val{D}, p::Int, ncp::Int, nboxes::Int, :
     # the plans transform one box (its ncp lattices), single-threaded and unaligned
     # so that they apply to every box's slab: the transforms of a level run box by
     # box in one thread region (FFTW's own threading spawns tasks for every
-    # transform, one region each, which cost 30 ms on a 96-core node)
+    # transform, one region each, which cost 30 ms on a 96-core node). Single-threaded
+    # explicitly: a plan without num_threads takes FFTW's global default, which other
+    # packages raise (FastTransforms' __init__ sets CPU_THREADS/2 for Float64, and FFTW.jl's
+    # set_num_threads(f, n) then copies that to Float32), and threaded single-precision
+    # plans run inside these thread regions crashed in FFTW's spawn_apply.
     flags = FFTW.ESTIMATE | FFTW.UNALIGNED
     if RP
         X = unsafe_wrap(Array{R,3}, Ptr{R}(pointer(Û)), (nlat, ncp, nboxes))
         Y = unsafe_wrap(Array{R,3}, Ptr{R}(pointer(Σ̂)), (nlat, ncp, nboxes))
         hdims = (n ÷ 2 + 1, ntuple(_ -> n, Val(D - 1))..., ncp, nboxes)
-        fwd = plan_rfft(_slab(reshape(X, ldims), 1), 1:D; flags=flags)
-        bwd = plan_brfft(_slab(reshape(Û, hdims), 1), n, 1:D; flags=flags)
+        fwd = plan_rfft(_slab(reshape(X, ldims), 1), 1:D; flags=flags, num_threads=1)
+        bwd = plan_brfft(_slab(reshape(Û, hdims), 1), n, 1:D; flags=flags, num_threads=1)
     else
         X = Y = Array{R,3}(undef, 0, 0, 0)
-        fwd = plan_fft!(_slab(reshape(Σ̂, ldims), 1), 1:D; flags=flags)
-        bwd = plan_bfft!(_slab(reshape(Û, ldims), 1), 1:D; flags=flags)
+        fwd = plan_fft!(_slab(reshape(Σ̂, ldims), 1), 1:D; flags=flags, num_threads=1)
+        bwd = plan_bfft!(_slab(reshape(Û, ldims), 1), 1:D; flags=flags, num_threads=1)
     end
     return SpectralWorkspace{R,D,RP,typeof(fwd),typeof(bwd)}(Σ̂, Û, Sb, Ub, X, Y, B, fwd, bwd)
 end
