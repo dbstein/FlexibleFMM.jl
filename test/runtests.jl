@@ -93,4 +93,10 @@ include("operator_checks.jl")
     @testset "device passes, harmonic methods" begin
         include("test_device_harmonics.jl")
     end
+    @testset "box code tables" begin
+        include("test_volume_tables.jl")
+    end
+    @testset "box code" begin
+        include("test_boxcode.jl")
+    end
 end

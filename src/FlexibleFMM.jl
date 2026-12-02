@@ -33,8 +33,11 @@ include("device.jl")
 include("device_lists.jl")
 include("tree/device_builder.jl")
 include("device_passes.jl")
+include("volume/quadrature.jl")
+include("volume/tables.jl")
+include("volume/boxcode.jl")
 
-export Laplace2D, Helmholtz2D, Yukawa2D, LaplaceDipoleTest, Stokeslet2D, pressure_kernel, homogeneity
+export Laplace2D, Helmholtz2D, Yukawa2D, LaplaceDipoleTest, Stokeslet2D, pressure_kernel, homogeneity, log_scaling
 export Laplace3D, Helmholtz3D, Yukawa3D, Stokeslet3D, fastmath, PreciseMath, FastMath
 export Dipole, Stresslet, Doublet, Rotlet, Potential, Velocity, Gradient, Pressure
 export source_field, target_field, gradient_s, gradient_t, hessian_t
@@ -45,5 +48,6 @@ export KernelIndependent, CubeKernelIndependent, SquareKernelIndependent, BlackB
 export FMM, FMMState, build_expansions, build_expansions!
 export evaluate, evaluate!, evaluate_at_sources, evaluate_at_sources!
 export DeviceEvaluator, device_state, DevicePlan, device_build_expansions!, device_matvec!, DeviceTree, device_tree
+export BoxCode, BoxWorkspace, box_nodes, volume_potential, volume_potential!
 
 end

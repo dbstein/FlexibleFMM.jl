@@ -357,6 +357,18 @@ or Bessel functions; `Laplace3D` and `Stokeslet3D` have degree -1).
 homogeneity(K) = nothing
 
 """
+    log_scaling(K)
+
+The constant `C` such that `K(λs, λt) = K(s, t) + C·log(λ)` for all `λ > 0`, or
+`nothing`: the scaling law of a 2D kernel with a logarithm (`-1/2π` for
+`Laplace2D`). With it the near-field tables of a box code are those of the unit
+box times `w²` plus a rank-one term, and the singular part of their integrands is
+integrated exactly (`docs/boxcode.md`).
+"""
+log_scaling(K) = nothing
+log_scaling(K::Laplace2D) = 2 * K.c
+
+"""
     covariant(K)
 
 Whether the kernel is covariant under the signed permutations of the axes

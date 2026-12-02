@@ -384,12 +384,15 @@ function build_levels(pts::Vector{SVector{D,T}}, perm::Vector{Int}, origin::SVec
 end
 
 """
-    flatten(levels, perm, origin, W0) -> Tree
+    flatten(levels, perm, origin, W0; all_sources=false) -> Tree
 
 Convert the per-level builders to global indices, derive `point_node`, the sibling
-group tables and the interaction lists.
+group tables and the interaction lists. With `all_sources` every node counts as
+having sources, whatever its point range: the tree of a box code, whose boxes carry
+densities instead of points.
 """
-function flatten(levels::Vector{LevelBuilder{D}}, perm::Vector{Int}, origin::SVector{D,T}, W0::T) where {D,T}
+function flatten(levels::Vector{LevelBuilder{D}}, perm::Vector{Int}, origin::SVector{D,T}, W0::T;
+                 all_sources::Bool=false) where {D,T}
     L = length(levels)
     counts = nnodes.(levels)
     all(>(0), counts) || error("empty level")
@@ -410,7 +413,7 @@ function flatten(levels::Vector{LevelBuilder{D}}, perm::Vector{Int}, origin::SVe
     point_node = zeros(Int, length(perm))
     for l in 1:L
         _flatten_level!(levels[l], l, offs, cell, level, parent, child_first, points, leaf, ghost, xlist,
-                        has_source, colleagues, point_node, Val(D))
+                        has_source, colleagues, point_node, all_sources, Val(D))
     end
     all(>(0), point_node) || error("point not assigned to a leaf")
     sum(length(points[g]) for g in 1:n if leaf[g]) == length(perm) || error("point assigned to two leaves")
@@ -445,7 +448,7 @@ end
 
 # one level of `flatten`, threaded over its nodes (leaves write disjoint point ranges)
 function _flatten_level!(lev::LevelBuilder{D}, l::Int, offs, cell, level, parent, child_first, points, leaf, ghost, xlist,
-                         has_source, colleagues, point_node, ::Val{D}) where {D}
+                         has_source, colleagues, point_node, all_sources::Bool, ::Val{D}) where {D}
     Threads.@threads :dynamic for i in 1:nnodes(lev)
         @inbounds begin
             g = offs[l] + i
@@ -457,7 +460,7 @@ function _flatten_level!(lev::LevelBuilder{D}, l::Int, offs, cell, level, parent
             leaf[g] = lev.leaf[i]
             ghost[g] = lev.ghost[i]
             xlist[g] = lev.xlist[i]
-            has_source[g] = lev.hi[i] >= lev.lo[i]
+            has_source[g] = all_sources || lev.hi[i] >= lev.lo[i]
             for k in 1:3^D
                 j = lev.colleagues[k, i]
                 colleagues[k, g] = j == 0 ? 0 : offs[l] + j
@@ -494,6 +497,46 @@ function Tree(points::AbstractVector{SVector{D,T}}; ppl::Integer=50, bbox=nothin
     return flatten(levels, perm, origin, W0)
 end
 Tree(points::AbstractMatrix{T}; kwargs...) where {T} = Tree(as_svectors(Val(size(points, 1)), points); kwargs...)
+
+"""
+    Tree(refine, origin, W0; max_levels=30)
+
+The ghost-cell tree of the box `(origin, W0)` without points, refined by a rule
+instead of a point count: `refine(l, cells)` is called once per level with the
+lattice cells of that level's nodes and returns the indices (into `cells`,
+ascending) of the nodes to split; an empty result ends the refinement. Level
+restriction and ghosts follow as for points, so the result may hold leaves the rule
+never saw (the children of restriction splits). Every node counts as having
+sources: the tree of a box code (`docs/boxcode.md`).
+"""
+function Tree(refine::F, origin::SVector{D,T}, W0::T; max_levels::Integer=30) where {F,D,T<:AbstractFloat}
+    W0 > 0 || throw(ArgumentError("box width must be positive"))
+    pts = SVector{D,T}[]                             # no points: every range is empty
+    perm = Int[]
+    spts = similar(pts); sperm = similar(perm)
+    root = LevelBuilder{D}()
+    _push_node!(root, zero(SVector{D,Int}), 0, 1, 0, true, false)
+    levels = [root]
+    while true
+        lev = levels[end]
+        l = length(levels)
+        which = collect(Int, refine(l, lev.cell))
+        isempty(which) && break
+        l >= max_levels && throw(ArgumentError("tree reached max_levels = $max_levels"))
+        (issorted(which; lt=<=) && 1 <= first(which) && last(which) <= nnodes(lev)) ||
+            throw(ArgumentError("the refinement rule must return ascending indices into the level's cells"))
+        nxt = LevelBuilder{D}()
+        split_nodes!(lev, which, l, nxt, pts, perm, spts, sperm, origin, W0; ghost=false)
+        push!(levels, nxt)
+    end
+    tag_root!(levels[1])
+    for l in 2:length(levels)
+        tag_colleagues!(levels[l], levels[l-1])
+    end
+    level_restrict!(levels, pts, perm, spts, sperm, origin, W0)
+    add_ghosts!(levels, pts, perm, spts, sperm, origin, W0)
+    return flatten(levels, perm, origin, W0; all_sources=true)
+end
 
 """
     Tree(groups::Tuple; ppl=50, bbox=nothing, max_levels=30)

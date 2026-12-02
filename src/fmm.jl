@@ -167,7 +167,14 @@ end
 end
 @inline _s2m_groups!(col, m, ops, tree, node, c, sources, ::Tuple{}, g::Int) = col
 
-function upward_pass!(state::FMMState{S}, f::FMM{D}) where {S,D}
+# the partial multipoles of level `l`'s childless nodes from the state's point sources
+_s2m_sources!(pM::AbstractMatrix, state::FMMState, f::FMM, l::Int) =
+    _s2m_level!(pM, f.method, f.ops[l], f.s2m_nodes[l], first(f.tree.level_range[l]), f.tree, state.sources, state.τ)
+
+# `leaf_multipoles!(pM, state, f, l)` fills the partial multipoles of level `l`'s
+# childless nodes (columns local to the level, zeroed beforehand): from the state's
+# point sources by default, from the boxes' densities for a box code
+function upward_pass!(state::FMMState{S}, f::FMM{D}, leaf_multipoles!::LM=_s2m_sources!) where {S,D,LM}
     tree = f.tree
     m = f.method
     L = nlevels(tree)
@@ -182,7 +189,7 @@ function upward_pass!(state::FMMState{S}, f::FMM{D}) where {S,D}
         ops = f.ops[l]
         pM = reshape(view(state.partial, 1:pml*nl), pml, nl)
         fill!(pM, zero(S))
-        _s2m_level!(pM, m, ops, f.s2m_nodes[l], first(lr), tree, state.sources, state.τ)
+        leaf_multipoles!(pM, state, f, l)
         # check data → multipoles of the childless nodes (the parents' columns are zero)
         partial_to_multipole!(view(Mp, :, lr), m, ops, pM, state.work2)
         if l < L
