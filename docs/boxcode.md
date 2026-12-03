@@ -353,6 +353,14 @@ density followed by a clean one).
 - **One list for the levels' M2M, L2L and leaf GEMMs**: M2M and L2L are recursions
   over the levels, three launches each a level; the leaf GEMMs of the adaptive tree
   (4 levels with leaves) take 0.2 ms each, arithmetic and not launches.
+- **One stacked GEMM for the eight refined-colleague slots** on a device
+  (`(q² + 1) × 32q²`, zero blocks for the slots not refined): on Metal 16% faster
+  on a tree of 2·10⁴ nodes, 3 to 4% at 3·10⁵, 8% slower at order 16. A leaf at a
+  coarse-fine interface has 2.1 refined colleagues of 8 on average, so the stack
+  is mostly zeros, and the whole stage is 0.35 to 0.65 ms. The classes of the
+  slots under the symmetries of the square (two: edge and corner) would take the
+  launches without the zeros; that is left for the 3D tables, which need the
+  permutations (Next).
 - **A W list** (the separated children of a refined colleague through their
   multipoles): a second mechanism to save products that cost what every other near
   interaction costs.
@@ -368,6 +376,9 @@ density followed by a clean one).
 Three dimensions need the tables (Duffy on pyramids, where `1/r` against the
 Jacobian `u²` leaves a polynomial and no special rule), the weighted scale
 `max_B w_B^a ∫_B|f|` in place of `∫_Ω|f|` for a kernel of homogeneity `a`, and the
-symmetry classes for the 235 tables. Stokes needs matrix-valued tables and a
+symmetry classes for the 235 tables (13 classes; the same permutations give a
+device its refined-colleague pairs by class of slot, 3 in 3D and 2 in 2D, instead
+of by slot). `docs/notes/volume_codes_report.md` compares with PVFMM's volume code
+and volumential, and measures the truncated leaf bases. Stokes needs matrix-valued tables and a
 matrix `log_scaling`. Gradients of `u` need tables of the kernel's gradient (the interpolant's derivative
 loses a factor `q²/w`).
