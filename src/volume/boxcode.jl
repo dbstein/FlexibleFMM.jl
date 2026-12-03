@@ -7,7 +7,8 @@
 # on a leaf is then a fixed matrix applied to a column of q^D values (C·q^D for a
 # kernel of C components, the Stokeslet: component major, as the tables):
 #   S2M      the method's own point `s2m_accumulate!` integrated against the basis
-#            functions by a Gauss–Legendre rule of the box, once per width
+#            functions by a Gauss–Legendre rule of the box, once per width, with
+#            the level's check-to-multipole map folded in: nodal values → multipole
 #   L2T      the method's own `l2t` at the nodes, once per width
 #   near     a table per relative position of the source box (tables.jl): the 3^D
 #            colleague slots for a source with a density on the target's level (a
@@ -74,7 +75,7 @@ struct BoxCode{D,T,Tf,O,FM<:FMM{D,T}}
     leaf_column::Vector{Int}              # node → its column, 0 for the others
     level_columns::Vector{UnitRange{Int}} # the columns of each level's leaves
     density::Matrix{Tf}                   # f at the leaves' nodes, as sampled by the refinement
-    S2M::Vector{Matrix{O}}                # per level: nodal density → partial multipole
+    S2M::Vector{Matrix{O}}                # per level: nodal density → multipole
     L2T::Vector{Matrix{O}}                # per level: local expansion → nodal potential
     P::Matrix{T}                          # a leaf's values → its 2^D ghosts' values, stacked
     ghosted::Vector{Vector{Int}}          # per level: the leaves with ghost children
@@ -463,6 +464,9 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
             S2M[l] = (width(tree, l) / width(tree, 3))^(D + a) .* S2M[3]
         end
     end
+    for l in 3:L
+        S2M[l] = _fold_s2m(m, ops[l], S2M[l])
+    end
     L2T = [l >= 3 ? _volume_l2t(m, ops[l], xhat, width(tree, l)) : Matrix{O}(undef, 0, 0) for l in 1:L]
     P = reduce(vcat, [kron(Matrix{T}(I, nk, nk), prolongation(Val(D), q, k, T)) for k in 1:nc])
     ghosted = [[i for i in leaf_nodes[l] if has_children(tree, i)] for l in 1:L]
@@ -504,6 +508,16 @@ function _push_pair!(lists::Vector{NearList}, nt::NearTables, t::Int, tgt::Int, 
     nl = lists[nt.class[t]]
     push!(nl.tgt, tgt); push!(nl.src, src); push!(nl.perm, nt.perm[t])
     return nothing
+end
+
+# A level's volume S2M (nodal values → check data) with its check-to-multipole map
+# folded in, applied to the columns as `upward_pass!` applies it to the check data
+# (linear). For the kernel-independent methods a multipole is shorter than the check
+# data (152 against 728 at p = 6), so the leaves' products shrink with it, and the
+# map no longer runs over the level's boxes.
+function _fold_s2m(m::AbstractMethod, ops, S2M::Matrix{O}) where {O}
+    M = Matrix{O}(undef, multipole_length(m), size(S2M, 2))
+    return partial_to_multipole!(M, m, ops, S2M, similar(S2M))
 end
 
 # The degree `a` of the kernel when the volume S2M of every width is a multiple of that
@@ -684,23 +698,25 @@ struct VolumeS2M{B,W}
     bc::B
     ws::W
 end
-function (v::VolumeS2M)(pM::AbstractMatrix, state::FMMState, f::FMM, l::Int)
+writes_multipoles(::VolumeS2M) = true
+# the multipoles `M` of level l's childless nodes (columns local to the level)
+function (v::VolumeS2M)(M::AbstractMatrix, state::FMMState, f::FMM, l::Int)
     nodes = f.s2m_nodes[l]
     ws = v.ws
-    pml = size(pM, 1)
+    Nm = size(M, 1)
     off = first(f.tree.level_range[l]) - 1
     for ch in _pieces(length(nodes), size(ws.G, 2))
         n = length(ch)
         G = _gather_columns!(view(ws.G, 1:size(ws.F, 1), 1:n), ws.F, view(nodes, ch))
-        R = view(ws.R, 1:pml, 1:n)
+        R = view(ws.R, 1:Nm, 1:n)
         mul!(R, v.bc.S2M[l], G)
         @inbounds for (c, i) in enumerate(view(nodes, ch))
-            @simd for k in 1:pml
-                pM[k, i-off] = R[k, c]
+            @simd for k in 1:Nm
+                M[k, i-off] = R[k, c]
             end
         end
     end
-    return pM
+    return M
 end
 
 # the far field at the leaves' nodes (the leaves of levels 1 and 2 have none)
@@ -733,7 +749,14 @@ end
 # permutations leave as they are: the second term is a number per column and
 # component. For a kernel of several components the permutations move the
 # components and carry a sign for each, and the loops go a component at a time.
-function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace) where {D,T}
+#
+# `threaded`: the gather and the add of a piece on Julia threads, each over its own
+# range of columns, as PVFMM's U list does them; the product is BLAS's. A target's
+# pairs are contiguous in a list (`_boxcode` pushes them target by target), and the
+# add's ranges start and end at a change of target, so that no two threads add to
+# one column of `u` and each column takes its terms in the serial order: the result
+# is the serial one, bit for bit. Serial, it allocates nothing.
+function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace; threaded::Bool=Threads.nthreads() > 1) where {D,T}
     tree = bc.fmm.tree
     nt = bc.tables
     nq = size(ws.F, 1)
@@ -749,19 +772,68 @@ function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace) where {D,
                 n = length(ch)
                 G = view(ws.G, 1:nq, 1:n)
                 R = view(ws.R, 1:nq, 1:n)
-                if nt.permuted
-                    _near_gather!(G, ws.F, view(nl.src, ch), nt.nodes, nt.sgn, view(nl.perm, ch), length(bc.ω))
-                    mul!(R, nt.reps[cl], G)
-                    _near_add!(u, R, G, view(nl.tgt, ch), nt.invnodes, nt.invsgn, view(nl.perm, ch), bc.ω, α, β)
+                src, tgt, perm = view(nl.src, ch), view(nl.tgt, ch), view(nl.perm, ch)
+                nth = threaded ? min(Threads.nthreads(), cld(n, 64)) : 1
+                if nth == 1
+                    _near_gather_cols!(G, ws.F, src, perm, nt, length(bc.ω), 1:n)
                 else
-                    _gather_columns!(G, ws.F, view(nl.src, ch))
-                    mul!(R, nt.reps[cl], G)
-                    _near_add!(u, R, G, view(nl.tgt, ch), bc.ω, α, β)
+                    _near_gather_threads!(G, ws.F, src, perm, nt, length(bc.ω), nth)
+                end
+                mul!(R, nt.reps[cl], G)
+                if nth == 1
+                    _near_add_cols!(u, R, G, tgt, perm, nt, bc.ω, α, β, 1:n)
+                else
+                    _near_add_threads!(u, R, G, tgt, perm, nt, bc.ω, α, β, nth)
                 end
             end
         end
     end
     return u
+end
+# the gather and the add of the columns `r` of a piece
+function _near_gather_cols!(G, F, src, perm, nt::NearTables, n::Int, r::UnitRange{Int})
+    if nt.permuted
+        _near_gather!(view(G, :, r), F, view(src, r), nt.nodes, nt.sgn, view(perm, r), n)
+    else
+        _gather_columns!(view(G, :, r), F, view(src, r))
+    end
+    return G
+end
+function _near_add_cols!(u, R, G, tgt, perm, nt::NearTables, ω, α, β, r::UnitRange{Int})
+    if nt.permuted
+        _near_add!(u, view(R, :, r), view(G, :, r), view(tgt, r), nt.invnodes, nt.invsgn, view(perm, r), ω, α, β)
+    else
+        _near_add!(u, view(R, :, r), view(G, :, r), view(tgt, r), ω, α, β)
+    end
+    return u
+end
+function _near_gather_threads!(G, F, src, perm, nt::NearTables, n::Int, nth::Int)
+    Threads.@threads :dynamic for t in 1:nth
+        _near_gather_cols!(G, F, src, perm, nt, n, _thread_columns(length(src), nth, t))
+    end
+    return G
+end
+function _near_add_threads!(u, R, G, tgt, perm, nt::NearTables, ω, α, β, nth::Int)
+    Threads.@threads :dynamic for t in 1:nth
+        _near_add_cols!(u, R, G, tgt, perm, nt, ω, α, β, _target_columns(tgt, nth, t))
+    end
+    return u
+end
+# range t of nth of the columns 1:n
+_thread_columns(n::Int, nth::Int, t::Int) = ((t - 1) * n ÷ nth + 1):(t * n ÷ nth)
+# the same, its ends moved forward to a change of target: a run of one target's
+# columns lies in the range in which it starts
+function _target_columns(tgt::AbstractVector{Int}, nth::Int, t::Int)
+    n = length(tgt)
+    r = _thread_columns(n, nth, t)
+    a, b = first(r), last(r)
+    @inbounds while 1 < a <= n && tgt[a] == tgt[a-1]
+        a += 1
+    end
+    @inbounds while 1 <= b < n && tgt[b+1] == tgt[b]
+        b += 1
+    end
+    return a:b
 end
 function _near_gather!(G::AbstractMatrix, F::AbstractMatrix, src::AbstractVector{Int}, nodes::Matrix{Int},
                        sgn::Matrix{Int8}, perm::AbstractVector{Int}, n::Int)

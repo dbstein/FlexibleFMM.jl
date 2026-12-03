@@ -34,12 +34,17 @@ operation on a leaf is a fixed matrix applied to that column:
 
 | stage | matrix | built from |
 |---|---|---|
-| S2M | partial multipole length × `q^D`, per width | the method's `s2m_accumulate!` on a Gauss–Legendre rule of the box (`q + 24` points per direction), against each basis function (a homogeneous kernel with a kernel-independent method: one width, the others multiples of it) |
+| S2M | multipole length × `q^D`, per width | the method's `s2m_accumulate!` on a Gauss–Legendre rule of the box (`q + 24` points per direction), against each basis function (a homogeneous kernel with a kernel-independent method: one width, the others multiples of it); then the level's check-to-multipole map (`partial_to_multipole!`), folded in |
 | L2T | `q^D` × local length, per width | the method's `l2t` of each basis vector at the nodes (a kernel-independent method: the kernel from its equivalent surface to the nodes) |
 | near | `q^D × q^D`, per relative position up to symmetry | singular quadrature (`tables.jl`) |
 
 M2M, M2L and L2L are the passes of `fmm.jl`; `upward_pass!` takes its leaf step as
 an argument (the point S2M by default) and nothing else in the driver changed. The
+box code's leaf step writes the multipoles themselves (`writes_multipoles`): for a
+kernel-independent method the multipole is shorter than the check data (152 values
+against 728 at `p = 6` in 3D), so the fold cuts the leaves' product about five
+times and takes the check-to-multipole map off every box of the level; it was 0.08
+s of a 1.1 s application on 12k leaves at order 8. The
 S2M and L2T matrices come from the method's own point operators, so a method needs
 no code for the box code: the kernel-independent methods (circles, squares, cubes)
 and the black-box method run as they are. This is the one place a quadrature of
@@ -165,10 +170,16 @@ The host applies the classes in 3D only. In 2D it expands them to the 41 tables
 (`expand_tables`, 22 MB at order 16, four times that for the Stokeslet) and moves
 whole columns: a permuted gather or add is an indexed loop that does not vectorise
 and takes twice the time of the plain one, and in 2D those two loops are a third
-to a half of the near field (a pair costs `q⁴` in the product against `q²` to move,
-and the product has twelve threads where the loops have one). By class the 2D near
-field was up to 40% slower between orders 4 and 16, and up to twice as slow with a
-sign per entry. In 3D the ratio is `q⁶` to `q³` and the loops are a few percent.
+to a half of the near field (a pair costs `q⁴` in the product against `q²` to move).
+By class the 2D near field was up to 40% slower between orders 4 and 16, and up to
+twice as slow with a sign per entry; that was measured with the loops on one thread
+and the product on twelve. In 3D the ratio is `q⁶` to `q³`, but on one thread the
+loops were still a third to two thirds of the near field (12k leaves, orders 6 to
+10, the product at 680 to 740 GFlop/s). The gather and the add now run on the
+threads too, each over its own columns of a piece, as PVFMM's U list does them: a
+target's pairs are contiguous in a list, and the add's ranges start and end at a
+change of target, so no two threads write one column and the result is the serial
+one bit for bit.
 
 ### Vector fields
 

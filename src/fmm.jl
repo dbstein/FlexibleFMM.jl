@@ -173,7 +173,10 @@ _s2m_sources!(pM::AbstractMatrix, state::FMMState, f::FMM, l::Int) =
 
 # `leaf_multipoles!(pM, state, f, l)` fills the partial multipoles of level `l`'s
 # childless nodes (columns local to the level, zeroed beforehand): from the state's
-# point sources by default, from the boxes' densities for a box code
+# point sources by default, from the boxes' densities for a box code. One for which
+# `writes_multipoles` is true fills their multipoles instead, the check-to-multipole
+# map folded into its own (the box code's leaves: a fixed matrix per level).
+writes_multipoles(::Any) = false
 function upward_pass!(state::FMMState{S}, f::FMM{D}, leaf_multipoles!::LM=_s2m_sources!) where {S,D,LM}
     tree = f.tree
     m = f.method
@@ -187,11 +190,15 @@ function upward_pass!(state::FMMState{S}, f::FMM{D}, leaf_multipoles!::LM=_s2m_s
         lr = tree.level_range[l]
         nl = length(lr)
         ops = f.ops[l]
-        pM = reshape(view(state.partial, 1:pml*nl), pml, nl)
-        fill!(pM, zero(S))
-        leaf_multipoles!(pM, state, f, l)
-        # check data → multipoles of the childless nodes (the parents' columns are zero)
-        partial_to_multipole!(view(Mp, :, lr), m, ops, pM, state.work2)
+        if writes_multipoles(leaf_multipoles!)
+            leaf_multipoles!(view(Mp, :, lr), state, f, l)
+        else
+            pM = reshape(view(state.partial, 1:pml*nl), pml, nl)
+            fill!(pM, zero(S))
+            leaf_multipoles!(pM, state, f, l)
+            # check data → multipoles of the childless nodes (the parents' columns are zero)
+            partial_to_multipole!(view(Mp, :, lr), m, ops, pM, state.work2)
+        end
         if l < L
             # M2M: the children's multipoles to the parent's, in group order
             cr = tree.level_range[l+1]

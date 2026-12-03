@@ -4,7 +4,7 @@
 # same tree, complex and dual numbers, Float32, the leaf interpolant); in two and in
 # three dimensions, and for the Stokeslets.
 using FlexibleFMM: BoxWorkspace, VolumeS2M, default_order, method_for_tolerance, method_tolerance, near_tables, expand_table,
-    _near_gather!, _near_add!, basis_integrals, _s2m_degree, _volume_s2m, l2t, local_length, operator_eltype,
+    _near_gather!, _near_add!, basis_integrals, _s2m_degree, _volume_s2m, _fold_s2m, _target_columns, l2t, local_length, operator_eltype,
     TableRules, TableWork3, KernelEntry, DensityRule, _potential_mass, _moments_inside!, _tensor_apply!, _boxcode, _set_densities!,
     _far!, _near!, upward_pass!, downward_pass!, chebyshev_points, chebyshev_tensor_nodes, chebyshev_vandermonde_inverse,
     nlevels, nnodes, has_children, center, width, level_width
@@ -106,6 +106,20 @@ end
         e = max(e, maximum(abs, v[:, 1] - ref), maximum(abs, v[:, 2]))
     end
     @test e < 1e-13
+end
+
+@testset "the threads' ranges of the near field's add" begin
+    # in order, disjoint and covering, each starting at a change of target: no target in two ranges
+    tgt = [1, 1, 1, 2, 3, 3, 3, 3, 4, 5, 5, 6, 6, 6, 6, 6, 6, 7]
+    n = length(tgt)
+    for nth in 1:n
+        rs = [_target_columns(tgt, nth, t) for t in 1:nth]
+        @test reduce(vcat, collect.(rs)) == 1:n
+        @test all(isempty(r) || first(r) == 1 || tgt[first(r)] != tgt[first(r)-1] for r in rs)
+    end
+    @test _target_columns(fill(4, 10), 3, 1) == 1:10
+    @test isempty(_target_columns(fill(4, 10), 3, 2)) && isempty(_target_columns(fill(4, 10), 3, 3))
+    @test [_target_columns(collect(1:6), 3, t) for t in 1:3] == [1:2, 3:4, 5:6]
 end
 
 @testset "a polynomial density on an adaptive tree is integrated exactly: $(nameof(typeof(m))), order $q" for (q, m, rtol) in
@@ -221,7 +235,36 @@ function boxcode_stage_allocations(bc, ws, u, fv)
     pM = zeros(eltype(ws.F), size(bc.S2M[end], 1), length(bc.fmm.tree.level_range[end]))
     L = nlevels(bc.fmm)
     return (@allocated(_set_densities!(ws, bc, fv)), @allocated(v(pM, ws.state, bc.fmm, L)),
-            @allocated(_far!(u, bc, ws)), @allocated(_near!(u, bc, ws)))
+            @allocated(_far!(u, bc, ws)), @allocated(_near!(u, bc, ws; threaded=false)))
+end
+
+# the near field on threads is the serial one bit for bit, a target's pairs being contiguous
+# in every list; the far field of the folded S2M is that of the check data of
+# `_volume_s2m` through the method's check-to-multipole map (the path before the fold).
+# The far field, not the multipoles: equivalent densities through a pseudo-inverse
+# differ by rounding times its norm, 1e-9 of their size in two dimensions
+function boxcode_threads_and_fold(bc, ws)
+    _set_densities!(ws, bc, bc.density)
+    u1 = zeros(eltype(ws.F), size(bc.density))
+    u2 = copy(u1)
+    _near!(u1, bc, ws; threaded=false)
+    _near!(u2, bc, ws; threaded=true)
+    runs(t) = count(i -> i == 1 || t[i] != t[i-1], eachindex(t)) == length(unique(t))
+    contiguous = all(runs(nl.tgt) for lists in bc.near for nl in lists)
+    f = bc.fmm
+    tree = f.tree
+    D = length(first(bc.xhat))
+    S = Dict(l => _volume_s2m(f.method, f.ops[l], bc.order, width(tree, l), Val(D)) for l in 3:nlevels(tree))
+    check = function (pM, state, f, l)
+        off = first(tree.level_range[l]) - 1
+        for i in f.s2m_nodes[l]
+            pM[:, i-off] = S[l] * ws.F[:, i]
+        end
+        return pM
+    end
+    far(hook) = (upward_pass!(ws.state, f, hook); downward_pass!(ws.state, f); _far!(zeros(eltype(ws.F), size(bc.density)), bc, ws))
+    v1, v2 = far(VolumeS2M(bc, ws)), far(check)
+    return u1 == u2, contiguous, maximum(abs, v1 - v2) / maximum(abs, v2)
 end
 
 @testset "other densities on the same tree" begin
@@ -258,6 +301,9 @@ end
     a = boxcode_stage_allocations(bc, ws, u2, bc.density)
     a = boxcode_stage_allocations(bc, ws, u2, bc.density)
     @test all(==(0), a)
+    same, contiguous, e = boxcode_threads_and_fold(bc, ws)
+    @test same && contiguous
+    @test e < 1e-12
 end
 
 @testset "the leaf interpolant" begin
@@ -324,10 +370,10 @@ const UNIT_CUBE = (P3(0, 0, 0), 1.0)
     end
     bc = _boxcode(m, tree, q, dens, 1e-9, 1.0, 0)
     @test bc.leaves == leaves && bc.wpow == 2 && bc.clog == 0
-    # the kernel is homogeneous: the S2M of the finer levels is that of level 3, scaled
+    # the kernel is homogeneous: the S2M of the finer levels is that of level 3, scaled (before the fold)
     @test _s2m_degree(m) == -1
     for l in (4, 6)
-        @test bc.S2M[l] ≈ _volume_s2m(m, bc.fmm.ops[l], q, width(tree, l), Val(3)) rtol = 1e-13
+        @test bc.S2M[l] ≈ _fold_s2m(m, bc.fmm.ops[l], _volume_s2m(m, bc.fmm.ops[l], q, width(tree, l), Val(3))) rtol = 1e-13
     end
     # the L2T of the kernel-independent methods is the method's `l2t` of the unit vectors
     @test bc.L2T[5] == l2t_by_unit_vectors(m, bc.fmm.ops[5], bc.xhat, width(tree, 5))
@@ -446,6 +492,9 @@ end
     a = boxcode_stage_allocations(bc, ws, u2, bc.density)
     a = boxcode_stage_allocations(bc, ws, u2, bc.density)
     @test all(==(0), a)
+    same, contiguous, e = boxcode_threads_and_fold(bc, ws)
+    @test same && contiguous
+    @test e < 1e-12
     # the buffers of a product are bounded, whatever the tree
     @test length(ws.R) <= max(1 << 24, 64 * size(ws.R, 1))
     # the leaf interpolant
@@ -616,6 +665,9 @@ end
     a = boxcode_stage_allocations(bc, ws, u2, bc.density)
     a = boxcode_stage_allocations(bc, ws, u2, bc.density)
     @test all(==(0), a)
+    same, contiguous, e = boxcode_threads_and_fold(bc, ws)
+    @test same && contiguous
+    @test e < 1e-12
     # a force in one direction moves the fluid in both: the components are coupled
     g1 = copy(g); g1[end÷2+1:end, :] .= 0
     @test maximum(abs, volume_potential(bc, g1)[end÷2+1:end, :]) > 1e-3 * maximum(abs, ug)
@@ -652,10 +704,10 @@ end
     bc = BoxCode(K, stokes3_f; bbox=UNIT_CUBE, tol=tol, threaded=true)
     @test bc.ncomp == 3 && bc.order == 6 && bc.fmm.method isa CubeKernelIndependent{3} && bc.fmm.method.p == 4
     @test bc.wpow == 2 && bc.clog == 0
-    # the S2M of the last level is that of level 3 scaled; the L2T is the method's `l2t` of the unit vectors
+    # the S2M of the last level is that of level 3 scaled (before the fold); the L2T is the method's `l2t` of the unit vectors
     let m = bc.fmm.method, tree = bc.fmm.tree, l = nlevels(tree)
         @test _s2m_degree(m) == -1 && l > 3
-        @test bc.S2M[l] ≈ _volume_s2m(m, bc.fmm.ops[l], 6, width(tree, l), Val(3)) rtol = 1e-13
+        @test bc.S2M[l] ≈ _fold_s2m(m, bc.fmm.ops[l], _volume_s2m(m, bc.fmm.ops[l], 6, width(tree, l), Val(3))) rtol = 1e-13
         @test bc.L2T[l] == l2t_by_unit_vectors(m, bc.fmm.ops[l], bc.xhat, width(tree, l))
     end
     X = box_nodes(bc)
@@ -677,6 +729,9 @@ end
     a = boxcode_stage_allocations(bc, ws, u2, bc.density)
     a = boxcode_stage_allocations(bc, ws, u2, bc.density)
     @test all(==(0), a)
+    same, contiguous, e = boxcode_threads_and_fold(bc, ws)
+    @test same && contiguous
+    @test e < 1e-12
     # the leaf interpolant
     rng = MersenneTwister(5)
     ts = vcat(uniform_points3(rng, 1000), [P3(0.62, 0.57, 0.44) + 0.03 * randn(rng, P3) for _ in 1:300])

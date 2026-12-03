@@ -161,7 +161,7 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     return DeviceBoxCode{typeof(plan),M,typeof(idx(Int[])),typeof(to(same_src)),typeof(to(T[]))}(
         plan, nq, nk, nleaves, bc.level_columns, mk(nq, nnodes(tree)), idx(bc.leaves), idx(gh), idx(tree.child_first[gh]),
         up(bc.P), mk(nq, _pad_cols(max(1, ng))), mk(nc * nq, _pad_cols(max(1, ng))),
-        [l >= 3 ? up(_fold_s2m(f.ops[l].extra, bc.S2M[l])) : mk(1, 1) for l in 1:L],
+        [l >= 3 ? up(bc.S2M[l]) : mk(1, 1) for l in 1:L],   # the pseudo-inverse folded in (`_fold_s2m`)
         [l >= 3 ? up(_fold_l2t(f.ops[l].extra, bc.L2T[l])) : mk(1, 1) for l in 1:L],
         [mk(nq, size(plan.pM[l], 2)) for l in 1:L], [mk(nq, size(plan.pLq[l], 2)) for l in 1:L],
         up(same), to(same_src), fine, [idx(ft[cl]) for cl in used], [idx(ff[cl]) for cl in used],
@@ -202,10 +202,10 @@ function _slot_classes(K, ::Val{D}) where {D}
     end
     return (rep=rep, class=class, perm=perm, child=child)
 end
-# The leaf matrices with the pseudo-inverses of a level folded in, in the order of
-# its M2M and L2L (docs/kifmm.md): the check matrix is projected on the singular
-# vectors before the inverse singular values scale it, so nothing cancels.
-_fold_s2m(e, S2M) = e.pinv_scale .* (e.P_up.V * (e.P_up.invS .* (e.P_up.Uh * S2M)))
+# The L2T with the pseudo-inverse of its level folded in, in the order of its L2L
+# (docs/kifmm.md): the check matrix is projected on the singular vectors before the
+# inverse singular values scale it, so nothing cancels. (The S2M comes folded from the
+# box code.)
 _fold_l2t(e, L2T) = e.pinv_scale .* (((L2T * e.P_down.V) .* e.P_down.invS') * e.P_down.Uh)
 # the columns of the GEMM of a chunk with `n` entries left in its list (padded as the plan's buffers are)
 _near_len(chunk::Int, n::Int) = min(chunk, _pad_cols(n))
