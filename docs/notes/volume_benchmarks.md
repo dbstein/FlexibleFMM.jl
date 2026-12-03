@@ -136,6 +136,51 @@ tree and setup add 0.1 to 0.5 s. Our build recomputes the tables on every run:
 0.1 to 14 s for Laplace at orders 8 to 16, and 3 to 64 s for Stokes at orders 8
 to 14.
 
+## Sixty Gaussians: CPU and Metal
+
+A harder test of the leaf basis and of the tree: 60 Gaussians, Laplace,
+`u = Σ a·exp(-|x - c|²/σ²)` with centres in `[0.3, 0.7]³`, `σ` log-uniform in
+`[0.005, 0.04]` and `a` normal (`many3.jl`, seed 1; `max|u|` 2.65). Same
+conditions as above. The grids are PVFMM's `(q, m)` from (8, 6) to (14, 10), with
+`ε_tree` from 10³ down to 10⁻¹ (absolute in `f`, whose largest values are near 10⁵),
+and ours at orders 6 to 14 and `p` 4 to 10.
+
+| error | PVFMM (`q`, `m`, `ε_tree`) | ours (`tol:order:p`) | ours / PVFMM |
+|---|---|---|---|
+| 3e-4 | 0.25 s (10, 6, 3e1) | 0.39 s (1e-2:6:4) | 1.6 |
+| 4e-5 | 0.34 s (10, 6, 1e1) | 1.10 s (1e-2:10:6) | 3.2 |
+| 1.1e-5 to 1.5e-5 | 0.53 s (10, 6, 1e0) | 1.53 s (1e-3:8:6) | 2.9 |
+| 4e-6 to 5e-6 | 0.82 s (12, 8, 1e0) | 1.58 s (1e-3:10:6) | 1.9 |
+| 1e-6 to 1.5e-6 | 1.35 s (12, 8, 1e-1) | 2.9 s (1e-4:8:8) | 2.1 |
+| 2e-7 to 6e-7 | 1.57 s (14, 10, 1e-1) | 2.73 s (1e-4:9:8) | 1.7 |
+| 6e-8 | none on the grid | 6.5 s (1e-5:10:10) | |
+
+At 1e-5 the two carry about the same unknowns (PVFMM 19,587 leaves × 286
+coefficients, 5.6M; ours 11,838 × 512 nodes, 6.1M), so the factor is the near
+field's cost per pair, `286²` against `512²`. Orders 12 and 14 do not pay: fewer
+leaves, but `q⁶` per pair. `p = 4` caps us near 3e-4; below it `p = 6` suffices and
+the leaves set the error. Order 9 lands between 8 and 10 (7.3e-6 in 1.52 s at
+`tol = 1e-3`), so the choice of order is not the gap. Our builds took 0.4 to 7 s,
+the tables computed cold on every run; PVFMM's setup was 0.1 to 0.4 s with its
+operators read from disk.
+
+**Metal**, Float32 (`ours_metal.jl`), against the host in Float32 on Accelerate
+and against PVFMM's CPU times in Float64 at the same error:
+
+| error | Metal | host, Float32 | PVFMM |
+|---|---|---|---|
+| 3e-4 | 0.048 s (1e-2:6:4) | 0.25 s | 0.25 s |
+| 1.2e-4 | 0.10 s (1e-2:8:6) | 0.49 s | 0.41 s |
+| 4.5e-5 | 0.13 s (1e-2:10:6) | 0.52 s | 0.34 s |
+| 1e-5 | 0.33 s (1e-4:8:6; host 4.8e-6) | 1.17 s | 0.53 s |
+| 6e-6 | 0.64 s (1e-4:6:6) | 2.0 s | about 0.7 s |
+
+The device is 4 to 5 times faster than PVFMM down to 1e-4 and 1.5 times near 1e-5,
+where single precision ends it: at order 10, `tol = 1e-3`, the device's error is
+2.1e-5 and the host's 5.5e-6. PVFMM was not built in single precision. One
+anomaly to look at: `1e-3:8:6` took 0.35 s on the device, more than `1e-4:8:6`
+(0.33 s) with 35% fewer leaves.
+
 ## Where our time goes, and why PVFMM's is less
 
 One application on the papers' Gaussian, 120 leaves and 448 ghosts:
@@ -216,8 +261,8 @@ kernel than at first-kind Chebyshev points.
    changes.
 2. **The leaf basis in 3D.** Revisit total and Euclidean degree with both sides
    truncated, which the report of §1 left as an option for 3D. It is now the
-   largest measured difference from PVFMM. Order 9, our odd step, is the cheap
-   first check.
+   largest measured difference from PVFMM. Order 9, our odd step, was the cheap
+   first check: it works and lands between 8 and 10 (sixty Gaussians, above).
 3. **Tables on disk.** PVFMM's cache makes its warm setup cost about a second;
    our Stokes builds cost 3 to 64 s every time.
 4. **Gauss–Legendre leaf nodes in 2D** (and 3D) deserve a check against
@@ -226,7 +271,7 @@ kernel than at first-kind Chebyshev points.
    the nodes the package already had, not for accuracy.
 5. **Accelerate.** 1.7 to 2.5 times on 3D applications on this machine. Taking it
    needs only `BLAS.lbt_forward`, not AppleAccelerate.jl, which breaks the cube
-   method's FFTs.
+   method's FFTs. Done: `use_accelerate()`.
 
 ## Caveats
 

@@ -9,7 +9,10 @@ repository root; the `.sh` scripts write to `$OUT` (default: the current directo
     julia -t 12 --project=. bench/volume/compare/ours2d.jl <blas> <case>...
     julia -t 12 --project=. bench/volume/compare/stages.jl
 
-- `<problem>`: `paper` (PVFMM's `exp(-160|x|²)`), `two3`, `flow3`, `paper2d`.
+- `<problem>`: `paper` (PVFMM's `exp(-160|x|²)`), `two3`, `flow3`, `paper2d`, or
+  `file:<path>`, Gaussians written by `many3.jl <path> [n [seed]]` (`vol_bench -test 4 -g <path>`).
+- `ours_metal.jl <path> <case>...` (`--project=bench/gpu`): the file's Gaussians in Float32,
+  the host against the device.
 - `<blas>`: `openblas` or `accelerate` (`use_accelerate()`).
 - A case is `tol`, or `tol:order:p[:min_level]`; with `p` the cube method's order is
   fixed and `tol` sets only the tree. `ours2d.jl` takes `tol` or `tol:order:level` (a
@@ -53,6 +56,13 @@ Then:
 
     PVFMM_BUILD=<pvfmm>/build_Apple bench/volume/compare/sweep_paper_pvfmm.sh
     PVFMM_BUILD=<pvfmm>/build_Apple bench/volume/compare/sweep_ours_problems.sh
+    PVFMM_BUILD=<pvfmm>/build_Apple bench/volume/compare/sweep_many.sh
+
+The logs `ours_odd.log` and `metal_many.log` came from:
+
+    ours.jl file:many3.txt accelerate 1e-2:7:6 1e-3:7:6 1e-2:9:6 1e-3:9:6 1e-4:9:8
+    ours_metal.jl many3.txt 1e-2:6:4 1e-2:6:6 1e-3:6:6 1e-2:8:4 1e-2:8:6 1e-3:8:6 \
+        1e-4:8:6 1e-2:10:6 1e-3:10:6 1e-4:6:6
 
 Use Accelerate (`-DBLA_VENDOR=Apple`). With Homebrew's OpenBLAS (`-DBLA_VENDOR=OpenBLAS`),
 PVFMM slows down beyond 8 threads. PVFMM writes its precomputed operators to the working

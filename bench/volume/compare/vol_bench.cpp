@@ -7,6 +7,9 @@
 #include <omp.h>
 #include <cmath>
 #include <algorithm>
+#include <array>
+#include <fstream>
+#include <vector>
 #include <fmm_cheb.hpp>
 #include <fmm_node.hpp>
 #include <fmm_tree.hpp>
@@ -71,6 +74,31 @@ template <class Real_t> void sto_u(const Real_t* x, int n, Real_t* out) {
   }
 }
 
+// -test 4: the Gaussians of many3.jl, "cx cy cz s a" per line of the file given by -g
+static std::vector<std::array<double, 5>> MG;
+template <class Real_t> void many_f(const Real_t* x, int n, Real_t* out) {
+  for (int i = 0; i < n; i++) {
+    double s = 0;
+    for (auto& g : MG) {
+      double d0 = x[3*i] - g[0], d1 = x[3*i+1] - g[1], d2 = x[3*i+2] - g[2];
+      double r2 = d0*d0 + d1*d1 + d2*d2, s2 = g[3]*g[3];
+      if (r2 < 40*s2) s += g[4] * (6/s2 - 4*r2/(s2*s2)) * std::exp(-r2/s2);
+    }
+    out[i] = s;
+  }
+}
+template <class Real_t> void many_u(const Real_t* x, int n, Real_t* out) {
+  for (int i = 0; i < n; i++) {
+    double s = 0;
+    for (auto& g : MG) {
+      double d0 = x[3*i] - g[0], d1 = x[3*i+1] - g[1], d2 = x[3*i+2] - g[2];
+      double r2 = d0*d0 + d1*d1 + d2*d2, s2 = g[3]*g[3];
+      if (r2 < 40*s2) s += g[4] * std::exp(-r2/s2);
+    }
+    out[i] = s;
+  }
+}
+
 // the papers' problem: u = exp(-160 |x - c|^2), c the centre of the unit cube
 template <class Real_t> void pap_f(const Real_t* x, int n, Real_t* out) {
   for (int i = 0; i < n; i++) {
@@ -90,8 +118,8 @@ void run(int test, int m, int q, int depth, int lmin, Real_t tol, int reps, cons
   typedef pvfmm::FMM_Node<pvfmm::Cheb_Node<Real_t>> FMMNode_t;
   typedef pvfmm::FMM_Cheb<FMMNode_t> FMM_Mat_t;
   typedef pvfmm::FMM_Tree<FMM_Mat_t> FMM_Tree_t;
-  void (*fin)(const Real_t*, int, Real_t*) = test == 1 ? lap_f<Real_t> : test == 2 ? sto_f<Real_t> : pap_f<Real_t>;
-  void (*fu)(const Real_t*, int, Real_t*) = test == 1 ? lap_u<Real_t> : test == 2 ? sto_u<Real_t> : pap_u<Real_t>;
+  void (*fin)(const Real_t*, int, Real_t*) = test == 1 ? lap_f<Real_t> : test == 2 ? sto_f<Real_t> : test == 3 ? pap_f<Real_t> : many_f<Real_t>;
+  void (*fu)(const Real_t*, int, Real_t*) = test == 1 ? lap_u<Real_t> : test == 2 ? sto_u<Real_t> : test == 3 ? pap_u<Real_t> : many_u<Real_t>;
   const pvfmm::Kernel<Real_t>* ker = test == 2 ? &pvfmm::StokesKernel<Real_t>::velocity()
                                                : &pvfmm::LaplaceKernel<Real_t>::potential();
   const int dof = ker->ker_dim[0];
@@ -169,7 +197,7 @@ void run(int test, int m, int q, int depth, int lmin, Real_t tol, int reps, cons
   const size_t ncoef = (size_t)(q + 1)*(q + 2)*(q + 3)/6;
   printf("pvfmm %s q %2d m %2d tol %.1e threads %2d | leaves %7zu depth %2d unknowns %9zu points %9zu | "
          "precomp %.3f tree %.3f setup %.3f first %.4f run %.4f | max|u| %.4g err %.3e rel %.3e\n",
-         test == 1 ? "laplace" : test == 2 ? "stokes " : "paper  ", q, m, (double)tol, omp_get_max_threads(), leaves.size(), lmax,
+         test == 1 ? "laplace" : test == 2 ? "stokes " : test == 3 ? "paper  " : "many   ", q, m, (double)tol, omp_get_max_threads(), leaves.size(), lmax,
          leaves.size()*ncoef*dof, leaves.size()*np*dof, t_pre, t_tree, t_setup, t_first, t_run, umax, emax, emax/umax);
   delete tree;
   delete fmm_mat;
@@ -179,14 +207,21 @@ int main(int argc, char** argv) {
   sctl::Comm::MPI_Init(&argc, &argv);
   sctl::Comm comm = sctl::Comm::World();
   commandline_option_start(argc, argv);
-  int test = atoi(commandline_option(argc, argv, "-test", "1", false, "-test 1|2|3 : two Gaussians | Stokes flow | the papers' Gaussian"));
+  int test = atoi(commandline_option(argc, argv, "-test", "1", false, "-test 1|2|3|4 : two Gaussians | Stokes flow | the papers' Gaussian | the Gaussians of -g"));
   int m = atoi(commandline_option(argc, argv, "-m", "10", false, "-m : multipole order"));
   int q = atoi(commandline_option(argc, argv, "-q", "8", false, "-q : Chebyshev degree"));
   int d = atoi(commandline_option(argc, argv, "-d", "15", false, "-d : maximum depth"));
   int l = atoi(commandline_option(argc, argv, "-l", "3", false, "-l : initial uniform level"));
   double tol = strtod(commandline_option(argc, argv, "-tol", "1e-3", false, "-tol : refinement tolerance"), NULL);
   int reps = atoi(commandline_option(argc, argv, "-reps", "3", false, "-reps : timed repetitions"));
+  const char* gfile = commandline_option(argc, argv, "-g", "", false, "-g : file of Gaussians (-test 4)");
   commandline_option_end(argc, argv);
+  if (test == 4) {
+    std::ifstream in(gfile);
+    std::array<double, 5> g;
+    while (in >> g[0] >> g[1] >> g[2] >> g[3] >> g[4]) MG.push_back(g);
+    if (MG.empty()) { std::cerr << "no Gaussians read from -g " << gfile << "\n"; return 1; }
+  }
   run<double>(test, m, q, d, l, tol, reps, comm);
   sctl::Comm::MPI_Finalize();
   return 0;

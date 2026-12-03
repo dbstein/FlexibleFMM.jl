@@ -1,4 +1,4 @@
-# FlexibleFMM's box code on the problems of vol_bench.cpp. ARGS: problem (paper | two3 | flow3 | paper2d),
+# FlexibleFMM's box code on the problems of vol_bench.cpp. ARGS: problem (paper | two3 | flow3 | paper2d | file:<path>),
 # blas (openblas | accelerate), then tol[:order] ...; output one line per case.
 const PROBLEM, BLASLIB = ARGS[1], ARGS[2]
 using FlexibleFMM, StaticArrays, LinearAlgebra, Printf
@@ -31,7 +31,11 @@ const problems = Dict(
     "two3" => (Laplace3D(), Gaussians([(SVector(0.40, 0.45, 0.52), 0.06, 1.0), (SVector(0.62, 0.57, 0.44), 0.03, 0.7)]), 3),
     "flow3" => (Stokeslet3D(), Flow([(SVector(0.40, 0.45, 0.52), 0.06, 1.0, 0.7), (SVector(0.62, 0.57, 0.44), 0.035, 0.6, -1.0)]), 3),
     "paper2d" => (Laplace2D(), Gaussians([(SVector(0.5, 0.5), 1 / sqrt(120), 1.0)]), 2))
-const K, F, D = problems[PROBLEM]
+# file:<path>: the Gaussians of many3.jl, Laplace3D
+const K, F, D = startswith(PROBLEM, "file:") ?
+    (Laplace3D(), Gaussians([(SVector(v[1], v[2], v[3]), v[4], v[5]) for v in
+                             (parse.(Float64, split(l)) for l in eachline(PROBLEM[6:end]) if !isempty(strip(l)))]), 3) :
+    problems[PROBLEM]
 
 function best(f, secs)
     t = Inf; t0 = time(); k = 0
@@ -57,7 +61,7 @@ function case(tol; kw...)
     m = bc.fmm.method
     par = hasproperty(m, :p) ? m.p : hasproperty(m, :nequiv) ? m.nequiv : FlexibleFMM.order(m)
     @printf("ours  %-7s %-10s %-40s tol %.0e order %2d par %2d threads %2d | leaves %7d unknowns %9d | build %.3f first %.4f run %.4f | max|u| %.4g err %.3e rel %.3e\n",
-            PROBLEM, BLASLIB, string(BLAS.get_config().loaded_libs[end].libname)[end-20:end], tol, bc.order, par, Threads.nthreads(), length(bc.leaves), length(u), tb, t1, tt, umax, err, err / umax)
+            startswith(PROBLEM, "file:") ? basename(PROBLEM[6:end]) : PROBLEM, BLASLIB, string(BLAS.get_config().loaded_libs[end].libname)[end-20:end], tol, bc.order, par, Threads.nthreads(), length(bc.leaves), length(u), tb, t1, tt, umax, err, err / umax)
     flush(stdout)
 end
 

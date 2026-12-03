@@ -1,0 +1,6 @@
+# columns of ours.jl's lines: tol order p, leaves, unknowns, build (s), run (s), relative error
+1e-02 7 6 leaves 9465 N 3246495 build 0.562 run 0.9220 rel 1.888e-04
+1e-03 7 6 leaves 15184 N 5208112 build 0.762 run 1.3901 rel 1.465e-05
+1e-02 9 6 leaves 6532 N 4761828 build 0.869 run 1.0059 rel 1.106e-04
+1e-03 9 6 leaves 10214 N 7446006 build 1.126 run 1.5171 rel 7.256e-06
+1e-04 9 8 leaves 14246 N 10385334 build 1.668 run 2.7327 rel 5.808e-07
