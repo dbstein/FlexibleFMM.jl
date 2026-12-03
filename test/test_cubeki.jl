@@ -93,6 +93,50 @@ end
     check_l2l(rng, m, 0.61, 1e-6; density=stresslets)
 end
 
+# The level-wise path (blocked layout, a target's sums over its pairs in registers)
+# against the single-vector `apply!` summed pair by pair: one and several components,
+# two and three dimensions, real, dual and complex expansions; the columns of targets
+# without far pairs are left as they were.
+_flat(x::Real) = x isa ForwardDiff.Dual ? (ForwardDiff.value(x), ForwardDiff.partials(x)...) : (x,)
+_flat(x::Complex) = (real(x), imag(x))
+_maxabs(A) = maximum(x -> maximum(abs, _flat(x)), A)
+@testset "level-wise spectral M2L equals the pairwise sum: $(name), $(ename)" for (name, K, p, D) in (
+        ("Laplace 2D", Laplace2D(), 6, 2), ("Stokeslet 2D", Stokeslet2D(), 6, 2),
+        ("Laplace 3D", Laplace3D(), 6, 3), ("Laplace 3D, odd p", Laplace3D(), 5, 3), ("Stokeslet 3D", Stokeslet3D(), 4, 3)),
+    (ename, dens) in (("real", (n, C) -> C == 1 ? randn(rng, n) : [SVector{C}(randn(rng, C)) for _ in 1:n]),
+                      ("dual", (n, C) -> C == 1 ? [ForwardDiff.Dual{:lw}(randn(rng), randn(rng), randn(rng)) for _ in 1:n] :
+                                         [SVector{C}(ForwardDiff.Dual{:lw}(randn(rng), randn(rng), randn(rng)) for _ in 1:C) for _ in 1:n]),
+                      ("complex", (n, C) -> C == 1 ? randn(rng, ComplexF64, n) : [SVector{C}(randn(rng, ComplexF64, C)) for _ in 1:n]))
+    (ename == "complex" && K isa Union{Stokeslet2D,Stokeslet3D}) && continue    # the Stokeslets take real and dual densities
+    N = D == 2 ? 4000 : 2500
+    pts = D == 2 ? mixed_points(rng, N) :
+          [SVector{3}(i <= N ÷ 2 ? 0.5 .+ 0.04 .* randn(rng, 3) : rand(rng, 3)) for i in 1:N]
+    pts = D == 2 ? pts : [clamp.(x, 0.001, 0.999) for x in pts]
+    C = K isa Union{Stokeslet2D,Stokeslet3D} ? D : 1
+    m = CubeKernelIndependent{D}(K; p=p)
+    f = FMM(m, pts; ppl=30, bbox=(zero(SVector{D,Float64}), 1.0))
+    st = build_expansions(f, pts, dens(N, C))
+    Mp = st.multipoles
+    for l in 3:nlevels(f)
+        il = f.tree.ilists[l]
+        isempty(il.tgt) && continue
+        lr = f.tree.level_range[l]
+        off = first(lr) - 1
+        ops = f.ops[l]
+        pL = randn(rng, size(st.plocals, 1), length(lr)) .* one(eltype(Mp))
+        ref = copy(pL)
+        for fidx in eachindex(ops.M2L), q in FlexibleFMM.pair_range(il, fidx)
+            apply!(view(ref, :, il.tgt[q] - off), ops.M2L[fidx], Mp[:, il.src[q]], ops.m2l_scale)
+        end
+        before = copy(pL)
+        FlexibleFMM.m2l_level!(pL, m, ops, Mp, il, off, st)
+        scale = _maxabs(ref - before)
+        @test _maxabs(pL - ref) <= 1e-12 * scale
+        untouched = setdiff(1:length(lr), il.torder .- off)
+        @test pL[:, untouched] == before[:, untouched]
+    end
+end
+
 @testset "end to end: $(name)" for (name, K, dens, tol) in (
         ("Laplace", Laplace2D(), n -> randn(rng, n), 1e-7),
         ("Laplace, complex densities", Laplace2D(), n -> randn(rng, ComplexF64, n), 1e-7),

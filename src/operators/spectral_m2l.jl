@@ -52,10 +52,14 @@ end
 # Frequency blocks of the level-wise path: a block's data for a box is 2B·ncp reals,
 # and a thread's working set over its pairs is that times the boxes it touches, so
 # the block shrinks with the number of columns per box (nc components × np parts)
-# to keep the working set in cache: the largest power of two up to 64/ncp (at least
-# 8) that divides (2p)^D, so that the blocked layout is exactly the size of the spectra.
+# to keep the working set in cache: the largest power of two up to 16 (64/ncp when
+# that is less, at least 8) that divides the spectrum's length, so that the blocked
+# layout is exactly the size of the spectra. 16 rather than 64: with the targets'
+# sums held in registers (`_hadamard_target!`) the larger blocks only enlarge the
+# working set and leave fewer blocks to share among the threads (on an M3 Max, 3D
+# Laplace at p = 8, 60 Gaussians: the products 1.6 times faster at 16 than at 64).
 function _block_size(nfreq::Int, ncp::Int)
-    B = 64
+    B = 16
     while B > 8 && B * ncp > 64
         B >>= 1
     end
@@ -189,10 +193,11 @@ end
 # The Hadamard stage runs in a frequency-blocked layout, `(2B, nc·np·nboxes, nblocks)`
 # reals with the real parts of a block's B frequencies followed by the imaginary
 # parts: a block's data for every box is contiguous and small enough to stay in
-# cache while all pairs of the level are processed, the inner loop is a plain real
-# multiply-add over B entries, and blocks are independent, so threads own disjoint
-# blocks with no synchronisation. `Sb` is `Û`'s memory and `Ub` is `Σ̂`'s: each
-# transpose writes into the buffer whose contents are no longer needed.
+# cache while all pairs of the level are processed, a target's sums over its pairs
+# stay in registers, W entries at a time (`_hadamard_target!`), and blocks are
+# independent, so threads own disjoint blocks with no synchronisation. `Sb` is `Û`'s
+# memory and `Ub` is `Σ̂`'s: each transpose writes into the buffer whose contents are
+# no longer needed.
 #
 # Real expansions of a real kernel (`RP`) use real-input transforms: the spectra
 # hold the `(p+1)·(2p)^(D-1)` non-redundant frequencies, 0.56× the full spectrum in
@@ -256,7 +261,7 @@ end
 # unroll into one vectorised pass: per entry all table and source values are loaded
 # first, the 2nc accumulators formed, then the 2nc stores made, so that a symmetric
 # kernel (`sym`, T_ab = T_ba) loads each distinct table once (`ivdep`: iteration q
-# touches only entry q of every stream).
+# touches only entry q of every stream). Used for nc ≥ 3 (`_hadamard_level!`).
 @generated function _hadamard_block!(Ub::Array{R,3}, ut::Int, Sb::Array{R,3}, us::Int,
                                      tr::Vector{Vector{R}}, ti::Vector{Vector{R}}, tt::Int,
                                      B::Int, stride::Int, ::Val{nc}, ::Val{sym}) where {R,nc,sym}
@@ -283,6 +288,108 @@ end
         end
         return nothing
     end
+end
+
+# One target's sums over all its pairs (`kr` of `tsrc`, `tfar`), on W entries of a block
+# and for all component pairs at once, on linear indices: Ub[a] = Σ_pairs Σ_b T_ab ⊙ Sb[b]
+# for a, b in 1:nc, where column a of the target starts at ut + (a-1)·stride (real parts
+# of the block's B entries, then imaginary parts; ut already advanced to the W entries),
+# column b of source s at sbase + (s - soff)·sstep + (b-1)·stride, and the tables' parts
+# are the separate vectors (trh, tih when `RP`, else tr, ti)[(a-1)nc+b] read at tt + i.
+# The 2·nc·W sums stay in registers across the pairs, so a pair costs the loads of its
+# tables and its source and no traffic of the target's (the per-pair read-add-store of
+# the target was what bounded the products: 4 to 6 GFlop/s a thread on an M3 Max, 2.2
+# times faster this way at p = 6 and 1.6 at p = 8). Generated per nc, W: a symmetric
+# kernel (`sym`, T_ab = T_ba) loads each distinct table once.
+@generated function _hadamard_target!(Ub::Array{R,3}, ut::Int, Sb::Array{R,3}, sbase::Int, soff::Int, sstep::Int,
+                                      M2L::Vector{<:SpectralM2L{R}}, tsrc::Vector{Int}, tfar::Vector{Int},
+                                      kr::UnitRange{Int}, tt::Int, B::Int, stride::Int,
+                                      ::Val{nc}, ::Val{sym}, ::Val{W}, ::Val{RP}) where {R,nc,sym,W,RP}
+    idx(a, b) = sym ? (min(a, b) - 1) * nc + max(a, b) : (a - 1) * nc + b
+    tabs = unique(idx(a, b) for a in 1:nc for b in 1:nc)
+    tr_(t) = Symbol(:tr_, t); ti_(t) = Symbol(:ti_, t)
+    vr(t, i) = Symbol(:vr_, t, :_, i); vi(t, i) = Symbol(:vi_, t, :_, i)
+    sr(b, i) = Symbol(:sr_, b, :_, i); si(b, i) = Symbol(:si_, b, :_, i)
+    ar(a, i) = Symbol(:ar_, a, :_, i); ai(a, i) = Symbol(:ai_, a, :_, i)
+    init = [:($(ar(a, i)) = zero(R); $(ai(a, i)) = zero(R)) for a in 1:nc for i in 1:W]
+    rf, jf = RP ? (:trh, :tih) : (:tr, :ti)
+    hoist = [:($(tr_(t)) = op.$rf[$t]; $(ti_(t)) = op.$jf[$t]) for t in tabs]
+    body = Expr[]
+    for i in 1:W
+        for t in tabs
+            push!(body, :($(vr(t, i)) = $(tr_(t))[tt + $i]; $(vi(t, i)) = $(ti_(t))[tt + $i]))
+        end
+        for b in 1:nc
+            push!(body, :($(sr(b, i)) = Sb[s + ($b - 1) * stride + $i]; $(si(b, i)) = Sb[s + ($b - 1) * stride + B + $i]))
+        end
+        for a in 1:nc, b in 1:nc
+            t = idx(a, b)
+            push!(body, :($(ar(a, i)) = muladd($(vr(t, i)), $(sr(b, i)), muladd(-$(vi(t, i)), $(si(b, i)), $(ar(a, i))))))
+            push!(body, :($(ai(a, i)) = muladd($(vr(t, i)), $(si(b, i)), muladd($(vi(t, i)), $(sr(b, i)), $(ai(a, i))))))
+        end
+    end
+    stores = [:(Ub[ut + ($a - 1) * stride + $i] = $(ar(a, i)); Ub[ut + ($a - 1) * stride + B + $i] = $(ai(a, i)))
+              for a in 1:nc for i in 1:W]
+    quote
+        $(init...)
+        @inbounds for kp in kr
+            s = sbase + (tsrc[kp] - soff) * sstep
+            op = M2L[tfar[kp]]
+            $(hoist...)
+            $(body...)
+        end
+        @inbounds begin
+            $(stores...)
+        end
+        return nothing
+    end
+end
+# W, the entries of a pass: 2·nc·W sums, kept within the 32 vector registers of the
+# 128-bit SIMD units (two reals each) with room for the loads. Three components or
+# more keep the per-pair `_hadamard_block!`: no width pays there (3D Stokeslet,
+# p = 6: at 4 the passes over the pairs cost more than the target's traffic they
+# save, 2.1 times slower; at 16 the sums spill, 6% slower).
+_hadamard_width(nc::Int) = nc == 1 ? 16 : 8
+
+# the Hadamard products of a level in the blocked layout: threads over blocks; per
+# block every target in Morton order (its block stays in cache across its passes and
+# neighbouring targets share sources), B ÷ W passes over its pairs per part; with
+# three components or more, pair by pair into the target's block (`_hadamard_block!`)
+_rp(::Val{RP}) where {RP} = RP
+function _hadamard_level!(Ub::Array{R,3}, Sb::Array{R,3}, il::InteractionList, M2L::Vector{<:SpectralM2L{R}},
+                          off::Int, B::Int, np::Int, NC::Val{nc}, SYM::Val, WV::Val{W}, RPV::Val) where {R,nc,W}
+    ncols = size(Ub, 2)
+    ncp = nc * np
+    Threads.@threads :dynamic for blk in 1:size(Ub, 3)
+        @inbounds begin
+            cbase = (blk - 1) * ncols * 2B          # linear offset of this block's columns
+            # columns no pair writes (targets without far pairs, ghosts) stay zero
+            for i in cbase + 1:cbase + ncols * 2B
+                Ub[i] = zero(R)
+            end
+            tbase = (blk - 1) * B
+            for q in eachindex(il.torder)
+                t = (il.torder[q] - off - 1) * ncp
+                kr = il.tptr[q]:il.tptr[q+1]-1
+                if nc <= 2
+                    for k in 1:np, q0 in 0:W:B-1
+                        _hadamard_target!(Ub, cbase + (t + k - 1) * 2B + q0, Sb, cbase + (k - 1) * 2B + q0, off + 1, ncp * 2B,
+                                          M2L, il.tsrc, il.tfar, kr, tbase + q0, B, np * 2B, NC, SYM, WV, RPV)
+                    end
+                else
+                    for kp in kr
+                        s = (il.tsrc[kp] - off - 1) * ncp
+                        op = M2L[il.tfar[kp]]
+                        for k in 1:np
+                            _hadamard_block!(Ub, cbase + (t + k - 1) * 2B, Sb, cbase + (s + k - 1) * 2B,
+                                             _rp(RPV) ? op.trh : op.tr, _rp(RPV) ? op.tih : op.ti, tbase, B, np * 2B, NC, SYM)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return Ub
 end
 
 # spectra (nfreq × ncols) -> blocked real layout, and back
@@ -372,29 +479,7 @@ function _spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::Abstr
     B = ws.B
     Sb, Ub = ws.Sb, ws.Ub
     _to_blocked!(Sb, reshape(Σ̂, nfreq, ncp * nl), B)
-    ncols = ncp * nl
-    Threads.@threads :dynamic for blk in 1:size(Ub, 3)
-        @inbounds begin
-            cbase = (blk - 1) * ncols * 2B          # linear offset of this block's columns
-            for i in cbase + 1:cbase + ncols * 2B
-                Ub[i] = zero(R)
-            end
-            tbase = (blk - 1) * B
-            # targets in Morton order, each with all its pairs: the target's block stays in
-            # cache across its pairs and neighbouring targets share sources
-            for q in eachindex(il.torder)
-                t = (il.torder[q] - off - 1) * ncp
-                for kp in il.tptr[q]:il.tptr[q+1]-1
-                    s = (il.tsrc[kp] - off - 1) * ncp
-                    op = ops.M2L[il.tfar[kp]]
-                    for k in 1:np
-                        _hadamard_block!(Ub, cbase + (t + k - 1) * 2B, Sb, cbase + (s + k - 1) * 2B,
-                                         RP ? op.trh : op.tr, RP ? op.tih : op.ti, tbase, B, np * 2B, NC, SYM)
-                    end
-                end
-            end
-        end
-    end
+    _hadamard_level!(Ub, Sb, il, ops.M2L, off, B, np, NC, SYM, Val(min(_hadamard_width(nc), B)), Val(RP))
     _from_blocked!(reshape(Û, nfreq, ncp * nl), Ub, B)
     # dense corrections per pair: the pinned pressure and the point-source column,
     # over the level's by-target view in one thread region (the tasks own targets;
