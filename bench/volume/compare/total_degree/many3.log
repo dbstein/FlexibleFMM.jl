@@ -1,0 +1,16 @@
+many3  tol 1e-02 q  6 p  4 n   - |S|  216 | leaves   11586 | apply 0.2066 down 0.0858 near 0.1026 | rel 3.10e-04
+many3  tol 1e-03 q  8 p  6 n   - |S|  512 | leaves   11838 | apply 0.7303 down 0.2925 near 0.3858 | rel 1.16e-05
+many3  tol 1e-04 q  8 p  6 n   - |S|  512 | leaves   18145 | apply 1.1690 down 0.4820 near 0.6009 | rel 3.48e-06
+many3  tol 1e-04 q  6 p  6 n   - |S|  216 | leaves   42078 | apply 1.7013 down 1.1781 near 0.3920 | rel 3.05e-06
+many3  tol 1e-03 q 10 p  6 n   - |S| 1000 | leaves    7883 | apply 1.1384 down 0.2198 near 0.8337 | rel 4.97e-06
+many3  tol 1e-02 q  6 p  4 n   5 |S|   56 | leaves   20658 | apply 0.2266 down 0.1795 near 0.0458 | rel 2.74e-03
+many3  tol 1e-02 q  7 p  6 n   8 |S|  153 | leaves   11761 | apply 0.4107 down 0.3299 near 0.0800 | rel 1.01e-03
+many3  tol 1e-03 q  7 p  6 n   8 |S|  153 | leaves   16423 | apply 0.5837 down 0.4397 near 0.1132 | rel 1.34e-04
+many3  tol 1e-02 q  8 p  6 n   9 |S|  208 | leaves    9983 | apply 0.3773 down 0.2677 near 0.0916 | rel 7.31e-04
+many3  tol 1e-03 q  8 p  6 n   9 |S|  208 | leaves   14036 | apply 0.5202 down 0.3941 near 0.1265 | rel 2.22e-04
+many3  tol 1e-02 q  8 p  6 n  10 |S|  256 | leaves    9150 | apply 0.3931 down 0.2300 near 0.1153 | rel 5.16e-04
+many3  tol 1e-03 q  8 p  6 n  10 |S|  256 | leaves   12783 | apply 0.5590 down 0.3527 near 0.1595 | rel 9.93e-05
+many3  tol 1e-04 q  8 p  6 n  10 |S|  256 | leaves   16955 | apply 0.7519 down 0.4614 near 0.2143 | rel 1.16e-05
+many3  tol 1e-02 q 10 p  6 n  12 |S|  425 | leaves    7183 | apply 0.4312 down 0.2161 near 0.1750 | rel 4.83e-04
+many3  tol 1e-03 q 10 p  6 n  12 |S|  425 | leaves    9766 | apply 0.5645 down 0.2798 near 0.2336 | rel 6.41e-05
+many3  tol 1e-04 q  8 p  8 n  11 |S|  304 | leaves   15282 | apply 1.2755 down 0.9347 near 0.2306 | rel 5.96e-06

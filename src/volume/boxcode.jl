@@ -16,6 +16,12 @@
 #            three dimensions one table per symmetry class of positions, applied
 #            through the node permutation of each pair
 # and M2M, M2L and L2L are the passes of fmm.jl, unchanged.
+#
+# With `degree = n` a box's density and its potential are instead its Chebyshev
+# coefficients of total degree ≤ n (`coefficient_set`): the leaves' values in by one
+# product (`A`), every operator above multiplied by `A` on its output and by `V` on
+# its input (tables.jl), and the potentials out by one product (`V`). The near
+# field's products shrink from q^D to |S| on both sides.
 
 struct NearList
     tgt::Vector{Int}     # columns of the target leaves
@@ -24,8 +30,8 @@ struct NearList
 end
 
 """
-    BoxCode(kernel, f; bbox, tol=1e-6, method=KernelIndependent, order, min_level=3, max_level=20, threaded=false)
-    BoxCode(method::AbstractMethod, f; bbox, order, tol, min_level=3, max_level=20, threaded=false)
+    BoxCode(kernel, f; bbox, tol=1e-6, method=KernelIndependent, order, degree=nothing, min_level=3, max_level=20, threaded=false)
+    BoxCode(method::AbstractMethod, f; bbox, order, degree=nothing, tol, min_level=3, max_level=20, threaded=false)
 
 A box code for the volume potential `u(x) = ∫_Ω K(y, x) f(y) dy` on the square or
 cube `Ω = bbox = (origin, width)`, of the callable density `f(x, y)` or
@@ -51,6 +57,15 @@ children's nodes (so a narrow feature may be resolved less finely in `f` than a
 broad one of the same weight in `u`). Given a method instance instead, `tol`
 defaults to what that method delivers (`method_tolerance`), and `order` to the
 order for that `tol`.
+
+`degree`: with an integer `n`, the near field, the translations' leaf operators and
+the ghosts work on each leaf's Chebyshev coefficients of total degree ≤ `n` (and `<
+order` in each variable) instead of its `order^D` values: the density is projected
+onto those polynomials on the way in and the potential on the way out, so the
+result is that projection of the tensor box code's on the projected density. The
+near field's products shrink from `order^D` to that many coefficients on both sides.
+`nothing`, the default, keeps the tensor basis. The interface is the same either way:
+values at the nodes in and out.
 
 `min_level`: boxes above that level are always split; a feature of `f` that falls
 between the nodes of every box examined is not seen by any tolerance, and this is
@@ -84,10 +99,13 @@ struct BoxCode{D,T,Tf,O,FM<:FMM{D,T}}
     wpow::Int                             # the table of width w: w^wpow·(T̂ + clog·log(w)·1ωᵀ) (`table_scaling`)
     clog::T
     near::Vector{Vector{NearList}}        # per level, per class of tables
+    degree::Union{Nothing,Int}            # the coefficients of total degree ≤ degree, or the values (nothing)
+    A::Matrix{T}                          # with a degree: the values → the coefficients, per component (else 0 × 0)
+    V::Matrix{T}                          # the coefficients → the values
 end
 
-Base.show(io::IO, bc::BoxCode) = print(io, "BoxCode(order ", bc.order, ", tol ", bc.tol, ", ", length(bc.leaves),
-                                       " leaves, ", bc.fmm, ")")
+Base.show(io::IO, bc::BoxCode) = print(io, "BoxCode(order ", bc.order, bc.degree === nothing ? "" : ", degree $(bc.degree)",
+                                       ", tol ", bc.tol, ", ", length(bc.leaves), " leaves, ", bc.fmm, ")")
 
 # ---- what a tolerance asks of the order and of the method ----
 
@@ -242,19 +260,30 @@ mutable struct DensityRule{D,T,Tf,Fn}
     accepted::T                           # first pass: ∫|f| over the boxes accepted so far
     peak::T                               # first pass: the largest w^a·∫_B|f| of those boxes
     unresolved::Int
+    const inS::Vector{Bool}               # the coefficients kept (all, for the tensor basis)
+    const H::Vector{Matrix{T}}            # 1D: coefficients → values at the nodes of the lower and upper half
 end
 
 function DensityRule(f::Fn, ::Type{Tf}, origin::SVector{D,T}, W0::T, q::Int, a::Int, tol::Float64,
-                     min_level::Int, max_level::Int, threaded::Bool, ncomp::Int=1) where {Fn,Tf,D,T}
+                     min_level::Int, max_level::Int, threaded::Bool, ncomp::Int=1;
+                     degree::Union{Nothing,Int}=nothing) where {Fn,Tf,D,T}
     VI = Matrix(chebyshev_vandermonde_inverse(q, T))
     x = chebyshev_points(q, T)
-    A = [chebyshev_vandermonde(x ./ 2 .+ (b - T(0.5)), q) * VI for b in 0:1]
-    tail = vec([any(>=(q - 1), Tuple(I)) for I in CartesianIndices(ntuple(_ -> q, Val(D)))])
+    H = [chebyshev_vandermonde(x ./ 2 .+ (b - T(0.5)), q) for b in 0:1]
+    A = [h * VI for h in H]
+    ks = [Tuple(I) .- 1 for I in vec(CartesianIndices(ntuple(_ -> q, Val(D))))]
+    if degree === nothing
+        tail = [any(>=(q - 2), k) for k in ks]           # the last two shells
+        inS = fill(true, length(ks))
+    else
+        inS = [sum(k) <= degree for k in ks]
+        tail = [sum(k) >= degree - 1 for k in ks]       # S's last two shells and all outside S
+    end
     K = Tuple{Int,SVector{D,Int}}
     return DensityRule{D,T,Tf,Fn}(f, origin, W0, q, ncomp, a, tol, min_level, max_level, threaded,
                                   chebyshev_tensor_nodes(Val(D), q, T), VI, A, tail, basis_integrals(Val(D), q, T),
                                   Dict{K,Vector{Tf}}(), Dict{K,T}(), Tuple{Int,SVector{D,Int},T}[], false, zero(T), zero(T),
-                                  zero(T), 0)
+                                  zero(T), 0, inS, H)
 end
 # m of the first pass's accepted boxes (see above)
 function _potential_mass(r::DensityRule{D,T}) where {D,T}
@@ -332,9 +361,15 @@ function (r::DensityRule{D,T,Tf})(l::Int, cells::Vector{SVector{D,Int}}) where {
                     @inbounds for j in 1:nq
                         r.tail[j] && (e = max(e, abs(out[j])))
                     end
+                    full = all(r.inS)
+                    cS = full ? out : out .* r.inS       # the projection onto S, as coefficients
                     for δk in offs
                         Vc = r.samples[(l + 1, 2 * cells[c] + δk)]
-                        _tensor_apply!(out, ntuple(d -> r.A[δk[d]+1], Val(D)), V, tmp, r.q)
+                        if full
+                            _tensor_apply!(out, ntuple(d -> r.A[δk[d]+1], Val(D)), V, tmp, r.q)
+                        else
+                            _tensor_apply!(out, ntuple(d -> r.H[δk[d]+1], Val(D)), cS, tmp, r.q)
+                        end
                         @inbounds for j in 1:nq
                             e = max(e, abs(out[j] - Vc[a+j]))
                         end
@@ -385,7 +420,7 @@ function BoxCode(K, f; bbox, tol::Real=1e-6, method=length(bbox[1]) == 3 ? CubeK
     return BoxCode(method_for_tolerance(method, K, tol), f; bbox=bbox, tol=tol, kwargs...)
 end
 function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
-                 order::Integer=default_order(tol, Val(dimension(m))),
+                 order::Integer=default_order(tol, Val(dimension(m))), degree::Union{Nothing,Integer}=nothing,
                  min_level::Integer=3, max_level::Integer=20, threaded::Bool=false)
     D = dimension(m)
     K = near_kernel(m)
@@ -393,6 +428,7 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
     wpow, _ = table_scaling(K, Val(D))       # throws for a kernel without tables, before any evaluation of f
     500 * eps(T) <= tol < 1 || throw(ArgumentError("tol must lie in [$(500 * eps(T)), 1) for $T kernels"))
     1 <= min_level <= max_level || throw(ArgumentError("expected 1 ≤ min_level ≤ max_level"))
+    degree === nothing || degree >= 0 || throw(ArgumentError("degree must be nonnegative"))
     origin, W = SVector{D,T}(bbox[1]), T(bbox[2])
     W > 0 || throw(ArgumentError("box width must be positive"))
     C = ncomp(K, Val(D))
@@ -400,7 +436,8 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
     length(f0) == C || throw(ArgumentError("the density must have $C component" * (C == 1 ? "" : "s")))
     Tf = promote_type(T, eltype(f0))
     Tf <: Number || throw(ArgumentError("the density must be a number, or $C of them"))
-    rule = DensityRule(f, Tf, origin, W, Int(order), wpow - D, Float64(tol), Int(min_level), Int(max_level), threaded, C)
+    rule = DensityRule(f, Tf, origin, W, Int(order), wpow - D, Float64(tol), Int(min_level), Int(max_level), threaded, C;
+                       degree=degree === nothing ? nothing : Int(degree))
     # first pass: the levels of the rule alone, for ∫|f|; second pass: the tree, against it
     cells = [zero(SVector{D,Int})]
     l = 1
@@ -428,12 +465,13 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
     end
     rule.unresolved > 0 &&
         @warn "BoxCode: $(rule.unresolved) boxes at max_level = $max_level do not meet the tolerance"
-    return _boxcode(m, tree, Int(order), density, Float64(tol), rule.mass, rule.unresolved)
+    return _boxcode(m, tree, Int(order), density, Float64(tol), rule.mass, rule.unresolved;
+                    degree=degree === nothing ? nothing : Int(degree))
 end
 
 # the plan of a given tree (built by `Tree(refine, origin, W0)`) and the densities of its leaves
 function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf}, tol::Float64, mass::Real,
-                  unresolved::Int) where {D,T,Tf}
+                  unresolved::Int; degree::Union{Nothing,Int}=nothing) where {D,T,Tf}
     D == dimension(m) || throw(ArgumentError("a $(D)-dimensional tree with a $(dimension(m))-dimensional method"))
     all(tree.has_source) || throw(ArgumentError("the tree of a box code is built by `Tree(refine, origin, W0)`"))
     K = near_kernel(m)
@@ -472,15 +510,29 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
     ghosted = [[i for i in leaf_nodes[l] if has_children(tree, i)] for l in 1:L]
     wpow, clog = table_scaling(K, Val(D))
     nt = near_tables(K, Val(D), q)
+    # the potential of the unit density on the unit box (of a component, in its own direction)
+    Ts = nt.reps[nt.class[self_colleague_slot(Val(D))]]
+    ghat = maximum(maximum(abs, sum(view(Ts, a+1:a+nq, a+1:a+nq); dims=2)) for a in 0:nq:(nk-1)*nq)
+    ω = basis_integrals(Val(D), q, T)
+    A = V = Matrix{T}(undef, 0, 0)
+    if degree !== nothing
+        # every operator on the coefficients of total degree ≤ degree (the file header)
+        A1, V1 = coefficient_maps(Val(D), q, degree)
+        nt = coefficient_tables(nt, A1, V1)
+        Ik = Matrix(1.0I, nk, nk)
+        A64, V64 = kron(Ik, A1), kron(Ik, V1)
+        S2M = [isempty(M) ? M : Matrix{O}(M * V64) for M in S2M]
+        L2T = [isempty(M) ? M : Matrix{O}(A64 * M) for M in L2T]
+        P = Matrix{T}(kron(Matrix(1.0I, nc, nc), A64) * P * V64)
+        ω = T.(transpose(V1) * Float64.(ω))
+        A, V = Matrix{T}(A64), Matrix{T}(V64)
+    end
     # In two dimensions every table in full: the gather and the add are then loops over
     # whole columns, half the cost of the permuted ones, and with the product of q² × q²
     # tables they are what the near field takes (by class it was up to 40% slower from
     # order 4 to 16); the 41 tables of order 16 are 22 MB, 88 MB for two components. In
     # three the 13 classes: 235 tables do not fit, and the product is all there is.
     D == 2 && (nt = expand_tables(nt))
-    # the potential of the unit density on the unit box (of a component, in its own direction)
-    Ts = nt.reps[nt.class[self_colleague_slot(Val(D))]]
-    ghat = maximum(maximum(abs, sum(view(Ts, a+1:a+nq, a+1:a+nq); dims=2)) for a in 0:nq:(nk-1)*nq)
     near = Vector{Vector{NearList}}(undef, L)
     for l in 1:L
         lists = [NearList(Int[], Int[], Int[]) for _ in nt.reps]
@@ -501,8 +553,8 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
     end
     return BoxCode{D,T,Tf,O,typeof(fmm)}(q, nk, tol, T(ghat * mass), unresolved, fmm, xhat,
                                          Matrix(chebyshev_vandermonde_inverse(q, T)), leaves, leaf_column, level_columns,
-                                         density, S2M, L2T, P, ghosted, NearTables{T}(nt), basis_integrals(Val(D), q, T),
-                                         wpow, T(clog), near)
+                                         density, S2M, L2T, P, ghosted, NearTables{T}(nt), ω,
+                                         wpow, T(clog), near, degree, A, V)
 end
 function _push_pair!(lists::Vector{NearList}, nt::NearTables, t::Int, tgt::Int, src::Int)
     nl = lists[nt.class[t]]
@@ -628,9 +680,10 @@ The expansions and buffers of one application of `bc` to densities of eltype `S`
 """
 struct BoxWorkspace{S,ST}
     state::ST
-    F::Matrix{S}         # densities by node: the leaves' and the ghosts'
+    F::Matrix{S}         # densities by node: the leaves' and the ghosts' (values, or coefficients with a degree)
     G::Matrix{S}         # gathered columns: the boxes of one product
     R::Matrix{S}         # products
+    U::Matrix{S}         # with a degree: the leaves' potentials as coefficients (else 0 × 0)
 end
 # The boxes per product. The near field's products are read back at once, by loops
 # that cost as much as the products themselves in two dimensions: 2^20 numbers a
@@ -644,13 +697,15 @@ function BoxWorkspace(bc::BoxCode{D,T}, ::Type{Tf}=eltype(bc.density)) where {D,
     m = f.method
     S = promote_type(operator_eltype(m), T, Tf)
     state = FMMState(f, S, T, (Tf,))
-    nq = bc.ncomp * length(bc.xhat)
+    nv = bc.ncomp * length(bc.xhat)
+    nq = bc.degree === nothing ? nv : size(bc.A, 1)          # the rows of a box's data
     rows = max(nq << D, partial_multipole_length(m))
     longest = max(maximum(length, f.tree.level_range), maximum(nl -> length(nl.tgt), Iterators.flatten(bc.near)))
     ncols = _box_chunk(nq, rows, longest)
+    U = bc.degree === nothing ? Matrix{S}(undef, 0, 0) : Matrix{S}(undef, nq, length(bc.leaves))
     return BoxWorkspace{S,typeof(state)}(state, Matrix{S}(undef, nq, nnodes(f.tree)),
                                          Matrix{S}(undef, max(nq, local_length(m)), ncols),
-                                         Matrix{S}(undef, rows, ncols))
+                                         Matrix{S}(undef, rows, ncols), U)
 end
 
 function _gather_columns!(G::AbstractMatrix, A::AbstractMatrix, cols::AbstractVector{Int})
@@ -671,9 +726,22 @@ function _set_densities!(ws::BoxWorkspace, bc::BoxCode{D}, fv::AbstractMatrix) w
     nq = size(F, 1)
     nc = 1 << D
     tree = bc.fmm.tree
-    @inbounds for (c, i) in enumerate(bc.leaves)
-        @simd for k in 1:nq
-            F[k, i] = fv[k, c]
+    if bc.degree === nothing
+        @inbounds for (c, i) in enumerate(bc.leaves)
+            @simd for k in 1:nq
+                F[k, i] = fv[k, c]
+            end
+        end
+    else
+        # the coefficients of the leaves, a product per piece of consecutive leaves
+        for ch in _pieces(length(bc.leaves), size(ws.R, 2))
+            R = view(ws.R, 1:nq, 1:length(ch))
+            mul!(R, bc.A, view(fv, :, ch))
+            @inbounds for (c, i) in enumerate(view(bc.leaves, ch))
+                @simd for k in 1:nq
+                    F[k, i] = R[k, c]
+                end
+            end
         end
     end
     for xl in bc.ghosted, ch in _pieces(length(xl), size(ws.G, 2))
@@ -756,7 +824,12 @@ end
 # add's ranges start and end at a change of target, so that no two threads add to
 # one column of `u` and each column takes its terms in the serial order: the result
 # is the serial one, bit for bit. Serial, it allocates nothing.
-function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace; threaded::Bool=Threads.nthreads() > 1) where {D,T}
+#
+# On coefficients (`CO`, a degree) the permutations carry a sign per entry, and
+# the constant 1 of the second term is the first coefficient of each component.
+_near!(u::AbstractMatrix, bc::BoxCode, ws::BoxWorkspace; threaded::Bool=Threads.nthreads() > 1) =
+    bc.degree === nothing ? _near!(u, bc, ws, Val(false), threaded) : _near!(u, bc, ws, Val(true), threaded)
+function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace, CO::Val, threaded::Bool) where {D,T}
     tree = bc.fmm.tree
     nt = bc.tables
     nq = size(ws.F, 1)
@@ -775,15 +848,15 @@ function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace; threaded:
                 src, tgt, perm = view(nl.src, ch), view(nl.tgt, ch), view(nl.perm, ch)
                 nth = threaded ? min(Threads.nthreads(), cld(n, 64)) : 1
                 if nth == 1
-                    _near_gather_cols!(G, ws.F, src, perm, nt, length(bc.ω), 1:n)
+                    _near_gather_cols!(G, ws.F, src, perm, nt, length(bc.ω), 1:n, CO)
                 else
-                    _near_gather_threads!(G, ws.F, src, perm, nt, length(bc.ω), nth)
+                    _near_gather_threads!(G, ws.F, src, perm, nt, length(bc.ω), nth, CO)
                 end
                 mul!(R, nt.reps[cl], G)
                 if nth == 1
-                    _near_add_cols!(u, R, G, tgt, perm, nt, bc.ω, α, β, 1:n)
+                    _near_add_cols!(u, R, G, tgt, perm, nt, bc.ω, α, β, 1:n, CO)
                 else
-                    _near_add_threads!(u, R, G, tgt, perm, nt, bc.ω, α, β, nth)
+                    _near_add_threads!(u, R, G, tgt, perm, nt, bc.ω, α, β, nth, CO)
                 end
             end
         end
@@ -791,31 +864,31 @@ function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace; threaded:
     return u
 end
 # the gather and the add of the columns `r` of a piece
-function _near_gather_cols!(G, F, src, perm, nt::NearTables, n::Int, r::UnitRange{Int})
+function _near_gather_cols!(G, F, src, perm, nt::NearTables, n::Int, r::UnitRange{Int}, CO::Val)
     if nt.permuted
-        _near_gather!(view(G, :, r), F, view(src, r), nt.nodes, nt.sgn, view(perm, r), n)
+        _near_gather!(view(G, :, r), F, view(src, r), nt.nodes, nt.sgn, view(perm, r), n, CO)
     else
         _gather_columns!(view(G, :, r), F, view(src, r))
     end
     return G
 end
-function _near_add_cols!(u, R, G, tgt, perm, nt::NearTables, ω, α, β, r::UnitRange{Int})
+function _near_add_cols!(u, R, G, tgt, perm, nt::NearTables, ω, α, β, r::UnitRange{Int}, CO::Val)
     if nt.permuted
-        _near_add!(u, view(R, :, r), view(G, :, r), view(tgt, r), nt.invnodes, nt.invsgn, view(perm, r), ω, α, β)
+        _near_add!(u, view(R, :, r), view(G, :, r), view(tgt, r), nt.invnodes, nt.invsgn, view(perm, r), ω, α, β, CO)
     else
-        _near_add!(u, view(R, :, r), view(G, :, r), view(tgt, r), ω, α, β)
+        _near_add!(u, view(R, :, r), view(G, :, r), view(tgt, r), ω, α, β, CO)
     end
     return u
 end
-function _near_gather_threads!(G, F, src, perm, nt::NearTables, n::Int, nth::Int)
+function _near_gather_threads!(G, F, src, perm, nt::NearTables, n::Int, nth::Int, CO::Val)
     Threads.@threads :dynamic for t in 1:nth
-        _near_gather_cols!(G, F, src, perm, nt, n, _thread_columns(length(src), nth, t))
+        _near_gather_cols!(G, F, src, perm, nt, n, _thread_columns(length(src), nth, t), CO)
     end
     return G
 end
-function _near_add_threads!(u, R, G, tgt, perm, nt::NearTables, ω, α, β, nth::Int)
+function _near_add_threads!(u, R, G, tgt, perm, nt::NearTables, ω, α, β, nth::Int, CO::Val)
     Threads.@threads :dynamic for t in 1:nth
-        _near_add_cols!(u, R, G, tgt, perm, nt, ω, α, β, _target_columns(tgt, nth, t))
+        _near_add_cols!(u, R, G, tgt, perm, nt, ω, α, β, _target_columns(tgt, nth, t), CO)
     end
     return u
 end
@@ -836,17 +909,24 @@ function _target_columns(tgt::AbstractVector{Int}, nth::Int, t::Int)
     return a:b
 end
 function _near_gather!(G::AbstractMatrix, F::AbstractMatrix, src::AbstractVector{Int}, nodes::Matrix{Int},
-                       sgn::Matrix{Int8}, perm::AbstractVector{Int}, n::Int)
+                       sgn::Matrix{Int8}, perm::AbstractVector{Int}, n::Int, ::Val{CO}=Val(false)) where {CO}
     @inbounds for b in 0:n:size(G, 1)-n, (c, i) in enumerate(src)
         p = perm[c]
-        sg = sgn[b+1, p]
-        @simd for k in b+1:b+n
-            G[k, c] = sg * F[nodes[k, p], i]
+        if CO
+            @simd for k in b+1:b+n
+                G[k, c] = sgn[k, p] * F[nodes[k, p], i]
+            end
+        else
+            sg = sgn[b+1, p]
+            @simd for k in b+1:b+n
+                G[k, c] = sg * F[nodes[k, p], i]
+            end
         end
     end
     return G
 end
-function _near_add!(u::AbstractMatrix, R::AbstractMatrix, G::AbstractMatrix, tgt::AbstractVector{Int}, ω::Vector, α, β)
+function _near_add!(u::AbstractMatrix, R::AbstractMatrix, G::AbstractMatrix, tgt::AbstractVector{Int}, ω::Vector, α, β,
+                    ::Val{CO}=Val(false)) where {CO}
     n = length(ω)
     @inbounds for b in 0:n:size(R, 1)-n, (c, j) in enumerate(tgt)
         s = zero(eltype(G))
@@ -856,14 +936,21 @@ function _near_add!(u::AbstractMatrix, R::AbstractMatrix, G::AbstractMatrix, tgt
             end
             s *= β
         end
-        @simd for k in b+1:b+n
-            u[k, j] += α * (R[k, c] + s)
+        if CO
+            @simd for k in b+1:b+n
+                u[k, j] += α * R[k, c]
+            end
+            u[b+1, j] += α * s
+        else
+            @simd for k in b+1:b+n
+                u[k, j] += α * (R[k, c] + s)
+            end
         end
     end
     return u
 end
 function _near_add!(u::AbstractMatrix, R::AbstractMatrix, G::AbstractMatrix, tgt::AbstractVector{Int}, invnodes::Matrix{Int},
-                    invsgn::Matrix{Int8}, perm::AbstractVector{Int}, ω::Vector, α, β)
+                    invsgn::Matrix{Int8}, perm::AbstractVector{Int}, ω::Vector, α, β, ::Val{CO}=Val(false)) where {CO}
     n = length(ω)
     @inbounds for b in 0:n:size(R, 1)-n, (c, j) in enumerate(tgt)
         p = perm[c]
@@ -875,9 +962,16 @@ function _near_add!(u::AbstractMatrix, R::AbstractMatrix, G::AbstractMatrix, tgt
             end
             s *= β
         end
-        sg = invsgn[b+1, p]
-        @simd for k in b+1:b+n
-            u[k, j] += α * (sg * (R[invnodes[k, p], c] + s))
+        if CO
+            @simd for k in b+1:b+n
+                u[k, j] += α * (invsgn[k, p] * R[invnodes[k, p], c])
+            end
+            u[b+1, j] += α * (invsgn[b+1, p] * s)
+        else
+            sg = invsgn[b+1, p]
+            @simd for k in b+1:b+n
+                u[k, j] += α * (sg * (R[invnodes[k, p], c] + s))
+            end
         end
     end
     return u
@@ -898,8 +992,14 @@ function volume_potential!(u::AbstractMatrix, bc::BoxCode, fv::AbstractMatrix=bc
     _set_densities!(ws, bc, fv)
     upward_pass!(ws.state, bc.fmm, VolumeS2M(bc, ws))
     downward_pass!(ws.state, bc.fmm)
-    _far!(u, bc, ws)
-    _near!(u, bc, ws)
+    if bc.degree === nothing
+        _far!(u, bc, ws)
+        _near!(u, bc, ws)
+    else
+        _far!(ws.U, bc, ws)
+        _near!(ws.U, bc, ws)
+        mul!(u, bc.V, ws.U)
+    end
     return u
 end
 

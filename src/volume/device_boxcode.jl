@@ -83,6 +83,7 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
                        near_chunk::Integer=clamp(nextpow(2, (1 << 22) ÷ (3^D * bc.ncomp * length(bc.xhat))), 256,
                                                  1 << 15)) where {D,T}
     near_chunk >= 1 || throw(ArgumentError("near_chunk must be positive"))
+    bc.degree === nothing || throw(ArgumentError("the device box code takes the tensor basis (degree = nothing) for now"))
     f = bc.fmm
     tree = f.tree
     TO = eltype

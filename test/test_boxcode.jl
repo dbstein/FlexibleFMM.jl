@@ -7,7 +7,7 @@ using FlexibleFMM: BoxWorkspace, VolumeS2M, default_order, method_for_tolerance,
     _near_gather!, _near_add!, basis_integrals, _s2m_degree, _volume_s2m, _fold_s2m, _target_columns, l2t, local_length, operator_eltype,
     TableRules, TableWork3, KernelEntry, DensityRule, _potential_mass, _moments_inside!, _tensor_apply!, _boxcode, _set_densities!,
     _far!, _near!, upward_pass!, downward_pass!, chebyshev_points, chebyshev_tensor_nodes, chebyshev_vandermonde_inverse,
-    nlevels, nnodes, has_children, center, width, level_width
+    nlevels, nnodes, has_children, center, width, level_width, coefficient_set, coefficient_maps, coefficient_tables
 
 # u = Σ a·exp(-|x - c|²/σ²) and f = -Δu; in free space u is the volume potential of f
 # (every Gaussian is below 1e-16 at the boundary of the unit square)
@@ -743,4 +743,73 @@ end
     b6 = BoxCode(m, stokes3_f; bbox=UNIT_CUBE, tol=1e-3, order=4, threaded=true)
     u6 = volume_potential(b6)
     @test maximum(abs, u6 - nodal(stokes3_u, box_nodes(b6))) < 1e-3 * b6.scale
+end
+
+# The truncated basis (`degree = n`): the result is the projection of the tensor box
+# code's on the projected density, P·bc(P f), with P = V·A the projection onto the
+# Chebyshev coefficients of total degree ≤ n, to rounding: on adaptive trees with
+# ghosts, with the log term in 2D, with the symmetry classes in 3D, for the Stokeslets'
+# components. The full set of coefficients is the tensor box code itself. A degree
+# refines on the coefficients it keeps, so the tensor box code compared with is built on
+# the same tree.
+@testset "coefficients of total degree ≤ n: $(name)" for (name, K, f, box, q, n, kw) in (
+        ("Laplace 2D, circles", Laplace2D(), box_f, UNIT_BOX, 6, 4, (; tol=1e-6, min_level=4)),
+        ("Laplace 2D, squares", Laplace2D(), box_f, UNIT_BOX, 6, 6, (; tol=1e-6, min_level=4, method=SquareKernelIndependent)),
+        ("Laplace 3D", Laplace3D(), box3_f, UNIT_CUBE, 5, 5, (; tol=1e-3)),
+        ("Stokeslet 2D", Stokeslet2D(), stokes2_f, UNIT_BOX, 6, 5, (; tol=1e-4)),
+        ("Stokeslet 3D", Stokeslet3D(), stokes3_f, UNIT_CUBE, 4, 4, (; tol=1e-2)))
+    D = length(box[1])
+    b1 = BoxCode(K, f; bbox=box, order=q, degree=n, kw...)
+    tensor(b) = _boxcode(b.fmm.method, b.fmm.tree, q, b.density, b.tol, 1.0, 0)
+    b0 = tensor(b1)
+    @test b1.degree == n && b0.degree === nothing && b1.leaves == b0.leaves && count(b1.fmm.tree.ghost) > 0
+    A, V = coefficient_maps(Val(D), q, n)
+    S = coefficient_set(Val(D), q, n)
+    @test S[1] == 1 && length(S) == count(I -> sum(Tuple(I)) - D <= n, CartesianIndices(ntuple(_ -> q, D)))
+    @test size(A) == (length(S), q^D) && A * V ≈ I
+    P = kron(Matrix(1.0I, b0.ncomp, b0.ncomp), V * A)
+    u1 = volume_potential(b1)
+    ref = P * volume_potential(b0, P * b0.density)
+    @test maximum(abs, u1 - ref) <= 1e-12 * maximum(abs, ref)
+    # another density, and its derivative through dual numbers
+    g = randn(MersenneTwister(3), size(b0.density))
+    ug = volume_potential(b1, g)
+    @test maximum(abs, ug - P * volume_potential(b0, P * g)) <= 1e-12 * maximum(abs, ug)
+    ud = volume_potential(b1, ForwardDiff.Dual{Nothing}.(b1.density, g))
+    @test ForwardDiff.value.(ud) ≈ u1 rtol = 1e-12
+    @test ForwardDiff.partials.(ud, 1) ≈ ug rtol = 1e-12
+    # all the coefficients: the tensor box code
+    bf = BoxCode(K, f; bbox=box, order=q, degree=D * (q - 1), kw...)
+    u0 = volume_potential(tensor(bf))
+    @test maximum(abs, volume_potential(bf) - u0) <= 1e-12 * maximum(abs, u0)
+    # no allocations in the stages, nor in the last product
+    ws = BoxWorkspace(b1)
+    u2 = similar(u1)
+    volume_potential!(u2, b1, b1.density, ws)
+    @test u2 == u1
+    a = boxcode_stage_allocations(b1, ws, ws.U, b1.density)
+    a = boxcode_stage_allocations(b1, ws, ws.U, b1.density)
+    @test all(==(0), a)
+    @test (@allocated mul!(u2, b1.V, ws.U)) == 0
+    # on threads, the serial near field bit for bit
+    U1, U2 = zero(ws.U), zero(ws.U)
+    _near!(U1, b1, ws; threaded=false)
+    _near!(U2, b1, ws; threaded=true)
+    @test U1 == U2
+    @test_throws ArgumentError DeviceBoxCode(b1)
+    @test_throws ArgumentError BoxCode(K, f; bbox=box, order=q, degree=-1, kw...)
+end
+
+# the tables on the coefficients: every table, the permuted ones included, is A·T·V of
+# the table on the values (block diagonal A and V for the Stokeslet's components)
+@testset "the tables on the coefficients: $(nameof(typeof(K)))" for (K, D, q, n) in
+        ((Laplace3D(), 3, 4, 4), (Stokeslet3D(), 3, 3, 3), (Laplace2D(), 2, 5, 4), (Stokeslet2D(), 2, 4, 3))
+    nt = near_tables(K, Val(D), q)
+    A, V = coefficient_maps(Val(D), q, n)
+    ct = coefficient_tables(nt, A, V)
+    C = nt.ncomp
+    AC, VC = kron(Matrix(1.0I, C, C), A), kron(Matrix(1.0I, C, C), V)
+    ts = findall(!=(0), nt.class)
+    @test all(expand_table(ct, t) ≈ AC * expand_table(nt, t) * VC for t in ts)
+    @test ct.permuted == nt.permuted && size(ct.nodes) == (C * size(A, 1), size(nt.nodes, 2))
 end

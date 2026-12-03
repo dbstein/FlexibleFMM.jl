@@ -1,0 +1,6 @@
+paper  tol 1e-02 q 10 p  6 n   - |S| 1000 | leaves     120 | apply 0.0220 down 0.0036 near 0.0146 | rel 1.61e-06
+paper  tol 1e-03 q  8 p  8 n   - |S|  512 | leaves     568 | apply 0.0399 down 0.0203 near 0.0153 | rel 1.08e-06
+paper  tol 1e-04 q  8 p  8 n   - |S|  512 | leaves     736 | apply 0.0605 down 0.0326 near 0.0209 | rel 2.98e-08
+paper  tol 1e-02 q 10 p  6 n  11 |S|  352 | leaves     120 | apply 0.0095 down 0.0036 near 0.0036 | rel 1.17e-05
+paper  tol 1e-02 q 10 p  8 n  12 |S|  425 | leaves     120 | apply 0.0152 down 0.0073 near 0.0049 | rel 1.98e-06
+paper  tol 1e-02 q 11 p 10 n  14 |S|  620 | leaves     120 | apply 0.0263 down 0.0141 near 0.0074 | rel 9.83e-08

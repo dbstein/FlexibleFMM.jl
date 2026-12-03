@@ -1,0 +1,8 @@
+two3   tol 1e-03 q  8 p  6 n   - |S|  512 | leaves     869 | apply 0.0545 down 0.0197 near 0.0285 | rel 2.34e-06
+two3   tol 1e-04 q  8 p  8 n   - |S|  512 | leaves    1849 | apply 0.1786 down 0.1001 near 0.0652 | rel 9.61e-08
+two3   tol 1e-05 q  8 p  8 n   - |S|  512 | leaves    2794 | apply 0.2637 down 0.1696 near 0.0960 | rel 4.06e-08
+two3   tol 1e-03 q  8 p  8 n  10 |S|  256 | leaves     876 | apply 0.0686 down 0.0469 near 0.0128 | rel 3.09e-05
+two3   tol 1e-04 q  8 p  8 n  10 |S|  256 | leaves    1156 | apply 0.0838 down 0.0601 near 0.0171 | rel 5.80e-06
+two3   tol 1e-04 q  8 p  8 n  11 |S|  304 | leaves     897 | apply 0.0708 down 0.0479 near 0.0153 | rel 4.82e-06
+two3   tol 1e-03 q 10 p  8 n  12 |S|  425 | leaves     799 | apply 0.0696 down 0.0388 near 0.0206 | rel 2.38e-05
+two3   tol 1e-04 q 10 p 10 n  13 |S|  500 | leaves     855 | apply 0.1277 down 0.0845 near 0.0265 | rel 1.44e-06

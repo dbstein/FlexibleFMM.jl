@@ -562,6 +562,86 @@ function expand_tables(nt::NearTables{T}) where {T}
                          fill(id, length(class)), nt.nodes, nt.sgn, nt.invnodes, nt.invsgn, false)
 end
 
+# ---- a truncated basis: the Chebyshev coefficients of total degree ≤ n ----
+#
+# A leaf's polynomial (degree < q in each variable) is kept as its tensor Chebyshev
+# coefficients c_k, k ∈ [0, q-1]^D, restricted to S = {k : k₁ + … + k_D ≤ n}. With
+# A the values at the q^D nodes → the coefficients in S and V the coefficients in S →
+# the values at the nodes, every operator of the plan becomes A·(operator)·V on the
+# side it acts on (docs/boxcode.md). S is downward closed, so the restriction of a
+# polynomial in S to a child box is in S, and a signed permutation of the axes maps S
+# to itself: T_k(-x) = (-1)^k·T_k(x), the first-kind nodes are symmetric, and the
+# permutation of the values is one of the coefficients with the signs (-1)^k of the
+# reflected axes (`coefficient_tables`).
+
+"""
+    coefficient_set(Val(D), q, n) -> Vector{Int}
+
+The tensor Chebyshev coefficients of total degree ≤ `n` (and `< q` in each
+variable), as linear indices of the `q^D` tensor (coordinate 1 fastest), in that
+order: the constant first.
+"""
+coefficient_set(::Val{D}, q::Int, n::Int) where {D} =
+    [j for (j, I) in enumerate(CartesianIndices(ntuple(_ -> q, Val(D)))) if sum(Tuple(I)) - D <= n]
+
+"""
+    coefficient_maps(Val(D), q, n) -> (A, V)
+
+`A` (|S| × q^D): the values at the tensor nodes → the coefficients in `S`
+(`coefficient_set`); `V` (q^D × |S|): the coefficients → the values. `A·V = I`,
+and `V·A` is the projection onto the polynomials of `S`.
+"""
+function coefficient_maps(::Val{D}, q::Int, n::Int) where {D}
+    VI = Matrix(chebyshev_vandermonde_inverse(q, Float64))
+    Vd = chebyshev_vandermonde(chebyshev_points(q, Float64), q)
+    S = coefficient_set(Val(D), q, n)
+    CI = CartesianIndices(ntuple(_ -> q, Val(D)))
+    A = Matrix{Float64}(undef, length(S), q^D)
+    V = Matrix{Float64}(undef, q^D, length(S))
+    for (r, j) in enumerate(S)
+        k = Tuple(CI[j])
+        A[r, :] = reduce(kron, reverse([VI[k[d], :] for d in 1:D]))
+        V[:, r] = reduce(kron, reverse([Vd[:, k[d]] for d in 1:D]))
+    end
+    return A, V
+end
+
+"""
+    coefficient_tables(nt::NearTables, A, V) -> NearTables
+
+The tables of `nt` on the coefficients: each representative `A·T·V` (per
+component, `A` and `V` block diagonal), and the permutations of the values as the
+signed permutations they are of the coefficients, found as `A·Q_g·V` for the
+signed gather `Q_g` of each element (and checked to be one).
+"""
+function coefficient_tables(nt::NearTables{Float64}, A::Matrix{Float64}, V::Matrix{Float64})
+    C = nt.ncomp
+    AC = kron(Matrix(1.0I, C, C), A)
+    VC = kron(Matrix(1.0I, C, C), V)
+    m = size(AC, 1)
+    nodes = Matrix{Int}(undef, m, size(nt.nodes, 2))
+    sgn = Matrix{Int8}(undef, m, size(nt.nodes, 2))
+    for g in axes(nt.nodes, 2)
+        Qc = AC * (view(nt.sgn, :, g) .* VC[view(nt.nodes, :, g), :])
+        for r in 1:m
+            c = argmax(abs.(view(Qc, r, :)))
+            v = Qc[r, c]
+            (abs(abs(v) - 1) < 1e-8 && sum(abs, view(Qc, r, :)) - abs(v) < 1e-8) ||
+                error("the symmetry is not a signed permutation of the coefficients")
+            nodes[r, g] = c
+            sgn[r, g] = v > 0 ? Int8(1) : Int8(-1)
+        end
+    end
+    invnodes = similar(nodes)
+    invsgn = similar(sgn)
+    for g in axes(nodes, 2)
+        invnodes[view(nodes, :, g), g] = 1:m
+        invsgn[view(nodes, :, g), g] = view(sgn, :, g)
+    end
+    return NearTables{Float64}(nt.q, C, [AC * R * VC for R in nt.reps], nt.fine, nt.class, nt.perm, nodes, sgn,
+                               invnodes, invsgn, nt.permuted)
+end
+
 """
     prolongation(Val(D), q, k, T=Float64) -> q^D × q^D matrix
 

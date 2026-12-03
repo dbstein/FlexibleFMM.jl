@@ -13,6 +13,8 @@ repository root; the `.sh` scripts write to `$OUT` (default: the current directo
   `file:<path>`, Gaussians written by `many3.jl <path> [n [seed]]` (`vol_bench -test 4 -g <path>`).
 - `ours_metal.jl <path> <case>...` (`--project=bench/gpu`): the file's Gaussians in Float32,
   the host against the device.
+- `total_degree/`: the total-degree leaf basis (`degree`) against the tensor basis (its
+  README).
 - `<blas>`: `openblas` or `accelerate` (`use_accelerate()`).
 - A case is `tol`, or `tol:order:p[:min_level]`; with `p` the cube method's order is
   fixed and `tol` sets only the tree. `ours2d.jl` takes `tol` or `tol:order:level` (a

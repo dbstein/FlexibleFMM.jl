@@ -216,6 +216,45 @@ Three things make the measured gap smaller than the per-pair ratio:
 - **Our ghosts cost a little.** Their densities are 12% of an application at
   order 12; PVFMM pays instead with coarse–fine tables.
 
+## The total-degree leaf basis, an option
+
+Item 2 below. `BoxCode(…; degree = n)` keeps the Chebyshev coefficients
+`k ∈ [0, q−1]^D` with `Σk ≤ n`, at both ends: densities and potentials are
+coefficient vectors, and the near tables are `A·T·V`. The default,
+`degree = nothing`, is the tensor basis. The host only: the device refuses a degree.
+Measurements are in `bench/volume/compare/total_degree`.
+
+On a fixed tree it does what was predicted: the near field is 2 to 4 times cheaper.
+It also costs 10 to 30 times in error. So a degree refines on what it keeps: the
+tail is the coefficients outside S plus S's last two shells, and the children's
+values are compared with the parent's projection onto S. The finer tree that wins
+the error back grows the downward pass.
+
+Against the tensor basis at about equal error, on the same code: the near field's
+loops on threads (`4ccec0b`), best of 3, Accelerate, 12 threads, a machine loaded
+to about 9 by other work.
+
+| problem | error | tensor | total degree |
+|---|---|---|---|
+| sixty Gaussians | 3–5e-4 | **0.207 s** (q6 p4) | 0.39–0.43 s (q8 n10, q10 n12) |
+| sixty Gaussians | 1.16e-5 | **0.730 s** (q8 p6) | 0.752 s (q8 p6 n10) |
+| sixty Gaussians | 5–6e-6 | **1.14 s** (q10 p6) | 1.28 s (q8 p8 n11) |
+| `two3` | 1.4–2.3e-6 | **0.055 s** (q8 p6) | 0.128 s (q10 p10 n13) |
+| papers' Gaussian | 1.6–2e-6 | 0.022 s (q10 p6) | **0.0152 s** (q10 p8 n12) |
+
+Total degree is ahead only on the single centred Gaussian, by 1.45 times (PVFMM:
+0.0094 s). A first version, with the near field's loops on one thread, came out the
+same way. With the loops on threads its near field is small: 0.21 s against the
+tensor basis's 0.39 s at 1.2e-5. What it loses is in the downward pass, on a tree
+of 17.0k leaves against 11.8k, at the same cost per leaf.
+
+**So the tensor basis stays the default.** Total degree stays as an option, to
+compare leaf representations (Gauss–Legendre nodes, item 4) with and without
+truncation. Both bases are now in the same position against PVFMM, whose tree at
+1.5e-5 is 19.6k leaves of degree 10 (286 coefficients) in 0.53 s: the downward pass
+is what remains (ours 0.29 s on 11.8k leaves and 21.8k ghosts, PVFMM's V list 0.29
+s).
+
 ## volumential against ours, 2D
 
 volumential's own benchmark (`scripts/benchmark_laplace_volume.py`, run as
@@ -263,6 +302,8 @@ kernel than at first-kind Chebyshev points.
    truncated, which the report of §1 left as an option for 3D. It is now the
    largest measured difference from PVFMM. Order 9, our odd step, was the cheap
    first check: it works and lands between 8 and 10 (sixty Gaussians, above).
+   Done, as an option (`degree`), not the default: see "The total-degree leaf basis,
+   an option".
 3. **Tables on disk.** PVFMM's cache makes its warm setup cost about a second;
    our Stokes builds cost 3 to 64 s every time.
 4. **Gauss–Legendre leaf nodes in 2D** (and 3D) deserve a check against
