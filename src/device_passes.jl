@@ -39,14 +39,16 @@ struct DevicePlan{D,E,M,V,VI,MI,MB,VO}
     nloc::Int                     # local length (density)
     s2m_nodes::Vector{VI}         # per level: childless nodes with sources (global, Int32)
     leaf_nodes::Vector{VI}        # per level: the real leaves (global), whose locals the evaluation reads
-    leaf_cols::Vector{VI}         # the same as level-local columns
     group_parent::Vector{VI}      # per level: parent of each sibling group (global)
     M2M::Vector{M}; m2m_scale::Vector{Float64}
     L2L::Vector{M}; l2l_scale::Vector{Float64}
     Uh_up::Vector{M}; invS_up::Vector{V}; V_up::Vector{M}
     Uh_dn::Vector{M}; invS_dn::Vector{V}; V_dn::Vector{M}
     pinv_scale::Vector{Float64}
-    M2Lc::Vector{Vector{M}}; m2l_scale::Vector{Float64}     # class operators per level (dense, or A of A·Bt)
+    M2Lc::Vector{Vector{M}}                                  # class operators per level (dense, or A of A·Bt)
+    merged::Bool                                             # one list for all levels (in the slot of level 3), which share their operators
+    m2l_scale::V; level_log::V                               # per level, on the device: the scale of a translation and of its log term
+    mlog::M                                                  # 1 × nodes: the log term of each multipole (its sum times its level's)
     M2Lb::Vector{Vector{M}}                                  # Bt factors per level (empty vectors: dense)
     Zc::Dict{Tuple{Int,Int},M}                               # per (class, chunk length): Bt·Gc work (rank × nb·len)
     idx::MI; inv::MI; sgn::MB; sgn_t::MB                     # Ns × nfar: the gather applies (idx, sgn), the scatter (inv of idx_t, sgn_t)
@@ -60,7 +62,7 @@ struct DevicePlan{D,E,M,V,VI,MI,MB,VO}
     pM::Vector{M}; tup::Vector{M}; Mup::Vector{M}            # per level: S2M check data and pinv work
     B::Vector{M}; tM::Vector{M}                              # per level: children block and M2M output
     G::Vector{M}; Y::Vector{M}                               # per level: L2L input and output
-    pL::Vector{M}; pLq::Vector{M}; tdn::Vector{M}; Ldn::Vector{M}   # per level: partial locals, their leaf columns, pinv work, leaf densities
+    pLq::Vector{M}; tdn::Vector{M}; Ldn::Vector{M}           # per level: the leaves' partial locals, pinv work, leaf densities
     Gc::Dict{Int,M}; Yc::Dict{Int,M}                         # per chunk length: class gather and GEMM output
     scratch::Dict{Any,Any}                                   # the inputs gathered into the tree's order, per type
 end
@@ -88,11 +90,11 @@ _mover(::Array) = identity
 _mover(xs::AbstractArray) = typeof(xs).name.wrapper
 
 function DevicePlan(f::FMM{D,T}, to=identity; tol::Real=0, fast::Bool=false, eltype::Type=operator_eltype(f.method),
-                    verbose::Bool=false, chunk::Integer=4096) where {D,T}
+                    verbose::Bool=false, chunk::Integer=4096, merge_levels::Bool=true) where {D,T}
     dt = DeviceTree(f.tree, to)
     return _device_plan(dt, f.method, f.ops, [to(Int32.(f.s2m_nodes[l])) for l in 1:nlevels(dt)],
                         [to(Int32.(f.leaf_nodes[l])) for l in 1:nlevels(dt)], to; cache=f.cache, tol=tol, fast=fast, eltype=eltype,
-                        verbose=verbose, chunk=chunk)
+                        verbose=verbose, chunk=chunk, merge_levels=merge_levels)
 end
 
 """
@@ -154,13 +156,15 @@ _pad_cols(n::Integer) = n <= 16 ? 16 : (s = 1 << (60 - leading_zeros(Int64(n)));
 
 function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, leaf_nodes::Vector, to;
                       cache::Union{Nothing,OperatorCache}=nothing, tol::Real=0, fast::Bool=false,
-                      eltype::Type=operator_eltype(m), verbose::Bool=false, chunk::Integer=4096) where {D,T}
+                      eltype::Type=operator_eltype(m), verbose::Bool=false, chunk::Integer=4096,
+                      merge_levels::Bool=true) where {D,T}
     t_start = time()
     m isa AbstractKernelIndependent || m isa HarmonicMethod ||
         throw(ArgumentError("the device passes are written for the kernel-independent and harmonic methods"))
     K = m.kernel
     L = nlevels(dt)
     nc = 1 << D
+    nc_kernel = ncomp(K, Val(D))
     Nm, pml, pll, Nl = multipole_length(m), partial_multipole_length(m), partial_local_length(m), local_length(m)
     R = floattype(K)
     TO = eltype                          # the operators' and expansions' eltype: the kernel's, or complex for
@@ -179,6 +183,15 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     t_ops = @elapsed begin
     l3 = min(3, L)
     a = homogeneity(K)
+    # A kernel with K(λs, λt) = K(s, t) + C·log λ has M2L(w) = M2L(w₃) + C·log(w/w₃)·𝟙𝟙ᵀ
+    # (check potentials of equivalent densities: a kernel matrix). The operators of
+    # level 3 then serve all levels with a column of ones appended, the gather
+    # appending to a pair's multipole its sum times the level's C·log(w/w₃) (`mlog`).
+    Clog = log_scaling(K)
+    loglaw = merge_levels && a === nothing && Clog isa Number && nc_kernel == 1 && tol == 0 && pinv &&
+             (!(m isa CubeKernelIndependent) || covariant(K))
+    perlevel = a === nothing && !loglaw              # a set of operators per width
+    aug(A) = loglaw ? hcat(A, ones(Base.eltype(A), size(A, 1))) : A
     M2Lc = Vector{Vector{typeof(to(zeros(TO, 1, 1)))}}(undef, L)
     M2Lb = [typeof(to(zeros(TO, 1, 1)))[] for _ in 1:L]
     m2l_scale = ones(L)
@@ -187,16 +200,16 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     wl(l) = Float64(ops[l].width)        # the key of a level's operators in the cache
     if m isa CubeKernelIndependent && covariant(K)
         # the class operators (or their low-rank factors) at the width of level l, on the device
-        classes(l) = _device_memo(cache, (:cube_classes, wl(l), Float64(tol), to, TO)) do
+        classes(l) = _device_memo(cache, (:cube_classes, wl(l), Float64(tol), to, TO, loglaw)) do
             e = ops[l].extra
             r = tol > 0 ? class_factors(K, e.small, e.embed, ops[l].width, e.p, tol) :
                           class_operators(K, e.small, e.embed, ops[l].width, e.p)
             bt, rk = tol > 0 ? (r[3], r[4]) : (Matrix{TO}[], Int[])
-            (r[1], [to(Matrix{TO}(A)) for A in r[2]], [to(Matrix{TO}(B)) for B in bt], rk)
+            (r[1], [to(Matrix{TO}(aug(A))) for A in r[2]], [to(Matrix{TO}(B)) for B in bt], rk)
         end
         sc, dc, db, ranks = classes(l3)
         for l in 1:L
-            if a === nothing && l >= 3 && l != l3
+            if perlevel && l >= 3 && l != l3
                 _, M2Lc[l], M2Lb[l], rankl[l] = classes(l)
             else
                 M2Lc[l] = dc
@@ -214,7 +227,7 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
         end
         dc = dense(l3)
         for l in 1:L
-            if a === nothing && l >= 3 && l != l3
+            if perlevel && l >= 3 && l != l3
                 M2Lc[l] = dense(l)
             else
                 M2Lc[l] = dc
@@ -243,9 +256,10 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
         offs = far_offsets(Val(D))
         nfo = length(offs)
         sc = SymmetryClasses{D}(offs, collect(1:nfo), [collect(1:Nm) for _ in 1:nfo], [ones(Int8, Nm) for _ in 1:nfo])
-        dc = [_device_copy(cache, ops[l3].M2L[fi].A, to, TO) for fi in 1:nfo]
+        dc = loglaw ? _device_memo(() -> [to(Matrix{TO}(aug(ops[l3].M2L[fi].A))) for fi in 1:nfo], cache, (:log_dense, wl(l3), to, TO)) :
+                      [_device_copy(cache, ops[l3].M2L[fi].A, to, TO) for fi in 1:nfo]
         for l in 1:L
-            if a === nothing && l >= 3 && l != l3
+            if perlevel && l >= 3 && l != l3
                 M2Lc[l] = [_device_copy(cache, ops[l].M2L[fi].A, to, TO) for fi in 1:nfo]
             else
                 M2Lc[l] = dc                                     # shared reference matrices
@@ -255,6 +269,17 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     end
     end
     nfar = length(sc.class)
+    # one list for all levels where they share their operators (a homogeneous kernel's
+    # scaled, the log law's shifted): the translations of a tree are then as many GEMMs
+    # as its pairs fill chunks, whatever its depth
+    merged = merge_levels && L >= 3 && !perlevel
+    level_log = zeros(L)
+    if loglaw
+        all(sg -> all(==(1), sg), sc.sgn_t) || error("the log law adds a constant to a target's check data: its classes must be unsigned")
+        for l in 3:L
+            level_log[l] = Clog * log(ops[l].width / ops[l3].width)
+        end
+    end
     idx = Matrix{Int32}(undef, Ns, nfar); inv = similar(idx); sgn = Matrix{Int8}(undef, Ns, nfar); sgn_t = similar(sgn)
     for fi in 1:nfar
         idx[:, fi] = sc.idx[fi]; sgn[:, fi] = sc.sgn[fi]          # the gather applies P_sᵀ
@@ -272,8 +297,9 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
         lists = Vector{DeviceLevelLists{VI}}(undef, L)
         chunks = Vector{Vector{ClassChunk}}(undef, L)
         for l in 1:L
-            if l >= 3
-                lists[l], chunks[l] = _device_level_lists(dt, dev.colleagues, lo[l], nl[l], far_index_d, class_d, nclass, chunk, Val(D))
+            if l >= 3 && (!merged || l == 3)        # merged: the nodes of the levels from 3 on, as one range
+                lists[l], chunks[l] = _device_level_lists(dt, dev.colleagues, lo[l], merged ? nnodes(dt) - lo[3] + 1 : nl[l],
+                                                          far_index_d, class_d, nclass, chunk, Val(D))
             else
                 lists[l], chunks[l] = DeviceLevelLists(to(Int32[])), ClassChunk[]
             end
@@ -310,13 +336,13 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     pc(n) = _pad_cols(max(1, n))
     plan = DevicePlan{D,typeof(dev),typeof(to(zeros(TO, 1, 1))),typeof(to(zeros(R, 1))),VI,typeof(to(idx)),typeof(to(sgn)),typeof(offs)}(
         dev, L, lo, nl, Nm, pml, pll, Nl,
-        s2m_nodes, leaf_nodes, [leaf_nodes[l] .- Int32(lo[l] - 1) for l in 1:L], dt.group_parent,
+        s2m_nodes, leaf_nodes, dt.group_parent,
         [mops[l][1] for l in 1:L], [Float64(ops[l].m2m_scale) for l in 1:L],
         [mops[l][2] for l in 1:L], [Float64(ops[l].l2l_scale) for l in 1:L],
         pm(e -> e.P_up.Uh), pv(e -> e.P_up.invS), pm(e -> e.P_up.V),
         pm(e -> e.P_down.Uh), pv(e -> e.P_down.invS), pm(e -> e.P_down.V),
         pinv ? [Float64(ops[l].extra.pinv_scale) for l in 1:L] : ones(L),
-        M2Lc, m2l_scale, M2Lb,
+        M2Lc, merged, to(R.(m2l_scale)), to(R.(level_log)), mk(1, loglaw ? nnodes(dt) : 1), M2Lb,
         Dict(key => mk(max(1, r), nb * key[2]) for (key, r) in zranks),
         to(idx), to(inv), to(sgn), to(sgn_t), nb, offs, pinv, lists, chunks, chunk,
         mk(Nm, nnodes(dt)), mk(pll, nnodes(dt)), mk(Nl, nnodes(dt)),
@@ -325,8 +351,8 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
         [mk(Nm, pc(length(s2m_nodes[l]))) for l in 1:L],
         [mk(nc * Nm, pc(l < L ? nl[l+1] ÷ nc : 1)) for l in 1:L], [mk(Nm, pc(l < L ? nl[l+1] ÷ nc : 1)) for l in 1:L],
         [mk(pll, pc(nl[l] ÷ nc)) for l in 1:L], [mk(nc * pll, pc(nl[l] ÷ nc)) for l in 1:L],
-        [mk(pll, nl[l]) for l in 1:L], [mk(pll, pc(nq(l))) for l in 1:L], [mk(rdn(l), pc(nq(l))) for l in 1:L], [mk(Nl, pc(nq(l))) for l in 1:L],
-        Dict(len => mk(Ns, nb * len) for len in lens), Dict(len => mk(Ns, nb * len) for len in lens), Dict{Any,Any}())
+        [mk(pll, pc(nq(l))) for l in 1:L], [mk(rdn(l), pc(nq(l))) for l in 1:L], [mk(Nl, pc(nq(l))) for l in 1:L],
+        Dict(len => mk(Ns + loglaw, nb * len) for len in lens), Dict(len => mk(Ns, nb * len) for len in lens), Dict{Any,Any}())
     end
     if verbose
         t_all = time() - t_start
@@ -411,8 +437,9 @@ end
         dst[i, Int(cols[q])] = α * src[i, q]
     end
 end
-# the stacked children output of L2L into the level's partial locals (local columns)
-@kernel function _scatter_children!(pL, @Const(Y), pll, nc)
+# the stacked children output of L2L (scaled) added to the partial locals of the level
+# whose nodes follow column `off`
+@kernel function _add_children!(Pl, @Const(Y), pll::Int, nc::Int, off::Int, α)
     g = @index(Global, Linear)
     @inbounds begin
         r = size(Y, 1)
@@ -420,34 +447,60 @@ end
         i = (g - 1) % r + 1
         k = (i - 1) ÷ pll + 1                 # child slot
         e = (i - 1) % pll + 1
-        pL[e, (gi - 1) * nc + k] = Y[i, gi]
+        Pl[e, off + (gi - 1) * nc + k] += α * Y[i, gi]
     end
+end
+# dst[doff + g] = src[soff + g], linear indices: a range copy as a kernel (a backend's
+# copyto! between device arrays is a blit that waits: 0.14 ms a call on Metal, against
+# 0.01 ms for a launch)
+@kernel function _copy_range!(dst, @Const(src), doff::Int, soff::Int)
+    g = @index(Global, Linear)
+    @inbounds dst[doff + g] = src[soff + g]
 end
 # gather P_sᵀ·m_s for the pairs of a class, the nb scalar expansions of a pair as
-# consecutive columns: Gc[i, (q−1)nb + a] = sgn[i, f] · M[(a−1)n + idx[i, f], src[q]]
+# consecutive columns: Gc[i, (q−1)nb + a] = sgn[i, f] · M[(a−1)n + idx[i, f], src[q]].
+# With the log law Gc has a row more: the log term of the multipole (`mlog`; the
+# source's level is the target's).
 @kernel function _class_gather!(Gc, @Const(M), @Const(src), @Const(fs), a::Int32, npk::Int32, @Const(idx), @Const(sgn),
-                                ::Val{nb}) where {nb}
+                                @Const(mlog), ::Val{nb}) where {nb}
     g = @index(Global, Linear)
     @inbounds begin
-        n = size(Gc, 1)
-        col = (g - 1) ÷ n + 1
-        i = (g - 1) % n + 1
+        n = size(idx, 1)
+        r = size(Gc, 1)
+        col = (g - 1) ÷ r + 1
+        i = (g - 1) % r + 1
         q = (col - 1) ÷ nb + 1
         blk = (col - 1) % nb + 1
-        if q <= npk
-            f = Int(fs[a + q - 1])
-            Gc[i, col] = sgn[i, f] * M[(blk - 1) * n + Int(idx[i, f]), Int(src[a + q - 1])]
-        else                                    # padding column
-            Gc[i, col] = zero(eltype(Gc))
+        v = zero(eltype(Gc))
+        if q <= npk                             # else a padding column
+            s = Int(src[a + q - 1])
+            if i <= n
+                f = Int(fs[a + q - 1])
+                v = sgn[i, f] * M[(blk - 1) * n + Int(idx[i, f]), s]
+            else
+                v = mlog[s]
+            end
         end
+        Gc[i, col] = v
     end
 end
-# scatter P_t·y_q into the targets, one work-item per (run of the chunk, block a,
-# entry j): (P_t y)[j] = sgn_t[inv[j]] · y[inv[j]] over the run's pairs that fall in
-# the chunk; the fourth block of the Stokes method also takes the coupling o·Φ of
-# the pair's offset
-@kernel function _class_scatter!(pL, @Const(Yc), @Const(rtgt), @Const(rptr), @Const(fs), a::Int32, npk::Int32, r1::Int32,
-                                 @Const(inv), @Const(sgn), @Const(offs), α, ::Val{nb}) where {nb}
+# mlog[i] = logs[level of i] · Σₖ M[k, i]
+@kernel function _multipole_log!(mlog, @Const(M), @Const(level), @Const(logs))
+    i = @index(Global, Linear)
+    @inbounds begin
+        s = zero(eltype(mlog))
+        for k in 1:size(M, 1)
+            s += M[k, i]
+        end
+        mlog[i] = logs[Int(level[i])] * s
+    end
+end
+# scatter P_t·y_q into the targets (the nodes `off + rtgt`), one work-item per (run of
+# the chunk, block a, entry j): (P_t y)[j] = sgn_t[inv[j]] · y[inv[j]] over the run's
+# pairs that fall in the chunk, times the scale of the target's level; the fourth
+# block of the Stokes method also takes the coupling o·Φ of the pair's offset
+@kernel function _class_scatter!(Pl, @Const(Yc), @Const(rtgt), @Const(rptr), @Const(fs), a::Int32, npk::Int32, r1::Int32,
+                                 @Const(inv), @Const(sgn), @Const(offs), @Const(level), @Const(scale), off::Int, ::Val{nb}) where {nb}
     g = @index(Global, Linear)
     @inbounds begin
         n = size(Yc, 1)
@@ -456,7 +509,8 @@ end
         blk = r ÷ n + 1
         j = r % n + 1
         run = Int(r1) + t - 1
-        acc = zero(eltype(pL))
+        node = off + Int(rtgt[run])
+        acc = zero(eltype(Pl))
         for p in max(Int(rptr[run]), Int(a)):min(Int(rptr[run+1]) - 1, Int(a) + Int(npk) - 1)
             f = Int(fs[p])
             i = Int(inv[j, f])
@@ -468,21 +522,25 @@ end
             end
             acc += sgn[i, f] * v
         end
-        pL[(blk - 1) * n + j, Int(rtgt[run])] += α * acc
+        Pl[(blk - 1) * n + j, node] += scale[Int(level[node])] * acc
     end
 end
 
 # ---- the passes ----
 
-# The buffers the GEMMs write (β = 0) are zeroed at the start of every pass. Metal's
-# default matrix multiply (an MPSGraph forming α·A·B + β·C) reads C even for β = 0,
-# so a non-finite value left by one application would survive into every later one
-# (0·NaN = NaN). BLAS and cuBLAS do not read C there. One fill per buffer: 2% of an
-# application at 7,200 points on the M3 Max, nothing measurable from 10⁵ points up.
+# A buffer a GEMM writes (β = 0) is zeroed before its first GEMM of an application.
+# Metal's default matrix multiply (an MPSGraph forming α·A·B + β·C) reads C even for
+# β = 0, so a non-finite value left by one application would survive into every later
+# one (0·NaN = NaN). BLAS and cuBLAS do not read C there. A fill is a launch (7 μs on
+# the M3 Max), so only the buffers an application writes are filled: those of the
+# translations here, those of a leaf step by the step (`_pinv_apply!`).
 function _zero_gemm_outputs!(plan::DevicePlan)
-    bufs = plan.pinv ? (plan.tup, plan.Mup, plan.tM, plan.Y, plan.tdn, plan.Ldn) : (plan.tM, plan.Y)
-    for v in bufs, A in v
-        fill!(A, zero(eltype(A)))
+    L = plan.nlevels
+    for l in 3:L-1
+        fill!(plan.tM[l], zero(eltype(plan.tM[l])))
+    end
+    for l in 4:L
+        fill!(plan.Y[l], zero(eltype(plan.Y[l])))
     end
     for A in values(plan.Yc)
         fill!(A, zero(eltype(A)))
@@ -494,6 +552,7 @@ function _zero_gemm_outputs!(plan::DevicePlan)
 end
 
 function _pinv_apply!(out, Uh, invS, V, X, tmp, α)
+    fill!(tmp, zero(eltype(tmp))); fill!(out, zero(eltype(out)))
     mul!(tmp, Uh, X)
     tmp .= invS .* tmp
     mul!(out, V, tmp)
@@ -510,6 +569,7 @@ The upward and downward passes on the device from the device state `ds`
 """
 function device_build_expansions!(plan::DevicePlan, ds; sorted::Bool=false)
     ds = sorted ? (sources=_group_tuple(ds.sources), τ=_group_tuple(ds.τ)) : _sorted_inputs(plan, ds)
+    fill!(plan.locals, zero(eltype(plan.locals)))
     return _device_passes!(plan, (l, backend) -> _device_s2m!(plan, ds, l, backend),
                            (l, backend) -> _device_leaf_locals!(plan, l, backend))
 end
@@ -566,54 +626,61 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
         if l < L
             ng = plan.nl[l+1] ÷ nch
             B = plan.B[l]
-            copyto!(vec(B), 1, vec(Mp), (plan.lo[l+1] - 1) * Nm + 1, nch * Nm * ng)
+            _copy_range!(backend, 256)(B, Mp, 0, (plan.lo[l+1] - 1) * Nm; ndrange=nch * Nm * ng)
             _device_m2m!(plan, l, B, ng, backend)
             _scatter_cols!(backend, 256)(Mp, plan.tM[l], plan.group_parent[l+1], eltype(Mp)(plan.m2m_scale[l]); ndrange=Nm * ng)
         end
     end
     synchronize(backend)
     # downward
-    Pl, Lc = plan.plocals, plan.locals
-    fill!(Pl, zero(eltype(Pl))); fill!(Lc, zero(eltype(Lc)))
+    Pl = plan.plocals
+    fill!(Pl, zero(eltype(Pl)))
+    length(plan.mlog) > 1 && _multipole_log!(backend, 256)(plan.mlog, Mp, plan.dev.level, plan.level_log; ndrange=length(plan.mlog))
+    # The translations read the multipoles only, so those of all levels can go first
+    # (one list, where the levels share their operators); L2L then adds each level's
+    # finished partial locals to its children's.
+    plan.merged && _device_m2l!(plan, 3, backend)
     for l in 3:L
-        nl = plan.nl[l]
-        pL = plan.pL[l]
         if l > 3
-            ng = nl ÷ nch
+            ng = plan.nl[l] ÷ nch
             G = plan.G[l]
             _gather_cols!(backend, 256)(G, Pl, plan.group_parent[l]; ndrange=pll * ng)
             _device_l2l!(plan, l, G, ng, backend)
-            plan.l2l_scale[l-1] == 1 || (plan.Y[l] .*= eltype(pL)(plan.l2l_scale[l-1]))
-            _scatter_children!(backend, 256)(pL, plan.Y[l], pll, nch; ndrange=nch * pll * ng)
-        else
-            fill!(pL, zero(eltype(pL)))
+            _add_children!(backend, 256)(Pl, plan.Y[l], pll, nch, plan.lo[l] - 1, eltype(Pl)(plan.l2l_scale[l-1]); ndrange=nch * pll * ng)
         end
-        Ns = Nm ÷ plan.nb
-        li = plan.lists[l]
-        for ch in plan.chunks[l]
-            Gc, Yc = plan.Gc[ch.len], plan.Yc[ch.len]
-            _class_gather!(backend, 256)(Gc, Mp, li.src, li.f, Int32(ch.a), Int32(ch.npk), plan.idx, plan.sgn, Val(plan.nb);
-                                         ndrange=Ns * plan.nb * ch.len)
-            if isempty(plan.M2Lb[l])
-                mul!(Yc, plan.M2Lc[l][ch.class], Gc)
-            else                                    # low-rank: A·(Bt·Gc)
-                Z = plan.Zc[(ch.class, ch.len)]
-                mul!(Z, plan.M2Lb[l][ch.class], Gc)
-                mul!(Yc, plan.M2Lc[l][ch.class], Z)
-            end
-            nt = ch.r2 - ch.r1 + 1
-            _class_scatter!(backend, 256)(pL, Yc, li.rtgt, li.rptr, li.f, Int32(ch.a), Int32(ch.npk), Int32(ch.r1), plan.inv,
-                                          plan.sgn_t, plan.offs, eltype(pL)(plan.m2l_scale[l]), Val(plan.nb); ndrange=pll * nt)
-        end
-        copyto!(vec(Pl), (plan.lo[l] - 1) * pll + 1, vec(pL), 1, pll * nl)
+        plan.merged || _device_m2l!(plan, l, backend)
         # the densities of the level's real leaves only (the propagation runs on the partials)
         nq = length(plan.leaf_nodes[l])
         if nq > 0
-            _gather_cols!(backend, 256)(plan.pLq[l], pL, plan.leaf_cols[l]; ndrange=pll * nq)
+            _gather_cols!(backend, 256)(plan.pLq[l], Pl, plan.leaf_nodes[l]; ndrange=pll * nq)
             leaf_locals!(l, backend)
         end
     end
     synchronize(backend)
+    return plan
+end
+# the dense translations of the list in the slot of level l (all levels' if merged):
+# per chunk of a class, the signed-permutation gather, one GEMM (two with low-rank
+# factors) and the target-owned scatter into the partial locals
+function _device_m2l!(plan::DevicePlan, l::Int, backend)
+    Mp, Pl = plan.multipoles, plan.plocals
+    Ns = plan.nm ÷ plan.nb
+    li = plan.lists[l]
+    for ch in plan.chunks[l]
+        Gc, Yc = plan.Gc[ch.len], plan.Yc[ch.len]
+        _class_gather!(backend, 256)(Gc, Mp, li.src, li.f, Int32(ch.a), Int32(ch.npk), plan.idx, plan.sgn, plan.mlog, Val(plan.nb);
+                                     ndrange=length(Gc))
+        if isempty(plan.M2Lb[l])
+            mul!(Yc, plan.M2Lc[l][ch.class], Gc)
+        else                                    # low-rank: A·(Bt·Gc)
+            Z = plan.Zc[(ch.class, ch.len)]
+            mul!(Z, plan.M2Lb[l][ch.class], Gc)
+            mul!(Yc, plan.M2Lc[l][ch.class], Z)
+        end
+        nt = ch.r2 - ch.r1 + 1
+        _class_scatter!(backend, 256)(Pl, Yc, li.rtgt, li.rptr, li.f, Int32(ch.a), Int32(ch.npk), Int32(ch.r1), plan.inv, plan.sgn_t,
+                                      plan.offs, plan.dev.level, plan.m2l_scale, plan.lo[l] - 1, Val(plan.nb); ndrange=plan.pll * nt)
+    end
     return plan
 end
 # M2M and L2L of one level: one GEMM (the Stokes harmonic method in its dense

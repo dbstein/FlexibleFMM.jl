@@ -18,20 +18,21 @@
 #               (leaf, refined colleague) through [T̂ₖ₁ … T̂ₖ₄; ω/4 …].
 #
 # Measured on Metal (docs/boxcode.md): the near field of 4·10⁶ nodes takes 6 ms; the
-# plan's translations take the rest, and are bound by their number of launches.
+# plan's passes take the rest, and are bound by their number of launches (hence the
+# translations of all levels as one list, `merge_levels`).
 
 """
-    DeviceBoxCode(bc::BoxCode, to=identity; eltype, chunk=32768, near_chunk)
+    DeviceBoxCode(bc::BoxCode, to=identity; eltype, chunk=32768, merge_levels=true, near_chunk)
 
 The data of `bc` on a device (`to` moves arrays: `MtlArray`, `CuArray`; `identity`
 runs on KernelAbstractions' CPU backend): a `DevicePlan` of its tree and method (a
 kernel-independent one), the leaf operators, the near tables and their lists, and
 the buffers of one application, so one per concurrent application. `eltype` is the
 element type of the densities and potentials (the operators' by default; complex
-needs the device's GEMM to be, as for `DevicePlan`), `chunk` the plan's (the
-default is the fastest measured for the short expansions of two dimensions), and
-`near_chunk` the leaves per GEMM of the near field (by default about 4·10⁶ gathered
-values).
+needs the device's GEMM to be, as for `DevicePlan`), `chunk` and `merge_levels`
+the plan's (the default chunk is the fastest measured for the short expansions of
+two dimensions), and `near_chunk` the leaves per GEMM of the near field (by default
+about 4·10⁶ gathered values).
 
     volume_potential!(u, dbc, fv)
 
@@ -61,12 +62,13 @@ struct DeviceBoxCode{PL,M,VI,MI,V}
 end
 
 function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_eltype(bc.fmm.method), chunk::Integer=32768,
+                       merge_levels::Bool=true,
                        near_chunk::Integer=clamp(nextpow(2, (1 << 22) ÷ (3^D * length(bc.xhat))), 256, 1 << 15)) where {D,T}
     near_chunk >= 1 || throw(ArgumentError("near_chunk must be positive"))
     f = bc.fmm
     tree = f.tree
     TO = eltype
-    plan = DevicePlan(f, to; eltype=TO, chunk=chunk)
+    plan = DevicePlan(f, to; eltype=TO, chunk=chunk, merge_levels=merge_levels)
     plan.pinv || throw(ArgumentError("the device box code is written for the kernel-independent methods"))
     L = nlevels(tree)
     nq = length(bc.xhat)
@@ -185,8 +187,8 @@ end
 # the GEMM outputs of the box code, zeroed like the plan's (`_zero_gemm_outputs!`)
 function _zero_gemm_outputs!(dbc::DeviceBoxCode)
     fill!(dbc.Rg, zero(eltype(dbc.Rg)))
-    for A in dbc.Uf
-        fill!(A, zero(eltype(A)))
+    for l in eachindex(dbc.Uf)
+        isempty(dbc.level_columns[l]) || fill!(dbc.Uf[l], zero(eltype(dbc.Uf[l])))
     end
     for A in values(dbc.Y)
         fill!(A, zero(eltype(A)))
@@ -209,17 +211,18 @@ end
 function _device_volume_s2m!(dbc::DeviceBoxCode, l::Int, backend)
     plan = dbc.plan
     _gather_cols!(backend, 256)(dbc.Fs[l], dbc.F, plan.s2m_nodes[l]; ndrange=dbc.nq * length(plan.s2m_nodes[l]))
+    fill!(plan.Mup[l], zero(eltype(plan.Mup[l])))
     mul!(plan.Mup[l], dbc.S2M[l], dbc.Fs[l])
     return plan
 end
-function _device_volume_far!(u, dbc::DeviceBoxCode)
+function _device_volume_far!(u, dbc::DeviceBoxCode, backend)
     plan = dbc.plan
     nq = dbc.nq
     fill!(u, zero(eltype(u)))                # the leaves of levels 1 and 2 have no far field
     for l in 3:plan.nlevels
         cols = dbc.level_columns[l]
         isempty(cols) && continue
-        copyto!(vec(u), (first(cols) - 1) * nq + 1, vec(dbc.Uf[l]), 1, nq * length(cols))
+        _copy_range!(backend, 256)(u, dbc.Uf[l], (first(cols) - 1) * nq, 0; ndrange=nq * length(cols))
     end
     return u
 end
@@ -259,7 +262,7 @@ function volume_potential!(u::AbstractMatrix, dbc::DeviceBoxCode, fv::AbstractMa
     _zero_gemm_outputs!(dbc)
     _device_volume_densities!(dbc, fv, backend)
     _device_passes!(dbc.plan, (l, be) -> _device_volume_s2m!(dbc, l, be), (l, be) -> mul!(dbc.Uf[l], dbc.L2T[l], dbc.plan.pLq[l]))
-    _device_volume_far!(u, dbc)
+    _device_volume_far!(u, dbc, backend)
     _device_volume_near!(u, dbc, backend)
     synchronize(backend)
     return u

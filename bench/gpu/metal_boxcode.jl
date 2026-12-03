@@ -44,7 +44,12 @@ function run(f; order, method, kw...)
     fv = MtlArray(bc.density)
     u = similar(fv)
     volume_potential!(u, dbc, fv)
-    t_dev = minimum(@elapsed(volume_potential!(u, dbc, fv)) for _ in 1:15)
+    # the best of 0.5 s of applications: the first ones after the host's threaded work
+    # take up to twice the steady time (8 against 4.7 ms on the adaptive tree)
+    t_dev, t0 = Inf, time()
+    while time() - t0 < 0.5
+        t_dev = min(t_dev, @elapsed(volume_potential!(u, dbc, fv)))
+    end
     ue = potential.(Ref(f), box_nodes(bc))
     err = maximum(abs, Array(u) .- ue)
     tr = bc.fmm.tree

@@ -275,7 +275,13 @@ for a group whose output is not wanted, and one output type per group.
   operator per offset) in chunks of at most 4096 pairs, each padded to the power of two above its own
   size (padding every chunk to 4096 cost the 34-class harmonic methods 5× and the
   cube method 4× the real gather and GEMM volume), and exact-size work buffers
-  per chunk size. The lists themselves are built on the device (`src/device_lists.jl`):
+  per chunk size. Where the levels share their operators (a homogeneous kernel, by
+  a scale per level; the 2D Laplace kernel with the kernel-independent methods, by
+  `M2L(w) = M2L(w₃) + C·log(w/w₃)·𝟙𝟙ᵀ`, `docs/boxcode.md`) the pairs of all levels
+  from the third on are one such list, and the translations, which read the
+  multipoles only, go before the L2L sweep: as many GEMMs as the pairs fill chunks,
+  whatever the depth of the tree (`merge_levels`, the default; a kernel with a
+  length scale keeps a list per level). The lists themselves are built on the device (`src/device_lists.jl`):
   from the tree's flat arrays (cells, parents, first children, the ghost and
   has-source flags, moved once) one work-item per target counts its far pairs, a
   prefix sum places them and a fill writes them; the pairs are counted per
@@ -283,7 +289,7 @@ for a group whose output is not wanted, and one output type per group.
   node order) and filled; the runs (one per target and class) come from a
   compaction of the counts and the chunks, six integers each, from the per-class
   totals with their run ranges by binary search in the run starts. The host reads
-  back three counts and the chunk descriptors per level, nothing else, and the
+  back three counts and the chunk descriptors per list, nothing else, and the
   gather and scatter kernels read the chunk's pairs and runs through its
   descriptor. (The first version cut the chunks on the host from the by-target
   lists and uploaded four arrays per chunk, 0.97 of the 1.15 s plan build of 10⁷
@@ -319,9 +325,8 @@ for a group whose output is not wanted, and one output type per group.
   own, and 1.5–2.6 s with `tol > 0`. Two behaviours of Metal.jl shape the plan's
   buffers. Its default matrix multiply (an MPSGraph forming `α·A·B + β·C`) reads
   the output at `β = 0`, so a non-finite input would poison every later
-  application of a plan (`0·NaN = NaN`); the passes zero the GEMM outputs first,
-  one fill per buffer, 2% of an application at 7,200 points and nothing measurable
-  from 10⁵ up. It also keeps a compiled graph per GEMM shape, about 0.5 MB each,
+  application of a plan (`0·NaN = NaN`); the passes zero the GEMM outputs an
+  application writes, one fill per buffer (a launch, 7 μs). It also keeps a compiled graph per GEMM shape, about 0.5 MB each,
   never evicted; the per-level buffers have their column counts rounded up to
   `m·2^e` with `m` in 8:15 (at most an eighth more columns), so plans rebuilt for
   moving points revisit a few shapes instead of adding about two per rebuild.
@@ -338,8 +343,8 @@ for a group whose output is not wanted, and one output type per group.
   points the Float32 cube `p = 8` run at 2 × 10⁵ is at 1.2e-6 and a Float32 direct
   sum at 1.5e-7, so the column shows the FMM's own Float32 error, floored by the
   pseudo-inverse truncation at `50·eps`. `device_build_expansions!` runs
-  the S2M kernel and the GEMMs upward, and downward the L2L GEMMs, per chunk a
-  gather, a GEMM and a target-owned scatter, and the pseudo-inverse to the
+  the S2M kernel and the GEMMs upward, and downward the translations (per chunk a
+  gather, a GEMM and a target-owned scatter), the L2L GEMMs and the pseudo-inverse to the
   densities of the level's real leaves (gathered, transformed, scattered);
   `device_matvec!` adds the self evaluation. Real expansions, or
   complex ones through `DevicePlan(f, to; eltype=ComplexF64)`, which promotes the
@@ -352,12 +357,12 @@ for a group whose output is not wanted, and one output type per group.
   Stokes method with the coupling in the scatter, and no pseudo-inverse stages
   (`docs/harmonics.md`). Measured on an
   M3 Max in Float32 at 10⁵ points, p = 8, 200 per leaf (`bench/gpu/metal_matvec.jl`):
-  the matvec in 0.036 s for Laplace and 0.129 s for Stokes against 0.15 s and
-  0.90 s on 12 CPU threads in Float32, with the CPU's accuracy against direct
+  the matvec in 0.028 s for Laplace and 0.095 s for Stokes against 0.15 s and
+  0.75 s on 12 CPU threads in Float32, with the CPU's accuracy against direct
   sums. `DevicePlan(f, to; tol=1e-6)` replaces the class operators by low-rank
   factors (`class_factors`: the far offsets see a smooth kernel, so the Stokes
   operators of rank 889 compress to about 40 at `1e-6`), two GEMMs per chunk
-  instead of one: Stokes 0.129 → 0.086 s on Metal at the same Float32 accuracy
+  instead of one: Stokes 0.095 → 0.064 s on Metal at the same Float32 accuracy
   (at `1e-8` the factors keep Float32 noise and the path is slower; Laplace gains
   little, its matvec being elsewhere). The plan (`docs/notes/gpu_plan.md`,
   `gpu_plan_delta.md`) has the CUDA side, which is untested here, and the

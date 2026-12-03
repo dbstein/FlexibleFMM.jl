@@ -115,7 +115,8 @@ end
     box = (P3(0, 0, 0), 1.0)
     for m in (CubeKernelIndependent{3}(Laplace3D(); p=4), SphericalHarmonics(Laplace3D(); p=6))
         f = FMM(m, pts; ppl=60, bbox=box)
-        plan = DevicePlan(f)
+        plan = DevicePlan(f; merge_levels=false)
+        @test !plan.merged
         tree = f.tree
         ops3 = f.ops[min(3, FlexibleFMM.nlevels(f))]
         sc = m isa SphericalHarmonics ? ops3.extra.sc :                 # the classes the plan uses
@@ -152,7 +153,59 @@ end
         u2 = device_matvec!(similar(τ), plan, (sources=pts, τ=τ))
         @test u1 == u2
         @test mrd(u2, evaluate_at_sources(f, st)) < 1e-10
+        # merged (the default for a homogeneous kernel): the pairs of all levels as one
+        # list in the slot of level 3, and the same potentials
+        pm = DevicePlan(f)
+        @test pm.merged && all(isempty, pm.chunks[4:end])
+        lm = pm.lists[3]
+        lo3 = first(tree.level_range[3])
+        host = sort!([(tree.ilists[l].tgt[q], tree.ilists[l].src[q], fi) for l in 3:FlexibleFMM.nlevels(f) for fi in eachindex(sc.class)
+                      for q in pair_range(tree.ilists[l], fi)])
+        dev = sort!([(lo3 + Int(lm.rtgt[r]) - 1, Int(lm.src[p]), Int(lm.f[p])) for r in 1:length(lm.rtgt) for p in lm.rptr[r]:lm.rptr[r+1]-1])
+        @test host == dev
+        @test sum(ch.npk for ch in pm.chunks[3]) == length(host)
+        @test mrd(device_matvec!(similar(τ), pm, (sources=pts, τ=τ)), u2) < 1e-13
     end
+end
+
+@testset "the levels' translations together: the log law of the 2D Laplace kernel" begin
+    rngl = MersenneTwister(79)
+    pts = mixed_points(rngl, 3000)
+    τ = randn(rngl, 3000)
+    C = log_scaling(Laplace2D())
+    for m in (KernelIndependent(Laplace2D(); nequiv=24), SquareKernelIndependent(Laplace2D(); p=8))
+        f = FMM(m, pts; ppl=30, bbox=(SVector(0.0, 0.0), 1.0))
+        L = FlexibleFMM.nlevels(f)
+        @test L >= 5
+        # the law, of the operators built per level: M2L(w) = M2L(w₃) + C·log(w/w₃)·𝟙𝟙ᵀ
+        pl = DevicePlan(f; merge_levels=false)
+        @test !pl.merged && all(!isempty, pl.chunks[3:L])
+        for l in 4:L, c in eachindex(pl.M2Lc[l])
+            A, A3 = pl.M2Lc[l][c], pl.M2Lc[3][c]
+            @test maximum(abs, A .- (A3 .+ C * log(f.ops[l].width / f.ops[3].width))) < 1e-13 * maximum(abs, A3)
+        end
+        # the default: the operators of level 3 with a column of ones, and one list
+        pm = DevicePlan(f)
+        @test pm.merged && all(isempty, pm.chunks[4:L])
+        @test all(pm.M2Lc[3][c] == hcat(pl.M2Lc[3][c], ones(size(pl.M2Lc[3][c], 1))) for c in eachindex(pl.M2Lc[3]))
+        st = build_expansions(f, pts, τ)
+        ds = (sources=st.sources[1], τ=st.τ[1])
+        up = device_matvec!(similar(τ), pl, ds; sorted=true)
+        um = device_matvec!(similar(τ), pm, ds; sorted=true)
+        @test mrd(vec(pm.plocals), vec(pl.plocals)) < 1e-13
+        @test mrd(um, up) < 1e-13
+        @test mrd(um, evaluate_at_sources(f, st)) < 1e-11
+        # complex densities through the log term
+        τc = randn(rngl, ComplexF64, 3000)
+        stc = build_expansions(f, pts, τc)
+        uc = device_matvec!(similar(τc), DevicePlan(f; eltype=ComplexF64), (sources=stc.sources[1], τ=stc.τ[1]); sorted=true)
+        @test mrd(uc, evaluate_at_sources(f, stc)) < 1e-11
+    end
+    # per level where the law does not serve: low-rank factors, a kernel with a length scale
+    fs = FMM(SquareKernelIndependent(Laplace2D(); p=8), pts; ppl=30, bbox=(SVector(0.0, 0.0), 1.0))
+    @test !DevicePlan(fs; tol=1e-6).merged
+    pts3 = uniform_points3(rngl, 3000)
+    @test !DevicePlan(FMM(CubeKernelIndependent{3}(Yukawa3D(2.0); p=4), pts3; ppl=30, bbox=(P3(0, 0, 0), 1.0))).merged
 end
 
 @testset "plan robustness: bounds, non-finite inputs, padded buffers, shared device operators" begin

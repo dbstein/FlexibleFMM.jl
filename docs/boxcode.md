@@ -263,7 +263,7 @@ as two numbers per leaf in the last kernel. A leaf occurs once in each list, so 
 additions of a launch never meet. The host code's 41 lists per level would be as
 many GEMMs per level here; the stack is one per 4·10⁶ gathered values.
 
-For this `device_passes.jl` changed in two places. The leaf steps of the passes,
+For this `device_passes.jl` changed in three places. The leaf steps of the passes,
 where the data enter and leave, are arguments of `_device_passes!`: the point code's
 (`device_build_expansions!`) are the S2M kernel with the upward pseudo-inverse, and
 the downward pseudo-inverse to the densities the evaluation reads; the box code's
@@ -277,34 +277,56 @@ this tolerance, the plan's 4096 leaves the translations bound by their launches,
 and 32768 (the box code's default; 8192 to 65536 measured) is 1.2 to 2.3 times
 faster overall.
 
+The third: the translations of all levels are one list. They read the multipoles
+only, so they can all go before the L2L sweep, which then adds each level's
+finished partial locals to its children's; and the levels share their operators,
+by a scale for a homogeneous kernel and for the log kernel by the scaling law
+again. Between equivalent densities and check potentials an operator is a kernel
+matrix, so `M2L(w) = M2L(w₃) + C·log(w/w₃)·𝟙𝟙ᵀ` (to `1.2e-15` of the operators
+built per level, circles and squares): the plan keeps the operators of level 3
+with a column of ones, and the gather appends to a pair's multipole its sum times
+its level's `C·log(w/w₃)`, computed once per node before the translations. A tree's
+translations are then as many GEMMs as its pairs fill chunks, whatever its depth:
+for the adaptive tree below 13 instead of 56 with the squares and 40 instead of
+320 with the circles. `DevicePlan(…; merge_levels=false)` keeps a list per level,
+as kernels with a length scale and low-rank factors of a log kernel do. Two
+smaller things were found with the same profile of that tree. A `copyto!` between
+device arrays is a blit that waits on Metal, 0.14 ms a call against 0.01 ms for a
+kernel launch, and the passes made 19 of them (2.7 of 13.6 ms): the range copies
+are kernels now, and L2L adds into the nodes' partial locals without a buffer per
+level. And a GEMM output is zeroed only where an application writes it (87 fills
+before, 7 μs each).
+
 Metal on an M3 Max, Float32, `tol = 1e-4`, one application
-(`bench/gpu/metal_boxcode.jl`); the host is the same box code on 12 threads, also
-in Float32:
+(`bench/gpu/metal_boxcode.jl`; the best of 0.5 s of them, the first ones after the
+host's threaded work taking up to twice the steady time); the host is the same box
+code on 12 threads, also in Float32:
 
 | tree | method | order | `N` | host | Metal | points/s | error / (`tol·scale`) |
 |---|---|---|---|---|---|---|---|
-| uniform | circles | 8 | 1.05 M | 0.019 s | 0.025 s | 42 M | 0.23 |
-| uniform | circles | 8 | 4.19 M | 0.090 s | 0.042 s | 100 M | 0.063 |
-| uniform | squares | 6 | 9.44 M | 0.48 s | 0.069 s | 136 M | 0.031 |
-| uniform | squares | 8 | 1.05 M | 0.043 s | 0.013 s | 81 M | 0.23 |
-| uniform | squares | 8 | 4.19 M | 0.127 s | 0.027 s | 158 M | 0.030 |
-| uniform | squares | 8 | 16.8 M | 0.54 s | 0.083 s | 203 M | 0.030 |
-| uniform | squares | 12 | 2.36 M | 0.063 s | 0.014 s | 165 M | 0.050 |
-| uniform | squares | 16 | 4.19 M | 0.17 s | 0.018 s | 236 M | 0.033 |
-| adaptive, 400 Gaussians, 10 levels | circles | 6 | 0.31 M | 0.011 s | 0.032 s | 9.7 M | 0.19 |
-| adaptive, 400 Gaussians, 10 levels | squares | 6 | 0.31 M | 0.050 s | 0.014 s | 23 M | 0.19 |
-| adaptive, 400 Gaussians, 9 levels | squares | 8 | 0.42 M | 0.027 s | 0.012 s | 35 M | 0.039 |
+| uniform | circles | 8 | 1.05 M | 0.019 s | 0.0082 s | 128 M | 0.23 |
+| uniform | circles | 8 | 4.19 M | 0.090 s | 0.025 s | 166 M | 0.063 |
+| uniform | squares | 6 | 9.44 M | 0.48 s | 0.064 s | 147 M | 0.032 |
+| uniform | squares | 8 | 1.05 M | 0.043 s | 0.0062 s | 168 M | 0.23 |
+| uniform | squares | 8 | 4.19 M | 0.127 s | 0.020 s | 208 M | 0.030 |
+| uniform | squares | 8 | 16.8 M | 0.54 s | 0.078 s | 216 M | 0.030 |
+| uniform | squares | 12 | 2.36 M | 0.063 s | 0.0085 s | 277 M | 0.050 |
+| uniform | squares | 16 | 4.19 M | 0.17 s | 0.0125 s | 337 M | 0.032 |
+| adaptive, 400 Gaussians, 10 levels | circles | 6 | 0.31 M | 0.011 s | 0.0070 s | 44 M | 0.19 |
+| adaptive, 400 Gaussians, 10 levels | squares | 6 | 0.31 M | 0.050 s | 0.0048 s | 64 M | 0.19 |
+| adaptive, 400 Gaussians, 9 levels | squares | 8 | 0.42 M | 0.027 s | 0.0043 s | 96 M | 0.039 |
 
 The potentials agree with the host's to Float32 rounding (`1e-6` to `4e-6` of
-`max|u|`), and with the exact solution as the host's do. Of the 0.027 s at order 8
+`max|u|`), and with the exact solution as the host's do. Of the 0.020 s at order 8
 and 4.19 M nodes, the near field takes 0.006 s (700 M nodes/s), the densities
-0.001 s, and the plan's passes with the leaf GEMMs the rest: the translations of a
-tree with 64 times fewer leaves than nodes are what an application waits for, and
-they are bound by the number of launches, not by arithmetic. Hence the squares,
-with 7 class operators per level against the circles' 40 (one per offset), are the
-faster method on a device, while the circles are the faster on the host; and hence
-a floor of 6 to 30 ms per application (the levels times the operators): the host
-with circles is the faster below some 3·10⁵ to 10⁶ nodes.
+0.001 s, and the plan's passes with the leaf GEMMs the rest. The application of a
+small tree is bound by the number of its launches, not by arithmetic, and what
+remains of them is per level (M2M, L2L and the leaf steps): 3.6 ms for an adaptive
+tree of 9 levels and 2.3·10⁴ nodes, which the host with circles does in 1.3 ms.
+With lists per level (the first version) that floor was 11 ms with the squares
+and 25 ms with the circles, the levels times the class operators, 7 against 40
+(one per offset); the squares remain the faster method on a device in every row
+measured, while the circles are the faster on the host.
 
 Metal has no Float64, so `tol ≥ 6e-5` there. The suite runs the device code on
 KernelAbstractions' CPU backend in Float64, where it reproduces the host's
@@ -324,6 +346,13 @@ density followed by a clean one).
   `log` against polynomials, in closed form): specific to the kernel, where the
   Duffy construction needs its scaling law only. It is what the tests check the
   tables against.
+- **The log term of a translation per pair**: as a row of ones in the operator
+  with a second read in the scatter, or as a sum over the multipole in the gather,
+  the merged list was 10 and 20% slower than the lists per level at 1.7·10⁷ nodes.
+  Computed once per node it is never slower.
+- **One list for the levels' M2M, L2L and leaf GEMMs**: M2M and L2L are recursions
+  over the levels, three launches each a level; the leaf GEMMs of the adaptive tree
+  (4 levels with leaves) take 0.2 ms each, arithmetic and not launches.
 - **A W list** (the separated children of a refined colleague through their
   multipoles): a second mechanism to save products that cost what every other near
   interaction costs.
@@ -340,7 +369,5 @@ Three dimensions need the tables (Duffy on pyramids, where `1/r` against the
 Jacobian `u²` leaves a polynomial and no special rule), the weighted scale
 `max_B w_B^a ∫_B|f|` in place of `∫_Ω|f|` for a kernel of homogeneity `a`, and the
 symmetry classes for the 235 tables. Stokes needs matrix-valued tables and a
-matrix `log_scaling`. On a device the remaining cost is the plan's translations:
-fewer, larger launches there (levels together, as the near field is here) would
-serve the point code as well. Gradients of `u` need tables of the kernel's gradient (the interpolant's derivative
+matrix `log_scaling`. Gradients of `u` need tables of the kernel's gradient (the interpolant's derivative
 loses a factor `q²/w`).

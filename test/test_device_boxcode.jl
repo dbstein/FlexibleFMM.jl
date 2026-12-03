@@ -30,6 +30,11 @@ box_poly(x, y) = 1 + x * y - 0.5 * y            # resolved by any tree of order 
     adaptive && @test maximum(size(s, 2) for s in dch.fine_src) > 2 * dch.near_chunk
     adaptive && @test maximum(length, dch.plan.chunks) > maximum(length, dbc.plan.chunks)
     @test mrd(volume_potential!(u, dch, g), v0) < 1e-13
+    # the translations of all levels as one list (the default, by the scaling law), and per level
+    @test dbc.plan.merged == dch.plan.merged == (FlexibleFMM.nlevels(bc.fmm.tree) >= 3)
+    dpl = DeviceBoxCode(bc; merge_levels=false)
+    @test !dpl.plan.merged
+    @test mrd(volume_potential!(u, dpl, g), v0) < 1e-13
 end
 
 @testset "device box code: a tolerance in, that accuracy out" begin
