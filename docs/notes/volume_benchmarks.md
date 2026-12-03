@@ -1,0 +1,246 @@
+# The box code against PVFMM and volumential, measured
+
+Measured 2026-12-03 on an Apple M3 Max (12 performance cores, macOS 26.7), all
+three codes on the same machine, Float64. It is the measured companion of
+`volume_codes_report.md`, which read the two codes' sources. PVFMM is
+`dmalhotra/pvfmm` at `610ce2c`, built Release with `g++-15 -march=native`.
+volumential is `xywei/volumential` at `e4cf98c`, on PoCL 7.1's CPU device.
+
+The scripts and logs are in `bench/volume/compare/`, with how to build the other two
+codes (`README.md`):
+
+- `vol_bench.cpp`: a PVFMM driver for these problems, built as an example of PVFMM;
+- `ours.jl`, `ours2d.jl`, `stages.jl`: our runs;
+- `vol2d.py`: volumential's own benchmark;
+- the sweep scripts, and `logs/`.
+
+## Summary
+
+- **The papers' hardware.** On the papers' own problem, PVFMM reproduces its
+  published errors here. It runs 3.5 to 7 times faster than its 2016 single core
+  (TOMS Algorithm 967). Node against node, 12 threads here against a 16-core
+  Stampede node (CiCP 2015), it runs 1 to 2 times faster: the trees are a few
+  hundred leaves, too few to occupy the threads.
+- **PVFMM against ours, at its tuned parameters and our best parameters.** At
+  equal error, PVFMM is 0.8 to 2.7 times as fast on the papers' Gaussian, 1.4 to
+  2.2 times on our two-Gaussian density, and 0 to 1.9 times on our Stokes flow.
+  At `1e-3` in Stokes we are faster.
+- **PVFMM against ours, from the tolerance alone.** With our tolerance-to-order
+  rule PVFMM is 3 to 6 times faster on the papers' Gaussian. The rule chooses
+  orders that are too low and trees 4 to 20 times too fine there.
+- **Why PVFMM does less arithmetic.** It keeps both the density and the potential
+  of a leaf as Chebyshev coefficients of total degree `≤ q`, so a near table is
+  `|S| × |S|` with `|S| = (q+1)(q+2)(q+3)/6`. Ours is `q³ × q³`. The near field is
+  60 to 65% of our 3D application and runs near the machine's arithmetic rate.
+- **volumential against ours.** On its own 2D benchmark volumential takes 0.55 to
+  1.1 s per solve, almost independent of size (1k to 262k nodes). We take 0.4 to
+  34 ms, 300 to 1000 times less at equal error. Its time is fixed overhead, not
+  arithmetic. At equal nodes on equal trees, however, its Gauss–Legendre leaves
+  are 3 to 20 times more accurate than our Chebyshev ones.
+- **BLAS.** Accelerate's DGEMM makes our 3D application 1.7 to 2.5 times faster
+  than Julia's OpenBLAS. PVFMM with Homebrew's OpenBLAS collapses beyond 8
+  threads, so its rows here use Accelerate, which is what its CMake picks on a
+  Mac. AppleAccelerate.jl must not be loaded with the cube method: it takes
+  AbstractFFTs' transforms, and vDSP refuses 3D arrays. Forwarding the BLAS with
+  `BLAS.lbt_forward` alone works (`ours.jl`).
+
+## What the papers report
+
+See `volume_codes_report.md` for the codes themselves. Here only their numbers:
+Malhotra & Biros, CiCP 18(3) 2015, Tables 7–9; ACM TOMS 43(2) 2016 (Algorithm
+967), Tables IV–XII; SC14 (Malhotra, Gholami, Biros), Table 3.
+
+Their test is `u = exp(-160|x|²)` on `[-0.5, 0.5]³`, free space, error relative
+L∞ against `u`. Two units to watch in PVFMM's tables:
+
+- `q` is the total degree, and `N` counts coefficients, `(q+1)(q+2)(q+3)/6` per
+  leaf, not grid points.
+- `ε_tree` is relative to `max|f|`, which is 960 here. Today's code takes an
+  absolute tolerance, so the papers' `1.7e-5` is `1.6e-2` now. With that scaling
+  the papers' trees come back exactly: 176 leaves.
+
+volumential has no published timing of its volume FMM: not in Wei's thesis
+(HKUST 2018), not in the Cahn–Hilliard paper (JCP 2020). Its documentation's
+benchmarks are 2D Laplace at 1k to 16k nodes, 0.49 to 0.73 s per warm solve on 4
+Zen 5 threads, and 3D table builds alone.
+
+## PVFMM: the papers' rows, here
+
+TOMS Table IV, its tuned `(m, q, ε_tree)`. Paper: one 2.7 GHz Sandy Bridge core.
+Here: one M3 Max core, Accelerate.
+
+| `m`, `q` | leaves | error, paper | error, here | `T_FMM`, paper | here | ratio |
+|---|---|---|---|---|---|---|
+| 2, 4 | 176 | 2.2e-2 | 2.1e-2 | 0.003 s | 0.0008 s | 3.8 |
+| 4, 6 | 176 | 6.4e-4 | 5.2e-4 | 0.015 s | 0.0043 s | 3.5 |
+| 6, 9 | 176 | 2.2e-5 | 1.7e-5 | 0.060 s | 0.0145 s | 4.1 |
+| 8, 12 | 176 | 5.4e-7 | 2.8e-7 | 0.207 s | 0.037 s | 5.6 |
+| 10, 14 | 176 | 6.2e-8 | 3.6e-8 | 0.438 s | 0.063 s | 7.0 |
+
+The ratio grows with the order, where the GEMMs are larger and Accelerate's
+coprocessor counts. On 12 threads the same rows take 0.005 to 0.024 s: slower
+than one core for the two smallest (6k and 15k unknowns), 1.9 to 2.6 times faster
+for the others.
+
+CiCP Table 7 gives one Stampede node, 16 threads, `T_FMM`. At its `(m, q)` and a
+comparable leaf count: `(4, 8)` 0.01 s there against 0.005 s here; `(6, 10)` 0.02
+against 0.020; `(10, 13)` 0.12 against 0.092; `(14, 15)` 0.42 against 0.26 to
+0.37; `(18, 17)` 1.57 against 1.22 (at 1.6e-14). So **a 2014 node and this
+machine are within a factor of 2 for PVFMM at these sizes**, and that is the
+adjustment for the papers' hardware.
+
+## PVFMM against ours, same machine
+
+Both on Accelerate and 12 threads. Error is the maximum over each leaf's nodes
+(PVFMM: its `(q+1)³` Chebyshev points), relative to `max|u|`. Time is one
+application (PVFMM: `RunFMM`), the best of several. The best point of each code
+in each error band is taken over a grid of parameters:
+
+- **PVFMM:** the papers' `(m, q)` pairs, each across `ε_tree`.
+- **Ours:** order 8 to 16, the method's `p` and the tree's `tol` set
+  independently (`tol:order:p` in `ours.jl`), besides the defaults from `tol`.
+
+**The papers' Gaussian.**
+
+| error | PVFMM (`q`, `m`, leaves) | ours (order, `p`, leaves) | ours, from `tol` alone |
+|---|---|---|---|
+| 2e-4 | 0.0051 s (8, 4, 176) | 0.0052 s (10, 4, 64) | 0.014 s |
+| 1e-5 to 2e-5 | 0.0075 s (9, 6, 176) | 0.0134 s (12, 6, 64) | |
+| 2e-6 | 0.0094 s (12, 8, 120) | 0.025 s (10, 6, 120) | 0.059 s |
+| 3e-8 | 0.024 s (14, 10, 176) | 0.065 s (12, 8, 120) | 0.14 s |
+| 1e-10 | 0.22 s (15, 14, 848; 6e-11) | 0.17 s (14, 12, 120; 1.6e-10) | |
+| 2e-11 to 3e-11 | 0.26 s (15, 14, 960) | 0.43 s (16, 12, 120) | 1.5 s |
+
+**Our two Gaussians** (`two3`: widths 0.06 and 0.03), Laplace:
+
+| error | PVFMM | ours | PVFMM faster by |
+|---|---|---|---|
+| 2e-4 | 0.019 s | 0.027 s (from `tol`) | 1.4 |
+| 1e-5 | 0.033 s | 0.052 s | 1.6 |
+| 2.5e-6 | 0.049 s | 0.090 s | 1.8 |
+| 1.5e-7 | 0.087 s | 0.193 s | 2.2 |
+
+**Our Stokes flow** (`flow3`):
+
+| error | PVFMM | ours | PVFMM faster by |
+|---|---|---|---|
+| 1e-3 | 0.175 s (3.1e-3) | 0.137 s (9.8e-4, from `tol`) | 0.8 |
+| 1e-4 | 0.19 s (1.45e-4) | 0.29 s (8.8e-5) | about even |
+| 4e-6 | 0.49 s | 0.76 s | 1.5 |
+| 7e-7 | 0.78 s | 1.48 s | 1.9 |
+
+**Builds.** PVFMM's cold precomputation takes 1 to 106 s for Laplace (`q` 6 to
+17) and 17 to 250 s for Stokes (`q` 8 to 14). It is written to disk
+(`Precomp_<kernel>_q<q>_m<m>.data`), and a warm run reads it in 0.05 to 1.2 s;
+tree and setup add 0.1 to 0.5 s. Our build recomputes the tables on every run:
+0.1 to 14 s for Laplace at orders 8 to 16, and 3 to 64 s for Stokes at orders 8
+to 14.
+
+## Where our time goes, and why PVFMM's is less
+
+One application on the papers' Gaussian, 120 leaves and 448 ghosts:
+
+| order, `p` | apply | densities | upward | downward | L2T | near |
+|---|---|---|---|---|---|---|
+| 10, 6 | 0.029 s | 0.002 | 0.002 | 0.005 | 0.0003 | 0.017 |
+| 12, 8 | 0.069 s | 0.008 | 0.007 | 0.009 | 0.0014 | 0.045 |
+| 12, 10 | 0.088 s | 0.008 | 0.011 | 0.021 | 0.0022 | 0.045 |
+
+At order 10 the near field is about 3,200 pairs of `10⁶` multiply-adds,
+6.5 GFlop in 0.017 s, which is about 380 GFlop/s. We are doing more arithmetic,
+not doing it slowly. Per pair, PVFMM at the same error does:
+
+- `455²` at `q = 12` against our `1000²` at order 10: 4.8 times less;
+- `680²` at `q = 14` against `1728²` at order 12: 6.5 times less.
+
+This is what `volume_codes_report.md` §1 predicted with its two-sided tables:
+0.24 to 0.32 of the tensor tables' work per unit volume in 3D, at equal accuracy
+and counting the extra leaves. Total degree was decided against there for its
+unknowns and its 5.4 times the leaves, before the 3D near field was known to
+dominate.
+
+Three things make the measured gap smaller than the per-pair ratio:
+
+- **The far field sets the error.** In both codes the errors compared here are
+  set by the far field (`m`, `p`): PVFMM's error is flat across `ε_tree` at fixed
+  `m`. A leaf only has to clear that bar, and our orders step by 2 in these
+  grids: order 9 (729 nodes) was not run.
+- **The test density favours total degree.** A centred Gaussian factorises, so
+  its coefficients are ordered by `i+j+k`, the best case for total degree. On our
+  two problems the gap is 1.4 to 2.2.
+- **Our ghosts cost a little.** Their densities are 12% of an application at
+  order 12; PVFMM pays instead with coarse–fine tables.
+
+## volumential against ours, 2D
+
+volumential's own benchmark (`scripts/benchmark_laplace_volume.py`, run as
+`vol2d.py`). The Linux check is dropped, peak RSS is read in bytes on Darwin, and
+the best warm time and the max error are added. Its problem: `u = exp(-120|x|²)`
+on the unit square centred at the Gaussian, `q = 4` Gauss–Legendre nodes per axis,
+FMM order 12 (16 at `q` = 6, 8). PoCL and OpenMP at 12 threads, OpenBLAS at 1, as
+its docs set them (they use 4). Its error at 1,024 nodes reproduces the docs' to
+every digit, `relative_l2 = 0.0026363`, in 0.56 s against their 0.49 s.
+
+Ours on the same uniform trees and orders (first-kind Chebyshev nodes), `tol =
+1e-9` so that the far field is not what is measured, Accelerate:
+
+| tree, `q` | nodes | volumential | its error | ours | our error |
+|---|---|---|---|---|---|
+| uniform 4, 4 | 1,024 | 0.555 s | 1.4e-3 | 0.00038 s | 4.4e-3 |
+| uniform 5, 4 | 4,096 | 0.692 s | 1.4e-5 | 0.0012 s | 1.4e-4 |
+| uniform 6, 4 | 16,384 | 0.808 s | 3.8e-7 | 0.0031 s | 7.7e-6 |
+| uniform 7, 4 | 65,536 | 0.948 s | 3.1e-7 | 0.0094 s | 4.6e-7 |
+| uniform 8, 4 | 262,144 | 1.10 s | 3.3e-7 | 0.034 s | 2.8e-8 |
+| uniform 5, 8 | 16,384 | 0.709 s | 5.4e-9 | 0.0013 s | 8.8e-10 |
+| uniform 6, 8 | 65,536 | 0.864 s | 5.9e-9 | 0.0035 s | 2.9e-11 |
+| from `tol = 1e-7` | 11,200 | | | 0.00074 s | 1.0e-8 |
+
+Errors are max over nodes relative to `max|u|`. volumential's floor of `3e-7`
+at `q = 4` is its FMM order 12. Its graded trees behave alike: 0.61 to 1.13 s for
+640 to 46k nodes.
+
+The accuracy column is a finding for us. At equal nodes and trees, volumential's
+leaves are 3 to 20 times more accurate. They converge by about 36 per halving of
+the width against our 19, one order more. A plausible reason, not verified: the
+interpolation error at Gauss points integrates to a higher order against a smooth
+kernel than at first-kind Chebyshev points.
+
+## What follows for us
+
+1. **The tolerance-to-order rule in 3D.** On these problems the best points are
+   coarse trees at orders 10 to 16 (64 to 270 leaves), where the rule picks 6 to
+   12 on trees 4 to 20 times finer. Refinement also overshoots: `tol = 1e-2`
+   delivers `1.6e-4` of `max|u|` on the papers' Gaussian. This is 2 to 5 times of
+   application time on these problems. Single smooth features favour high orders
+   most, so the rule should be recalibrated on a wider set of densities before it
+   changes.
+2. **The leaf basis in 3D.** Revisit total and Euclidean degree with both sides
+   truncated, which the report of §1 left as an option for 3D. It is now the
+   largest measured difference from PVFMM. Order 9, our odd step, is the cheap
+   first check.
+3. **Tables on disk.** PVFMM's cache makes its warm setup cost about a second;
+   our Stokes builds cost 3 to 64 s every time.
+4. **Gauss–Legendre leaf nodes in 2D** (and 3D) deserve a check against
+   Chebyshev, given volumential's accuracy at equal nodes. This reverses an item
+   of `boxcode.md`'s Decided against ("Legendre nodes"), which was decided for
+   the nodes the package already had, not for accuracy.
+5. **Accelerate.** 1.7 to 2.5 times on 3D applications on this machine. Taking it
+   needs only `BLAS.lbt_forward`, not AppleAccelerate.jl, which breaks the cube
+   method's FFTs.
+
+## Caveats
+
+- PVFMM's parameters are the papers' tuned pairs and a few `ε_tree` around them;
+  ours a grid of order, `p` and `tol`. Neither search is exhaustive, and the
+  "best" in a band is the best measured.
+- The error measures agree in kind (max at each code's own nodes, relative to
+  `max|u|`) but not in points: PVFMM evaluates its expansion at `(q+1)³` points of
+  each leaf, we at our `q³` nodes.
+- `max|u|` is the scale here, not our `tol·scale`, for comparison with PVFMM.
+- PVFMM on Homebrew's OpenBLAS: 1.62 s against Accelerate's 0.10 s at 12 threads
+  (`q = 12`, `m = 8`), 0.21 s at 8. PVFMM runs on GCC's OpenMP and this OpenBLAS
+  on LLVM's. Not pursued.
+- volumential needed: pyopencl built from source against the environment's ICD
+  loader (as its docs say), Apple clang through a `-fopenmp` wrapper for
+  pytential, and an ad-hoc re-signature of pyopencl's extension, which the build
+  left with an invalid signature (the import was killed).

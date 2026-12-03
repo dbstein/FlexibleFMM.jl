@@ -1,0 +1,11 @@
+#!/bin/zsh
+# Apple's clang with -fopenmp turned into -Xpreprocessor -fopenmp and the active conda environment's
+# libomp, for pip builds that pass -fopenmp (pytential's). Install as <wrapper>/clang and, linked,
+# <wrapper>/clang++; the name it is called by picks the compiler.
+cc=/usr/bin/${0:t}
+args=(); omp=0
+for a in "$@"; do
+  if [[ "$a" == -fopenmp ]]; then omp=1; args+=(-Xpreprocessor -fopenmp -I$CONDA_PREFIX/include); else args+=("$a"); fi
+done
+(( omp )) && args+=(-L$CONDA_PREFIX/lib -lomp -Wl,-rpath,$CONDA_PREFIX/lib)
+exec $cc "${args[@]}"
