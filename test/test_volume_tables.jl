@@ -1,10 +1,12 @@
 # The box code's quadrature rules and near-field tables against exact results:
 # moments, the closed form for a constant density, Green's third identity for
-# polynomial densities, and the identity between a box's table and its children's.
-using FlexibleFMM: gauss_log01, _gauss_legendre01, graded_panels, TableRules, near_table, near_tables,
-    prolongation, basis_integrals, _moments_inside!, _mode_apply!, _tensor_apply!,
-    chebyshev_tensor_nodes, chebyshev_points, chebyshev_values_derivatives2, chebyshev_vandermonde,
-    chebyshev_vandermonde_inverse, colleague_offsets, child_offsets
+# polynomial densities, the identity between a box's table and its children's, and
+# every table of a symmetry class against the table computed on its own; in two and
+# in three dimensions.
+using FlexibleFMM: gauss_log01, _gauss_legendre01, graded_panels, TableRules, TableWork3, near_table, near_tables,
+    expand_table, expand_tables, node_permutations, hyperoctahedral_group, prolongation, basis_integrals, _moments_inside!, _mode_apply!,
+    _tensor_apply!, chebyshev_tensor_nodes, chebyshev_points, chebyshev_values_derivatives2, chebyshev_vandermonde,
+    chebyshev_vandermonde_inverse, colleague_offsets, child_offsets, AbstractKernel
 
 # ∫∫ ½·log(s² + t²) ds dt has this antiderivative, C¹ across the axes
 function _log_antiderivative(s, t)
@@ -17,6 +19,76 @@ function laplace_box_potential(x, c, ws)
     a2, b2 = c[2] - ws / 2 - x[2], c[2] + ws / 2 - x[2]
     F = _log_antiderivative
     return -(F(b1, b2) - F(a1, b2) - F(b1, a2) + F(a1, a2)) / (2π)
+end
+
+# A kernel with the scaling law of the logarithm and none of the symmetries but the
+# reflections: -log|A(t - s)|/2π, A = diag(1, a). Its potential of a box is that of
+# the Laplace kernel on the box stretched by A, over a.
+struct StretchedLog <: AbstractKernel
+    a::Float64
+end
+(K::StretchedLog)(s, t) = -log((t[1] - s[1])^2 + K.a^2 * (t[2] - s[2])^2) / (4π)
+FlexibleFMM.log_scaling(::StretchedLog) = -1 / (2π)
+function stretched_box_potential(K::StretchedLog, x, c, ws)
+    a1, b1 = c[1] - ws / 2 - x[1], c[1] + ws / 2 - x[1]
+    a2, b2 = K.a * (c[2] - ws / 2 - x[2]), K.a * (c[2] + ws / 2 - x[2])
+    F = _log_antiderivative
+    return -(F(b1, b2) - F(a1, b2) - F(b1, a2) + F(a1, a2)) / (2π * K.a)
+end
+
+# Gauss–Legendre of g over the rectangle (a, a + s), refined towards the point of parameters t0 at distance d0
+function graded_integral2(g, a::P2, s::P2, t0::P2, d0, gx, gw)
+    acc = 0.0
+    stack = [(a, s)]
+    while !isempty(stack)
+        lo, sd = pop!(stack)
+        if hypot(norm(max.(lo .- t0, 0.0, t0 .- (lo .+ sd))), d0) >= maximum(sd)
+            for k2 in eachindex(gx), k1 in eachindex(gx)
+                acc += prod(sd) * gw[k1] * gw[k2] * g(lo + sd .* P2(gx[k1], gx[k2]))
+            end
+        else
+            h = sd ./ 2
+            for k2 in 0:1, k1 in 0:1
+                push!(stack, (lo + h .* P2(k1, k2), h))
+            end
+        end
+    end
+    return acc
+end
+# The volume potential at x of the density -ΔP on the cube (c, ws), P = T_a T_b T_c, by Green's third
+# identity as in two dimensions, G = 1/(4π|x - y|): six smooth two-dimensional integrals.
+function green_reference3(x, c, ws, abc, q::Int)
+    gx, gw = _gauss_legendre01(24)
+    s = 2 / ws
+    function Pg(y)
+        v = ntuple(d -> chebyshev_values_derivatives2(Val(q), (y[d] - c[d]) * s), 3)
+        t = ntuple(d -> v[d][1][abc[d]+1], 3)
+        dt = ntuple(d -> s * v[d][2][abc[d]+1], 3)
+        return prod(t), P3(dt[1] * t[2] * t[3], t[1] * dt[2] * t[3], t[1] * t[2] * dt[3])
+    end
+    total = all(abs.(x .- c) .< ws / 2) ? Pg(x)[1] : 0.0
+    lo = c .- ws / 2
+    for d in 1:3, side in (-1, 1)
+        d1, d2 = d == 1 ? (2, 3) : d == 2 ? (1, 3) : (1, 2)
+        n = P3(ntuple(k -> k == d ? side : 0, 3))
+        cd = c[d] + side * ws / 2
+        g = function (t)
+            y = P3(ntuple(k -> k == d ? cd : k == d1 ? t[1] : t[2], 3))
+            P, gP = Pg(y)
+            dv = y - x
+            r = norm(dv)
+            return dot(gP, n) / (4π * r) + P * dot(dv, n) / (4π * r^3)
+        end
+        total -= graded_integral2(g, P2(lo[d1], lo[d2]), P2(ws, ws), P2(x[d1], x[d2]), abs(x[d] - cd), gx, gw)
+    end
+    return total
+end
+function neg_laplacian_cheb3(y, c, ws, abc, q::Int)
+    s = 2 / ws
+    v = ntuple(d -> chebyshev_values_derivatives2(Val(q), (y[d] - c[d]) * s), 3)
+    t = ntuple(d -> v[d][1][abc[d]+1], 3)
+    e = ntuple(d -> v[d][3][abc[d]+1], 3)
+    return -s^2 * (e[1] * t[2] * t[3] + t[1] * e[2] * t[3] + t[1] * t[2] * e[3])
 end
 
 # Gauss–Legendre of g over [a, b], refined towards the parameter t0 of a point at distance d0
@@ -137,8 +209,11 @@ end
     xs = chebyshev_tensor_nodes(Val(2), q) ./ 2
     cols = colleague_offsets(Val(2))
     chs = child_offsets(Val(2))
-    same, fine = near_tables(K, Val(2), q)
-    @test length(same) == 9 && size(fine) == (9, 4) && isempty(fine[5, 1])
+    nt = near_tables(K, Val(2), q)
+    # 3 classes of colleagues (the box, an edge, a corner) and 5 of their children; none for the box's own children
+    @test length(nt.reps) == 8 && count(nt.fine) == 5 && all(iszero, nt.class[9 .+ 9 .* (0:3) .+ 5])
+    same = [expand_table(nt, k) for k in 1:9]
+    fine = [k == 5 ? zeros(0, 0) : expand_table(nt, 9 + (j - 1) * 9 + k) for k in 1:9, j in 1:4]
     fc(k, j) = P2(cols[k]) + (P2(chs[j]) .- 0.5) ./ 2
     # a constant density against the closed form: all 9 + 32 tables, all rows
     e = 0.0
@@ -177,9 +252,119 @@ end
     @test maximum(abs, near_table(K, clog, r, P2(0, 0), 1.0) - same[5]) < 2e-15
     @test maximum(abs, near_table(K, clog, r, P2(1, 0), 1.0) - same[6]) < 2e-15
     @test maximum(abs, near_table(K, clog, r, fc(6, 1), 0.5) - fine[6, 1]) < 2e-15
-    # the tables are symmetric under the reflection of both boxes (x₁ → -x₁): slot 4 ↔ 6
-    refl = [q + 1 - a + (b - 1) * q for b in 1:q for a in 1:q]
-    @test same[4] ≈ same[6][refl, refl] rtol = 1e-12
+    # every table from its class is the table computed on its own, with no symmetry used
+    r0 = TableRules(q)
+    @test maximum(maximum(abs, near_table(K, clog, r0, P2(cols[k]), 1.0) - same[k]) for k in 1:9) < 2e-15
+    @test maximum(maximum(abs, near_table(K, clog, r0, fc(k, j), 0.5) - fine[k, j]) for k in 1:9, j in 1:4 if k != 5) < 2e-15
+end
+
+@testset "node permutations" begin
+    for D in (2, 3), q in (3, 4)
+        G = hyperoctahedral_group(Val(D))
+        P = node_permutations(Val(D), q, G)
+        x = chebyshev_tensor_nodes(Val(D), q)
+        @test size(P) == (q^D, length(G))
+        @test all(sort(P[:, g]) == 1:q^D for g in eachindex(G))
+        @test all(norm(x[P[i, g]] - G[g](x[i])) < 1e-15 for g in eachindex(G), i in 1:q^D)
+        # the integrals of the basis functions do not see them
+        ω = basis_integrals(Val(D), q)
+        @test all(ω[P[:, g]] ≈ ω for g in eachindex(G))
+    end
+end
+
+@testset "a kernel without the symmetries: every table its own class" begin
+    K = StretchedLog(1.25)
+    q = 6
+    @test !FlexibleFMM.covariant(K)
+    nt = near_tables(K, Val(2), q)
+    @test length(nt.reps) == 41 && all(==(nt.perm[1]), nt.perm) && nt.nodes[:, nt.perm[1]] == 1:q^2
+    @test !nt.permuted && expand_tables(nt) === nt
+    xs = chebyshev_tensor_nodes(Val(2), q) ./ 2
+    cols = colleague_offsets(Val(2)); chs = child_offsets(Val(2))
+    e = 0.0
+    for t in 1:45
+        nt.class[t] == 0 && continue
+        k = (t - 1) % 9 + 1; j = (t - 1) ÷ 9
+        c, ws = j == 0 ? (P2(cols[k]), 1.0) : (P2(cols[k]) + (P2(chs[j]) .- 0.5) ./ 2, 0.5)
+        rs = sum(expand_table(nt, t); dims=2)
+        e = max(e, maximum(abs(rs[i] - stretched_box_potential(K, xs[i], c, ws)) for i in 1:q^2))
+    end
+    @test e < 2e-14
+end
+
+@testset "the tables in full: $(nameof(typeof(K)))" for (K, D, q) in ((Laplace2D(), 2, 5), (Laplace3D(), 3, 3))
+    nt = near_tables(K, Val(D), q)
+    ne = expand_tables(nt)
+    @test nt.permuted && !ne.permuted && expand_tables(ne) === ne
+    ts = findall(!=(0), nt.class)
+    @test length(ne.reps) == length(ts) == 3^D + (3^D - 1) * 2^D
+    @test ne.class[ts] == 1:length(ts) && all(iszero, ne.class[setdiff(eachindex(ne.class), ts)])
+    @test all(ne.reps[ne.class[t]] == expand_table(nt, t) == expand_table(ne, t) for t in ts)
+    @test all(ne.fine[ne.class[t]] == (t > 3^D) for t in ts)
+    @test all(view(ne.nodes, :, p) == axes(ne.nodes, 1) for p in ne.perm)
+end
+
+@testset "3D near tables, order $q" for q in (4, 6, 8)
+    K = Laplace3D()
+    xs = chebyshev_tensor_nodes(Val(3), q) ./ 2
+    cols = colleague_offsets(Val(3)); chs = child_offsets(Val(3))
+    nt = near_tables(K, Val(3), q)
+    # 4 classes of colleagues (the box, a face, an edge, a corner) and 9 of their children
+    @test length(nt.reps) == 13 && count(nt.fine) == 9 && length(nt.class) == 27 * 9
+    @test count(iszero, nt.class) == 8 && all(iszero, nt.class[27 .+ 27 .* (0:7) .+ 14])
+    centre(t) = (k = (t - 1) % 27 + 1; j = (t - 1) ÷ 27;
+                 j == 0 ? (P3(cols[k]), 1.0) : (P3(cols[k]) + (P3(chs[j]) .- 0.5) ./ 2, 0.5))
+    # a constant density against the closed form: all 27 + 208 tables, all rows
+    e = 0.0
+    full = Dict{Int,Matrix{Float64}}()
+    for t in eachindex(nt.class)
+        nt.class[t] == 0 && continue
+        T = expand_table(nt, t)
+        q <= 6 && (full[t] = T)
+        c, ws = centre(t)
+        rs = sum(T; dims=2)
+        e = max(e, maximum(abs(rs[i] - laplace_cube_potential(xs[i], c, ws)) for i in 1:q^3))
+    end
+    @test e < 2e-14
+    # polynomial densities -Δ(T_a T_b T_c) against Green's identity, a table of every class
+    e = 0.0
+    rng = MersenneTwister(1)
+    for cl in eachindex(nt.reps)
+        t = findlast(==(cl), nt.class)
+        T = expand_table(nt, t)
+        c, ws = centre(t)
+        ys = [c + ws * x for x in xs]
+        for trial in 1:3
+            abc = trial == 1 ? (q - 1, q - 1, q - 1) : ntuple(_ -> rand(rng, 0:q-1), 3)
+            dens = [neg_laplacian_cheb3(y, c, ws, abc, q) for y in ys]
+            u = T * dens
+            scale = max(1.0, maximum(abs, dens))
+            for i in rand(rng, 1:q^3, 5)
+                e = max(e, abs(u[i] - green_reference3(xs[i], c, ws, abc, q)) / scale)
+            end
+        end
+    end
+    @test e < 2e-14
+    r = TableRules(q, Val(3))
+    if q <= 6
+        # a colleague's table is the sum of its children's after restriction: the same integral
+        @test maximum(maximum(abs, sum(full[27+(j-1)*27+k] * prolongation(Val(3), q, j) for j in 1:8) - full[k])
+                      for k in 1:27 if k != 14) < 2e-15
+        # a table from its class is the table computed on its own, with no symmetry used
+        for t in (1, 5, 12, 14, 27 + 3, 27 + 27 * 5 + 22, 27 + 27 * 7 + 1)
+            c, ws = centre(t)
+            @test maximum(abs, near_table(K, 0.0, r, c, ws) - full[t]) < 2e-15
+        end
+    end
+    # the tables do not move when every rule is enlarged
+    r2 = TableRules(q, Val(3); extra_u=5, extra_v=18, extra_o=18)
+    G = hyperoctahedral_group(Val(3))
+    nodes = node_permutations(Val(3), q, G)
+    for t in (14, 15, 27 + 15)
+        c, ws = centre(t)
+        stab = [g for g in eachindex(G) if G[g](c) == c]
+        @test maximum(abs, near_table(K, 0.0, r2, c, ws, nodes[:, stab]) - expand_table(nt, t)) < 2e-15
+    end
 end
 
 @testset "table errors" begin
@@ -189,4 +374,12 @@ end
     r = TableRules(4)
     M = zeros(4, 4)
     @test_throws ArgumentError _moments_inside!(M, Laplace2D(), -1 / (2π), P2(0.5, 0.0), P2(0, 0), 1.0, r, zeros(4), zeros(4))
+    @test_throws ArgumentError near_tables(Stokeslet3D(), Val(3), 4)
+    @test_throws ArgumentError near_tables(Yukawa3D(1.0), Val(3), 4)
+    @test_throws ArgumentError TableRules(1, Val(3))
+    r3 = TableRules(4, Val(3))
+    @test_throws ArgumentError _moments_inside!(zeros(4, 4, 4), Laplace3D(), P3(0.5, 0.0, 0.0), P3(0, 0, 0), 1.0, r3,
+                                                TableWork3(4, length(r3.glo[1])))
+    @test_throws DimensionMismatch near_table(Laplace3D(), 0.0, r3, P3(1, 0, 0), 1.0, reshape(collect(1:27), :, 1))
+    @test_throws ArgumentError expand_table(near_tables(Laplace2D(), Val(2), 4), 9 + 5)
 end

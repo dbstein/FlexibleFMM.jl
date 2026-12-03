@@ -50,6 +50,30 @@ const DISTRIBUTIONS = (
 # 3D distributions in (or near) the unit cube; all return Vector{P3}.
 const P3 = SVector{3,Float64}
 uniform_points3(rng, N) = [rand(rng, P3) for _ in 1:N]
+
+# ∫∫∫ 1/r has this antiderivative; a term with a vanishing factor is zero
+function _rinv_antiderivative(x, y, z)
+    r = sqrt(x^2 + y^2 + z^2)
+    r == 0 && return 0.0
+    lg(p, a, b) = p + r > 0.5r ? log(p + r) : log((a^2 + b^2) / (r - p))      # p + r without cancellation for p < 0
+    acc = 0.0
+    (x != 0 && y != 0) && (acc += x * y * lg(z, x, y))
+    (y != 0 && z != 0) && (acc += y * z * lg(x, y, z))
+    (z != 0 && x != 0) && (acc += z * x * lg(y, z, x))
+    x != 0 && (acc -= x^2 / 2 * atan(y * z / (x * r)))
+    y != 0 && (acc -= y^2 / 2 * atan(z * x / (y * r)))
+    z != 0 && (acc -= z^2 / 2 * atan(x * y / (z * r)))
+    return acc
+end
+# exact ∫_S 1/(4π|y - x|) dy over the cube of centre c and width ws
+function laplace_cube_potential(x, c, ws)
+    acc = 0.0
+    for k3 in 0:1, k2 in 0:1, k1 in 0:1
+        p = c .+ ws .* (P3(k1, k2, k3) .- 0.5) .- x
+        acc += (-1)^(k1 + k2 + k3 + 1) * _rinv_antiderivative(p[1], p[2], p[3])
+    end
+    return acc / (4π)
+end
 function clustered_points3(rng, N; nclusters=10, spread=0.01)
     centers = [0.1 .+ 0.8 .* rand(rng, P3) for _ in 1:nclusters]
     return [centers[1 + (i - 1) % nclusters] + spread * randn(rng, P3) for i in 1:N]

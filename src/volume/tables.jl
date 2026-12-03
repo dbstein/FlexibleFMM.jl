@@ -24,6 +24,30 @@
 # tensor Gauss–Legendre rule. (Using the corner construction for outside targets
 # would extrapolate the basis polynomials up to three box widths, where they are
 # ~1e12 at q = 16.)
+#
+# Three dimensions, for a kernel homogeneous of degree -1 (`homogeneity`), with the
+# moments M[a, b, c] on a cube S.
+#
+# Target inside S: the cube C of half side ρ centred at the target, ρ its distance to
+# the boundary of S, is cut into its 8 octants and each into 3 pyramids with the
+# target as apex, y = x + u·ρ·d(v, w), d = (1, v, w) up to the axis and the signs,
+# Jacobian u²ρ³. There K = K(ρd)/u: along u the integrand is u times a polynomial of
+# degree ≤ 3q-3, so Gauss–Legendre is exact with ⌈(3q-1)/2⌉ points and no special
+# rule is needed; over (v, w) ∈ [0, 1]² it is a polynomial of degree < q in each
+# times a function analytic up to ±i, and the pyramids of a cube about its centre
+# are not thin: no panels. The rest of S, up to 26 boxes around C, does not hold
+# the target and is taken as for a target outside.
+#
+# Target outside S: a box is bisected along its long sides until its longest side
+# is at most its distance from the target, and takes a tensor Gauss–Legendre rule,
+# its moments by one product per direction.
+#
+# Symmetry (docs/boxcode.md): a signed permutation g of the axes maps the nodes of a
+# box to its nodes (`node_permutations`, π_g), and for a kernel invariant under g
+#   T_{g·c}[π_g(i), π_g(j)] = T_c[i, j]
+# for the source box of centre c. So one table per class of centres is built
+# (`NearTables`), and of a table only the rows of one target per orbit of the
+# stabiliser of its centre.
 
 struct TableRules
     q::Int
@@ -45,6 +69,19 @@ not change when every rule is enlarged, `test/test_volume_tables.jl`).
 function TableRules(q::Int; extra_u::Int=2, extra_v::Int=14, extra_o::Int=10)
     q >= 2 || throw(ArgumentError("the order must be at least 2"))
     return TableRules(q, _gauss_legendre01(q + extra_u), gauss_log01(q + extra_u), _gauss_legendre01(q + extra_v),
+                      _gauss_legendre01(q + extra_o), Matrix(chebyshev_vandermonde_inverse(q)))
+end
+TableRules(q::Int, ::Val{2}; kwargs...) = TableRules(q; kwargs...)
+"""
+    TableRules(q, Val(3); extra_u=2, extra_v=10, extra_o=10)
+
+The rules of the three-dimensional tables: `⌈(3q-1)/2⌉ + extra_u` points along `u`
+(exact without the extra ones), `q + extra_v` per direction of a pyramid's base and
+`q + extra_o` per direction on a box away from the target. No log rule.
+"""
+function TableRules(q::Int, ::Val{3}; extra_u::Int=2, extra_v::Int=10, extra_o::Int=10)
+    q >= 2 || throw(ArgumentError("the order must be at least 2"))
+    return TableRules(q, _gauss_legendre01(cld(3q - 1, 2) + extra_u), (Float64[], Float64[]), _gauss_legendre01(q + extra_v),
                       _gauss_legendre01(q + extra_o), Matrix(chebyshev_vandermonde_inverse(q)))
 end
 
@@ -137,23 +174,161 @@ function _moments_outside!(M::Matrix{Float64}, K, x::SVector{2,Float64}, c::SVec
     return M
 end
 
+# ---- three dimensions ----
+
+@inline function _moment_add!(M::Array{Float64,3}, wgt::Float64, y::SVector{3,Float64}, c::SVector{3,Float64}, s::Float64,
+                              t1::Vector{Float64}, t2::Vector{Float64}, t3::Vector{Float64})
+    _cheb_fill!(t1, (y[1] - c[1]) * s)
+    _cheb_fill!(t2, (y[2] - c[2]) * s)
+    _cheb_fill!(t3, (y[3] - c[3]) * s)
+    q = length(t1)
+    @inbounds for k in 1:q
+        wk = wgt * t3[k]
+        for b in 1:q
+            wb = wk * t2[b]
+            @simd for a in 1:q
+                M[a, b, k] += wb * t1[a]
+            end
+        end
+    end
+    return nothing
+end
+
+# the buffers of one task building rows of a three-dimensional table
+struct TableWork3
+    Kw::Array{Float64,3}                          # kernel × weights on a box's rule
+    A1::Matrix{Float64}                           # q × n²
+    A2::Array{Float64,3}                          # q × q × n
+    V::NTuple{3,Matrix{Float64}}                  # n × q: the Chebyshev polynomials at the rule's points, per direction
+    y::NTuple{3,Vector{Float64}}
+    t::NTuple{3,Vector{Float64}}
+    stack::Vector{Tuple{SVector{3,Float64},SVector{3,Float64}}}     # boxes (corner, sides) to take
+end
+TableWork3(q::Int, n::Int) = TableWork3(Array{Float64,3}(undef, n, n, n), Matrix{Float64}(undef, q, n * n),
+                                        Array{Float64,3}(undef, q, q, n), ntuple(_ -> Matrix{Float64}(undef, n, q), 3),
+                                        ntuple(_ -> Vector{Float64}(undef, n), 3), ntuple(_ -> Vector{Float64}(undef, q), 3),
+                                        Tuple{SVector{3,Float64},SVector{3,Float64}}[])
+
+# the Chebyshev moments on S (centre c, width ws) of K(·, x) over the boxes of
+# `wk.stack`, none of which holds x, added to M (see the file header)
+function _moments_boxes!(M::Array{Float64,3}, K, x::SVector{3,Float64}, c::SVector{3,Float64}, ws::Float64, r::TableRules,
+                         wk::TableWork3)
+    q = r.q
+    gx, gw = r.glo
+    n = length(gx)
+    s = 2 / ws
+    stack = wk.stack
+    while !isempty(stack)
+        lo, sd = pop!(stack)
+        big = maximum(sd)
+        if norm(max.(lo .- x, 0.0, x .- (lo .+ sd))) >= big
+            for d in 1:3
+                y, V = wk.y[d], wk.V[d]
+                @inbounds for g in 1:n
+                    y[g] = lo[d] + sd[d] * gx[g]
+                    t = (y[g] - c[d]) * s
+                    V[g, 1] = 1.0
+                    q >= 2 && (V[g, 2] = t)
+                    for a in 3:q
+                        V[g, a] = 2t * V[g, a-1] - V[g, a-2]
+                    end
+                end
+            end
+            vol = prod(sd)
+            y1, y2, y3 = wk.y
+            @inbounds for g3 in 1:n, g2 in 1:n
+                w23 = gw[g2] * gw[g3] * vol
+                for g1 in 1:n
+                    wk.Kw[g1, g2, g3] = Float64(K(SVector(y1[g1], y2[g2], y3[g3]), x)) * gw[g1] * w23
+                end
+            end
+            mul!(wk.A1, transpose(wk.V[1]), reshape(wk.Kw, n, n * n))
+            A1 = reshape(wk.A1, q, n, n)
+            for g3 in 1:n
+                mul!(view(wk.A2, :, :, g3), view(A1, :, :, g3), wk.V[2])
+            end
+            mul!(reshape(M, q * q, q), reshape(wk.A2, q * q, n), wk.V[3], 1.0, 1.0)
+        else
+            h = SVector{3,Float64}(ntuple(d -> sd[d] >= big / 2 ? sd[d] / 2 : sd[d], 3))
+            for k3 in 0:(h[3] < sd[3]), k2 in 0:(h[2] < sd[2]), k1 in 0:(h[1] < sd[1])
+                push!(stack, (lo + SVector(k1 * h[1], k2 * h[2], k3 * h[3]), h))
+            end
+        end
+    end
+    return M
+end
+
+# the moments of K(·, x) on S for x strictly inside S (see the file header), added to M
+function _moments_inside!(M::Array{Float64,3}, K, x::SVector{3,Float64}, c::SVector{3,Float64}, ws::Float64, r::TableRules,
+                          wk::TableWork3)
+    lo = c .- ws / 2
+    hi = c .+ ws / 2
+    ρ = min(minimum(x - lo), minimum(hi - x))
+    ρ > 0 || throw(ArgumentError("the target must lie strictly inside the source box"))
+    s = 2 / ws
+    z = zero(SVector{3,Float64})
+    gu, wu = r.glu
+    gv, wv = r.glv
+    t1, t2, t3 = wk.t
+    for ax in 1:3, s1 in (-1, 1), s2 in (-1, 1), s3 in (-1, 1)
+        for iw in eachindex(gv), iv in eachindex(gv)
+            v, w = gv[iv], gv[iw]
+            d = ρ * (ax == 1 ? SVector(s1, s2 * v, s3 * w) : ax == 2 ? SVector(s1 * v, s2, s3 * w) : SVector(s1 * v, s2 * w, s3))
+            jac = ρ^3 * wv[iv] * wv[iw] * Float64(K(z, d))          # K(x + u·d, x) = K(0, d)/u
+            for iu in eachindex(gu)
+                u = gu[iu]
+                _moment_add!(M, jac * wu[iu] * u, x + u * d, c, s, t1, t2, t3)
+            end
+        end
+    end
+    empty!(wk.stack)
+    for i3 in 1:3, i2 in 1:3, i1 in 1:3
+        (i1 == 2 && i2 == 2 && i3 == 2) && continue
+        I = (i1, i2, i3)
+        a = SVector{3,Float64}(ntuple(d -> I[d] == 1 ? lo[d] : I[d] == 2 ? x[d] - ρ : x[d] + ρ, 3))
+        b = SVector{3,Float64}(ntuple(d -> I[d] == 1 ? x[d] - ρ : I[d] == 2 ? x[d] + ρ : hi[d], 3))
+        all(b - a .> 8 * eps(ws)) || continue                       # C touches the nearest face of S
+        push!(wk.stack, (a, b - a))
+    end
+    return _moments_boxes!(M, K, x, c, ws, r, wk)
+end
+
 """
-    near_table(K, clog, rules, c, ws) -> q² × q² Matrix{Float64}
+    near_table(K, clog, rules, c, ws[, stab]) -> q^D × q^D Matrix{Float64}
 
 `T[i, j] = ∫_S K(y, x_i) ℓ_j(y) dy` for the source box `S` (centre `c`, width `ws`,
 relative to the unit target box at the origin) and the target box's nodes; the
-source box is the target box itself or does not contain any of its nodes.
+source box is the target box itself or does not contain any of its nodes. `stab`
+(`q^D × n`) holds node permutations under which the table is invariant,
+`T[stab[i, g], stab[j, g]] = T[i, j]`: the rows of one target per orbit are computed
+and the others copied. `clog` is not used in three dimensions.
 """
-function near_table(K, clog::Float64, r::TableRules, c::SVector{2,Float64}, ws::Float64)
+function near_table(K, clog::Float64, r::TableRules, c::SVector{D,Float64}, ws::Float64,
+                    stab::AbstractMatrix{Int}=reshape(collect(1:r.q^D), :, 1)) where {D}
     q = r.q
-    xs = chebyshev_tensor_nodes(Val(2), q) ./ 2
-    T = Matrix{Float64}(undef, q^2, q^2)
-    Threads.@threads :dynamic for ch in _chunks(q^2, 4 * Threads.nthreads())
-        _table_rows!(T, K, clog, r, c, ws, xs, ch)
+    n = q^D
+    size(stab, 1) == n || throw(DimensionMismatch("the node permutations are not of order $q"))
+    xs = chebyshev_tensor_nodes(Val(D), q) ./ 2
+    T = Matrix{Float64}(undef, n, n)
+    rows = Int[]
+    seen = falses(n)
+    for i in 1:n
+        seen[i] && continue
+        push!(rows, i)
+        for g in axes(stab, 2)
+            seen[stab[i, g]] = true
+        end
+    end
+    Threads.@threads :dynamic for ch in _chunks(length(rows), 4 * Threads.nthreads())
+        _table_rows!(T, K, clog, r, c, ws, xs, view(rows, ch))
+    end
+    for i in rows, g in axes(stab, 2)
+        p = view(stab, :, g)
+        p[i] == i || (T[p[i], p] = T[i, :])
     end
     return T
 end
-function _table_rows!(T, K, clog, r::TableRules, c, ws, xs, rows)
+function _table_rows!(T, K, clog, r::TableRules, c::SVector{2,Float64}, ws, xs, rows)
     q = r.q
     M = Matrix{Float64}(undef, q, q)
     A = Matrix{Float64}(undef, q, q)
@@ -170,28 +345,157 @@ function _table_rows!(T, K, clog, r::TableRules, c, ws, xs, rows)
     end
     return nothing
 end
+function _table_rows!(T, K, clog, r::TableRules, c::SVector{3,Float64}, ws, xs, rows)
+    q = r.q
+    wk = TableWork3(q, length(r.glo[1]))
+    M = Array{Float64,3}(undef, q, q, q)
+    VIt = Matrix(transpose(r.VI))
+    out = Vector{Float64}(undef, q^3)
+    tmp = similar(out)
+    for i in rows
+        fill!(M, 0.0)
+        if all(abs.(xs[i] .- c) .< ws / 2)
+            _moments_inside!(M, K, xs[i], c, ws, r, wk)
+        else
+            empty!(wk.stack)
+            push!(wk.stack, (c .- ws / 2, SVector(ws, ws, ws)))
+            _moments_boxes!(M, K, xs[i], c, ws, r, wk)
+        end
+        # T[i, j₁ + (j₂-1)q + (j₃-1)q²] = Σ_abc M[a, b, c]·VI[a, j₁]·VI[b, j₂]·VI[c, j₃]
+        _tensor_apply!(out, (VIt, VIt, VIt), vec(M), tmp, q)
+        T[i, :] .= out
+    end
+    return nothing
+end
 
 """
-    near_tables(K, Val(2), q) -> (same, fine)
+    node_permutations(Val(D), q, G) -> q^D × length(G) Matrix{Int}
 
-The tables of the unit target box: `same[k]` for the source at colleague slot `k`
-(`colleague_offsets`, the box itself included) and `fine[k, j]` for child `j`
-(`child_offsets`) of the colleague at slot `k`, a box of half the width (empty for
-the box's own slot: a leaf has no children).
+`π_g`, column `g`: the node of the order-`q` tensor grid at `g·x_i` is `π_g[i]`, for
+the signed permutations `G` of the axes (first-kind points are symmetric).
 """
-function near_tables(K, ::Val{2}, q::Int)
-    clog = log_scaling(K)
-    clog === nothing && throw(ArgumentError("the box code needs a kernel with a scaling law (`log_scaling`)"))
-    ncomp(K, Val(2)) == 1 || throw(ArgumentError("the box code's tables are built for scalar kernels"))
-    r = TableRules(q)
-    cols = colleague_offsets(Val(2))
-    chs = child_offsets(Val(2))
-    self = self_colleague_slot(Val(2))
-    same = [near_table(K, Float64(clog), r, SVector{2,Float64}(o), 1.0) for o in cols]
-    fine = [k == self ? Matrix{Float64}(undef, 0, 0) :
-            near_table(K, Float64(clog), r, SVector{2,Float64}(cols[k]) + (SVector{2,Float64}(δ) .- 0.5) ./ 2, 0.5)
-            for k in eachindex(cols), δ in chs]
-    return same, fine
+function node_permutations(::Val{D}, q::Int, G::Vector{SignedPermutation{D}}) where {D}
+    lin = LinearIndices(ntuple(_ -> q, Val(D)))
+    P = Matrix{Int}(undef, q^D, length(G))
+    for (gi, g) in enumerate(G), I in CartesianIndices(ntuple(_ -> q, Val(D)))
+        P[lin[I], gi] = lin[ntuple(k -> g.sign[k] == 1 ? I[g.perm[k]] : q + 1 - I[g.perm[k]], Val(D))...]
+    end
+    return P
+end
+
+"""
+    NearTables
+
+The near-field tables of the unit target box by class. Table `t` is that of the
+source at colleague slot `k` (`t = k`, the box itself included) or of child `j` of
+the colleague at slot `k` (`t = 3^D + (j-1)·3^D + k`; none for the box's own slot,
+`class[t] = 0`). With `π = nodes[:, perm[t]]`, `table[π[i], π[j]] =
+reps[class[t]][i, j]` (`expand_table`): in an application the source's density is
+gathered through `π` and the product added through `π` (read through its inverse,
+`invnodes`). For a kernel that is not `covariant` every table is its own class, as
+after `expand_tables`: every `π` is then the identity (`permuted` is false).
+"""
+struct NearTables{T}
+    q::Int
+    reps::Vector{Matrix{T}}
+    fine::Vector{Bool}            # per class: a source of half the width
+    class::Vector{Int}            # per table
+    perm::Vector{Int}             # per table: a column of `nodes`
+    nodes::Matrix{Int}            # q^D × |G|
+    invnodes::Matrix{Int}         # invnodes[nodes[i, g], g] = i
+    permuted::Bool                # some table is not its class's representative
+end
+NearTables{T}(nt::NearTables{T}) where {T} = nt
+NearTables{T}(nt::NearTables) where {T} =
+    NearTables{T}(nt.q, [Matrix{T}(A) for A in nt.reps], nt.fine, nt.class, nt.perm, nt.nodes, nt.invnodes,
+                  nt.permuted)
+
+# The scaling law of the tables: that of width w is w^p·(T̂ + C·log(w)·1ωᵀ) for the
+# unit table T̂, with (p, C) = (D, log_scaling) for a kernel with K(λs, λt) = K(s, t)
+# + C·log λ and (D + a, 0) for a kernel homogeneous of degree a. The tables are built
+# for the first in two dimensions and for a = -1 in three.
+function table_scaling(K, ::Val{D}) where {D}
+    ncomp(K, Val(D)) == 1 || throw(ArgumentError("the box code's tables are built for scalar kernels"))
+    if D == 2
+        clog = log_scaling(K)
+        clog === nothing && throw(ArgumentError("the 2D box code needs a kernel with a scaling law (`log_scaling`)"))
+        return D, Float64(clog)
+    elseif D == 3
+        homogeneity(K) == -1 || throw(ArgumentError("the 3D box code needs a kernel homogeneous of degree -1"))
+        return D - 1, 0.0
+    end
+    throw(ArgumentError("no box code in $D dimensions"))
+end
+
+"""
+    near_tables(K, Val(D), q) -> NearTables
+
+The tables of the unit target box for a scalar kernel with a scaling law: in two
+dimensions `log_scaling`, in three `homogeneity(K) == -1`. With the symmetry
+classes 3 + 5 tables of the 9 + 32 are built in 2D and 4 + 9 of the 27 + 208 in 3D.
+"""
+function near_tables(K, ::Val{D}, q::Int) where {D}
+    _, clog = table_scaling(K, Val(D))
+    r = TableRules(q, Val(D))
+    G = hyperoctahedral_group(Val(D))
+    nodes = node_permutations(Val(D), q, G)
+    id = findfirst(g -> g.perm == SVector{D,Int}(1:D) && all(==(1), g.sign), G)
+    cols = colleague_offsets(Val(D))
+    chs = child_offsets(Val(D))
+    self = self_colleague_slot(Val(D))
+    ncol = 3^D
+    sym = covariant(K)
+    keys = Tuple{Bool,SVector{D,Int}}[]            # per class: fine, and the centre in quarters of the target's width
+    class = zeros(Int, ncol * (1 + length(chs)))
+    perm = fill(id, length(class))
+    for t in eachindex(class)
+        k = (t - 1) % ncol + 1
+        j = (t - 1) ÷ ncol
+        (j > 0 && k == self) && continue
+        c4 = j == 0 ? 4 * SVector{D,Int}(cols[k]) : 4 * SVector{D,Int}(cols[k]) + 2 * SVector{D,Int}(chs[j]) .- 1
+        key = (j > 0, sym ? canonical_offset(c4) : c4)
+        cl = findfirst(==(key), keys)
+        cl === nothing && (push!(keys, key); cl = length(keys))
+        class[t] = cl
+        sym && (perm[t] = findfirst(g -> g(key[2]) == c4, G))
+    end
+    reps = map(keys) do (fine, c4)
+        stab = sym ? [g for g in eachindex(G) if G[g](c4) == c4] : [id]
+        near_table(K, clog, r, SVector{D,Float64}(c4) ./ 4, fine ? 0.5 : 1.0, nodes[:, stab])
+    end
+    invnodes = similar(nodes)
+    for g in axes(nodes, 2)
+        invnodes[view(nodes, :, g), g] = 1:q^D
+    end
+    return NearTables{Float64}(q, reps, first.(keys), class, perm, nodes, invnodes, sym)
+end
+
+"""
+    expand_table(nt::NearTables, t) -> Matrix{Float64}
+
+Table `t` in full, from its class representative.
+"""
+function expand_table(nt::NearTables, t::Int)
+    nt.class[t] == 0 && throw(ArgumentError("no table $t"))
+    π = view(nt.nodes, :, nt.perm[t])
+    T = similar(nt.reps[nt.class[t]])
+    T[π, π] = nt.reps[nt.class[t]]
+    return T
+end
+
+"""
+    expand_tables(nt::NearTables) -> NearTables
+
+Every table in full, as a class of its own: an application then permutes nothing.
+"""
+function expand_tables(nt::NearTables{T}) where {T}
+    nt.permuted || return nt
+    ts = findall(!=(0), nt.class)
+    class = zeros(Int, length(nt.class))
+    class[ts] = 1:length(ts)
+    id = findfirst(g -> view(nt.nodes, :, g) == axes(nt.nodes, 1), axes(nt.nodes, 2))
+    return NearTables{T}(nt.q, [expand_table(nt, t) for t in ts], [nt.fine[nt.class[t]] for t in ts], class,
+                         fill(id, length(class)), nt.nodes, nt.invnodes, false)
 end
 
 """

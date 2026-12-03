@@ -1,12 +1,12 @@
 # The box code
 
 `BoxCode` evaluates the volume potential `u(x) = ∫_Ω K(y, x) f(y) dy` of a density
-given as a callable, on a square `Ω`, with the package's tree and translation
-passes. Two dimensions and `Laplace2D` so far. The code is in `src/volume/`.
+given as a callable, on a square or a cube `Ω`, with the package's tree and
+translation passes: `Laplace2D` and `Laplace3D`. The code is in `src/volume/`.
 
 ```julia
 bc = BoxCode(Laplace2D(), f; bbox=(SVector(0.0, 0.0), 1.0), tol=1e-6)   # method=KernelIndependent
-x  = box_nodes(bc)                    # order² × nleaves nodes
+x  = box_nodes(bc)                    # order^D × nleaves nodes
 u  = volume_potential(bc)             # the potential at them
 ws = BoxWorkspace(bc)
 volume_potential!(u, bc, g, ws)       # another density on the same tree, in place
@@ -15,6 +15,8 @@ v  = evaluate(bc, u, targets)         # the leaf interpolant of u anywhere in th
 dbc = DeviceBoxCode(bc, MtlArray)     # the same plan on a device (Metal: a Float32 kernel)
 fd  = MtlArray(bc.density); ud = similar(fd)
 volume_potential!(ud, dbc, fd)
+
+b3 = BoxCode(Laplace3D(), f3; bbox=(SVector(0.0, 0.0, 0.0), 1.0), tol=1e-4)   # method=CubeKernelIndependent{3}
 ```
 
 ## Structure
@@ -22,38 +24,52 @@ volume_potential!(ud, dbc, fd)
 A point FMM applied to a quadrature of `f`, with the singular near interactions
 subtracted and corrected afterwards, pays the point near field (a kernel evaluation
 per pair of nodes) to throw most of it away. Here nothing is ever a point at run
-time. A real leaf carries the values of `f` at its `q × q` first-kind Chebyshev
+time. A real leaf carries the values of `f` at its `q^D` first-kind Chebyshev
 tensor nodes, that is, a polynomial of degree `q - 1` per variable, and every
 operation on a leaf is a fixed matrix applied to that column:
 
 | stage | matrix | built from |
 |---|---|---|
-| S2M | partial multipole length × `q²`, per width | the method's `s2m_accumulate!` on a Gauss–Legendre rule of the box (`q + 24` points per direction), against each basis function |
-| L2T | `q²` × local length, per width | the method's `l2t` of each basis vector at the nodes |
-| near | `q² × q²`, per relative position | singular quadrature (`tables.jl`) |
+| S2M | partial multipole length × `q^D`, per width | the method's `s2m_accumulate!` on a Gauss–Legendre rule of the box (`q + 24` points per direction), against each basis function (a homogeneous kernel with a kernel-independent method: one width, the others multiples of it) |
+| L2T | `q^D` × local length, per width | the method's `l2t` of each basis vector at the nodes (a kernel-independent method: the kernel from its equivalent surface to the nodes) |
+| near | `q^D × q^D`, per relative position up to symmetry | singular quadrature (`tables.jl`) |
 
 M2M, M2L and L2L are the passes of `fmm.jl`; `upward_pass!` takes its leaf step as
 an argument (the point S2M by default) and nothing else in the driver changed. The
 S2M and L2T matrices come from the method's own point operators, so a method needs
-no code for the box code: the kernel-independent methods (circles, squares) and the
-black-box method run as they are. This is the one place a quadrature of `f` meets
-the point operators, at build time, where the integrand is smooth (a polynomial
-times the field on a check surface at least 0.4 widths away) and the rule exact to
-rounding.
+no code for the box code: the kernel-independent methods (circles, squares, cubes)
+and the black-box method run as they are. This is the one place a quadrature of
+`f` meets the point operators, at build time, where the integrand is smooth (a
+polynomial times the field on a check surface at least 0.4 widths away) and the
+rule exact to rounding.
+
+Two shortcuts where the method's structure is known, for the build alone, each
+checked against the general path (`test/test_boxcode.jl`). A kernel-independent
+method's local expansion is a density on its equivalent surface of `N` points, so
+its L2T matrix is the kernel from that surface to the nodes, `N·q^D` values; the
+`l2t` of each unit vector sums over the whole surface for every one of them,
+`N²·q^D`, and was three quarters of a build in 3D at order 8. And for a
+homogeneous kernel of degree `a` the same methods' check surface scales with the
+box (`rescale`), so the S2M of width `w` is `w^(D+a)` times that of width 1: level
+3 is computed and the finer levels are multiples of it. `Laplace3D` qualifies. No
+2D kernel does (the log), and the black-box method's moments scale otherwise:
+those are computed per width.
 
 ### What the ghosts do
 
 The tree is the ghost-cell tree (`docs/tree.md`) built by `Tree(refine, origin, W0)`
 from a refinement rule instead of a point count, with every box counted as having
 sources. A ghost's density is the restriction of its parent's polynomial to the
-quadrant, which is again a polynomial of the same degree: exact, one
-`4q² × q²` product per leaf with ghosts. After that a ghost is an ordinary box with
-a density of its own, and the near field of a real leaf `B` over a colleague `C` is
+quadrant (octant), which is again a polynomial of the same degree: exact, one
+`2^D·q^D × q^D` product per leaf with ghosts. After that a ghost is an ordinary box
+with a density of its own, and the near field of a real leaf `B` over a colleague
+`C` is
 
 - `C` a leaf (ghosted or not) or a ghost: the colleague table of its slot, on `C`'s
-  own density (9 tables, the box itself included);
-- `C` refined: its four children are leaves (2:1 balance on colleagues), each with
-  the table of its position relative to `B` (8 slots × 4 children = 32 tables).
+  own density (9 tables in 2D and 27 in 3D, the box itself included);
+- `C` refined: its children are leaves (2:1 balance on colleagues), each with the
+  table of its position relative to `B` (8 slots × 4 children = 32 tables; 26 × 8 =
+  208 in 3D).
 
 So the direction that classical box codes need separate tables for, a coarse source
 next to a fine target (12 positions in 2D, 56 in 3D, plus the X list for the
@@ -63,13 +79,16 @@ direction costs more tables than the classical 12 (56): all the children of a
 refined colleague are summed directly, including the separated ones a W list would
 take from their multipoles. In the point code that was the price of the ghosts (the
 whole source range of a refined colleague, directly); here each is one more product
-of the same size as any other. In three dimensions it is 27 + 208 tables, 0.5 GB at
-order 8 in Float64, which will need the symmetry classes of `symmetry.jl`.
+of the same size as any other. In three dimensions it is 27 + 208 positions, 0.5 GB
+of tables at order 8 in Float64 and 5.6 GB at order 12; they are 13 tables up to the
+symmetries of the cube (below).
 
 `Laplace2D` is not homogeneous but obeys `K(λs, λt) = K(s, t) + C·log λ`
 (`log_scaling`), so the table of width `w` is `w²·(T̂ + C·log(w)·1ωᵀ)` with `T̂` the
 table of the unit box and `ω` the integrals of the source box's basis: one set of
-tables for every level and a number per column.
+tables for every level and a number per column. `Laplace3D` is homogeneous of
+degree -1 and its table of width `w` is `w²·T̂`. In general the factor is `w^(D+a)`
+for a kernel of homogeneity `a` (0 with a logarithm; `table_scaling`).
 
 ## The tables
 
@@ -93,11 +112,70 @@ with a tensor Gauss–Legendre rule on each piece. The corner construction is no
 used here: it would evaluate the basis polynomials up to three widths outside their
 box, where they are `~1e12` at order 16.
 
-Checked in `test/test_volume_tables.jl` at orders 4, 8, 12, all at rounding level:
-a constant density against the closed form on all 41 tables (`2e-15`), polynomial
-densities `-Δ(T_a T_b)` against Green's third identity (`1e-15`), a colleague's
-table against the sum of its children's after restriction (`8e-17`), and no change
-when every rule is enlarged (`1e-16`). All 41 build in 0.3 s at order 16.
+### Three dimensions
+
+For a kernel homogeneous of degree -1.
+
+*Target inside.* The cube of half side `ρ` centred at the target, `ρ` the target's
+distance to the boundary of the source box, is cut into its 8 octants and each into
+3 pyramids with the target as apex: `y = x + u·ρ·d(v, w)`, `d = (1, v, w)` up to the
+axis and the signs, Jacobian `u²ρ³`. There `K = K(ρd)/u`, so along `u` the integrand
+is `u` times a polynomial of degree `≤ 3q - 3`: Gauss–Legendre is exact with
+`⌈(3q - 1)/2⌉` points, and there is no special rule. Over `(v, w) ∈ [0, 1]²` it is a
+polynomial times a function analytic up to `±i`, and the pyramids of a cube about
+its own centre are not thin: no panels either (`q + 10` points). The rest of the
+source box, up to 26 boxes around that cube, does not hold the target and is taken
+as for a target outside. (The 2D construction, the box cut at the target into boxes
+with it as a corner, has thin pyramids for a target next to a face and would need
+graded panels in two variables.)
+
+*Target outside.* As in 2D: a box is bisected along its long sides until its longest
+side is at most its distance from the target, and takes a tensor Gauss–Legendre
+rule (`q + 10` points), its moments by one product per direction.
+
+### Symmetry classes
+
+A signed permutation `g` of the axes (the 8 of the square, the 48 of the cube;
+`symmetry.jl`) maps the nodes of a box to its nodes, `i ↦ π_g(i)`, and for a kernel
+invariant under it (`covariant`)
+
+    T_{g·c}[π_g(i), π_g(j)] = T_c[i, j]
+
+with `c` the centre of the source box. So one table is kept per class of centres
+(`NearTables`): the box itself and one colleague per number of axes it is displaced
+along (3 classes in 2D, 4 in 3D), and the children of refined colleagues by their
+offsets in quarters of the width, sorted (`(3,1)`, `(5,1)`, `(3,3)`, `(5,3)`,
+`(5,5)` in 2D; 9 in 3D). That is 8 tables for the 41 positions of the square and 13
+for the 235 of the cube, 0.3 GB at order 12, with for every position its class and
+the permutation that takes the class's table to it. Of a table only the rows of one
+target node per orbit of the stabiliser of its centre are computed (for the self
+table, a node in 8 or in 48), and the rest are copies.
+
+A class is applied to all its pairs of a level in one product: for a pair at
+`g·c`, the source's density is gathered as `X[j] = f[π_g(j)]`, `Y = T̂_c·X`, and the
+target takes `u[i] += Y[π_g⁻¹(i)]`. A kernel without the symmetries (none in the
+package; `test/test_volume_tables.jl` has one) gets every position as its own
+class.
+
+The host applies the classes in 3D only. In 2D it expands them to the 41 tables
+(`expand_tables`, 22 MB at order 16) and moves whole columns: a permuted gather or
+add is an indexed loop that does not vectorise and takes twice the time of the
+plain one, and in 2D those two loops are a third to a half of the near field (a
+pair costs `q⁴` in the product against `q²` to move, and the product has twelve
+threads where the loops have one). By class the 2D near field was up to 40% slower
+between orders 4 and 16. In 3D the ratio is `q⁶` to `q³` and the loops are a few
+percent.
+
+Checked in `test/test_volume_tables.jl`, all at rounding level. In 2D at orders 4,
+8, 12: a constant density against the closed form at all 41 positions (`2e-15`),
+polynomial densities `-Δ(T_a T_b)` against Green's third identity (`1e-15`), a
+colleague's table against the sum of its children's after restriction (`8e-17`),
+and no change when every rule is enlarged (`1e-16`). In 3D at orders 4, 6, 8, the
+same four (the closed form, the potential of a uniform cube, at all 235 positions;
+Green's identity on a table of every class; `7e-15` the largest), and at seven
+positions the table expanded from its class against the one computed with no
+symmetry. The 13 tables build in 0.02, 0.08, 0.23 and 1.8 s at orders 4, 6, 8 and
+12.
 
 ## Tolerances
 
@@ -117,10 +195,13 @@ to `max|u|`:
 | `KernelIndependent` | `10^(-0.55 - 0.2025·nequiv)` | 16, 28, 44, 60 |
 | `SquareKernelIndependent` | `10^(-0.1 - 0.87·p)` | 4, 8, 12, 14 |
 | `BlackBox` | `10^(-0.05 - 0.755·p)` | 4, 8, 12, 16 |
+| `CubeKernelIndependent{3}` | `10^(0.1 - 0.85·p)` | 4, 8, 12, 16 |
 
 (The circle method's rate here, `0.63^nequiv`, is slower than the `0.547^nequiv` of
 its worst-case translation, by a factor that reaches 100 at 56 points; part of it
 is the scale, `max|u|` being smaller than the potential of `|f|` when `f = -Δu`.)
+The cubes of 3D were calibrated on one tree and density, the parameter varied
+against a large one.
 
 **The refinement.** A box of width `w` is split while `δ·w² > tol·∫_Ω|f|`, where
 `δ` is the larger of the tail of its Chebyshev coefficients (the last two shells)
@@ -185,6 +266,42 @@ correctly and expensively. A density of limited smoothness (a kink) gains nothin
 from a high order: refinement runs to `max_level` there, and `unresolved` counts
 the boxes left above the tolerance.
 
+**In three dimensions** the criterion is `δ·w² > tol·m` again (`w^(D+a)`, the
+factor of the tables), but `m` cannot be `∫_Ω|f|`: the kernel decays, and what a
+mass `μ` adds to `u` depends on how concentrated it is, `ĝ·μ/w` for a box of width
+`w` holding it (`ĝ ≈ 0.18`, the largest potential of a unit density on the unit
+cube at its nodes). So `m = max_B ∫_B|f| / w_B` over the boxes of the tree, the
+root included, and `scale = ĝ·m`: the potential of the most concentrated mass at
+its own distance. For a kernel of homogeneity `a` it is `max_B w_B^a ∫_B|f|`, which
+is `∫_Ω|f|` at `a = 0` (the scale and the tree of a 2D problem are unchanged). The
+first pass gives it from the integrals of the accepted boxes, summed into their
+ancestors. For two Gaussians of widths 0.06 and 0.03 and `max|u| = 1`, `scale` is
+0.63 to 0.68 from `tol = 1e-2` to `1e-6` (the errors are in Performance).
+
+The order in three dimensions is the same rule within 6:12. The floor: a leaf of
+order 4 has 64 nodes, and the translations of the cube method cost per leaf many
+times what those do, so fewer and larger leaves pay. Unknowns (thousands) and
+time of one application, `Laplace3D`, two Gaussians of widths 0.06 and 0.03:
+
+| `tol` | `q = 4` | 6 | 8 | 10 | 12 |
+|---|---|---|---|---|---|
+| `1e-2` | 198, 0.115 s | **189, 0.050 s** | | | |
+| `1e-3` | 518, 0.26 s | **487, 0.14 s** | 445, 0.12 s | | |
+| `1e-4` | 2183, 2.36 s | **821, 0.43 s** | 947, 0.36 s | | |
+| `1e-6` | | 5162, 3.66 s | **2327, 1.20 s** | 2108, 1.07 s | 1792, 1.07 s |
+| `1e-8` | | | 8312, 6.79 s | 4838, 3.41 s | **3933, 3.09 s** |
+
+The default is within 20% of the fastest order of its row, and from `1e-3` to
+`1e-6` the fastest counting one build with one application; the build grows with
+the order (at `1e-4`, 0.39 s at order 6 and 0.53 s at 8; at `1e-6`, 0.89, 1.4 and
+2.5 s at 8, 10 and 12). Two orders more than the 2D rule everywhere was the first
+choice and is not it: it gains 5 to 15% per application at `1e-4` and `1e-6`, for
+a longer build and tables 3.8 times the size at `q = 8` (`(q + 2)⁶/q⁶`).
+
+The cap: the 13 tables of order 16 are 1.7 GB, and by the count above
+(`tol^(-3/q)` leaves of `q⁶` each) the near field at `1e-12` is the same work at
+12 and at 16.
+
 What a tolerance cannot do:
 
 - **See a feature between the nodes.** A Gaussian of width 0.0025 was missed
@@ -203,7 +320,14 @@ ghosted leaves), where every leaf and ghost represents it exactly, against the r
 box integrated directly at the target, `6e-16` for the circle and square methods
 and `8e-15` for the black-box method; Gaussians with `f = -Δu` at `1e-3`, `1e-6`,
 `1e-9` for the three methods, all within `tol·scale` (0.01 to 0.3 of it); other
-densities on the same tree, complex and dual; the interpolant; Float32.
+densities on the same tree, complex and dual; the interpolant; Float32. In 3D: a
+polynomial density on a tree forced to be adaptive, with every one of the 13
+classes in use, against the root box integrated directly, to five times the cube
+method's tolerance at `p = 10`; the permuted loops against the table in full, the
+log term with them (which no box code takes: 2D has its tables in full and 3D no
+logarithm); the weighted mass on trees where it is known, and a unit density on a
+cube of width 2 (`scale = 4ĝ`); Gaussians at `1e-3` and `1e-6` within `tol·scale`;
+the same generic paths, and no allocations in the box code's own stages.
 
 ## Performance
 
@@ -243,6 +367,22 @@ centres in `[0.1, 0.9]²` one Gaussian is 3.5 widths from the boundary, its dens
 outside the box is missing from the integral, and the error against the
 free-space `u` stays at `1.6e-5` whatever the tolerance.
 
+Three dimensions, `Laplace3D` with the cube method, everything from `tol`: two
+Gaussians `u` of widths 0.06 and 0.03, `f = -Δu`, adaptive trees of 6 to 8 levels.
+
+| `tol` | order | `p` | leaves | `N` | build | time | points/s | upward | downward | far (L2T) | near | error / (`tol·scale`) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `1e-2` | 6 | 4 | 876 | 0.19 M | 0.18 s | 0.051 s | 3.7 M | 0.003 | 0.022 | 0.001 | 0.019 | 0.025 |
+| `1e-3` | 6 | 4 | 2255 | 0.49 M | 0.23 s | 0.128 s | 3.8 M | 0.008 | 0.057 | 0.001 | 0.059 | 0.29 |
+| `1e-4` | 6 | 6 | 3802 | 0.82 M | 0.37 s | 0.475 s | 1.7 M | 0.041 | 0.292 | 0.005 | 0.115 | 0.034 |
+| `1e-6` | 8 | 8 | 4544 | 2.33 M | 0.96 s | 1.17 s | 2.0 M | 0.134 | 0.517 | 0.025 | 0.455 | 0.064 |
+
+A uniform tree of 4096 leaves takes 0.30 s at order 6 (0.88 M nodes, 2.9 M/s) and
+0.68 s at order 8 (2.10 M, 3.1 M/s). The translations of the cube method are 45
+to 60% of an application. The box code's own stages allocate nothing and stay within the buffers of
+`BoxWorkspace`, 0.2 GB at order 8: a product is 2²⁰ numbers or 8 boxes per node,
+whichever is more, and a buffer at most 2²⁴ numbers.
+
 ## On a device
 
 `DeviceBoxCode(bc, to)` moves the plan of a host `BoxCode` to a device (`to` as for
@@ -255,13 +395,18 @@ stage of it is a gather, a GEMM and a scatter:
 | densities | the leaves' into their nodes' columns; the ghosts' by one GEMM with the prolongation, the ghosted leaves of all levels together |
 | upward | per level, multipoles = S2M · densities of the childless nodes, then the device plan's own M2M, translations and L2L |
 | far | per level, L2T · the leaves' partial locals |
-| near, same level | the leaves of all levels through one matrix `[T̂₁ … T̂₉; ω … ω]`, `(q² + 1) × 9q²`, in chunks of leaves: the nine colleagues' densities gathered into a column (zero where a colleague is missing or refined), one GEMM, and the result added to the leaf's column times its `w²`, the last row times `C·log w` |
-| near, refined colleagues | per colleague slot, the pairs (leaf, refined colleague) through `[T̂ₖ₁ … T̂ₖ₄; ω/4 …]`, the same three steps |
+| near, same level | the leaves of all levels through one matrix `[T̂₁ … T̂₉; ω … ω]`, `(q^D + 1) × 3^D·q^D`, in chunks of leaves: the colleagues' densities gathered into a column (zero where a colleague is missing or refined), one GEMM, and the result added to the leaf's column times its `w²`, the last row times `C·log w` |
+| near, refined colleagues | per class of colleague slots (an edge and a corner in 2D; a face, an edge and a corner in 3D), the pairs (leaf, refined colleague) through `[T̂ₖ₁ … T̂ₖ,2^D; ω/2^D …]` of the class's slot `k`: the children's densities gathered through the pair's permutation, one GEMM, and a kernel over the targets' entries that sums the target's pairs through the inverse permutations |
 
 The scaling law is what lets one stacked matrix serve every level: the width enters
-as two numbers per leaf in the last kernel. A leaf occurs once in each list, so the
-additions of a launch never meet. The host code's 41 lists per level would be as
-many GEMMs per level here; the stack is one per 4·10⁶ gathered values.
+as two numbers per leaf in the last kernel. A leaf occurs once in the same-level
+list. In a class of slots it occurs once per refined colleague of the class, so
+there the addition is owned by the target: a work-item is an entry of `u` and
+reads the columns of its leaf's pairs, which are contiguous, and a chunk holds
+whole targets. The host code's lists per level and class (8, or 13 in 3D) would
+be as many GEMMs per level here; the stack is one per 4·10⁶ gathered values. In 3D
+the stacks are `27·q⁶` and `3·8·q⁶` numbers, expanded from the classes at build
+time (53 MB together at order 8 in Float32, 0.6 GB at order 12).
 
 For this `device_passes.jl` changed in three places. The leaf steps of the passes,
 where the data enter and leave, are arguments of `_device_passes!`: the point code's
@@ -300,45 +445,79 @@ before, 7 μs each).
 Metal on an M3 Max, Float32, `tol = 1e-4`, one application
 (`bench/gpu/metal_boxcode.jl`; the best of 0.5 s of them, the first ones after the
 host's threaded work taking up to twice the steady time); the host is the same box
-code on 12 threads, also in Float32:
+code on 12 threads, also in Float32, the best of a second:
 
 | tree | method | order | `N` | host | Metal | points/s | error / (`tol·scale`) |
 |---|---|---|---|---|---|---|---|
-| uniform | circles | 8 | 1.05 M | 0.019 s | 0.0082 s | 128 M | 0.23 |
-| uniform | circles | 8 | 4.19 M | 0.090 s | 0.025 s | 166 M | 0.063 |
-| uniform | squares | 6 | 9.44 M | 0.48 s | 0.064 s | 147 M | 0.032 |
-| uniform | squares | 8 | 1.05 M | 0.043 s | 0.0062 s | 168 M | 0.23 |
-| uniform | squares | 8 | 4.19 M | 0.127 s | 0.020 s | 208 M | 0.030 |
-| uniform | squares | 8 | 16.8 M | 0.54 s | 0.078 s | 216 M | 0.030 |
-| uniform | squares | 12 | 2.36 M | 0.063 s | 0.0085 s | 277 M | 0.050 |
-| uniform | squares | 16 | 4.19 M | 0.17 s | 0.0125 s | 337 M | 0.032 |
-| adaptive, 400 Gaussians, 10 levels | circles | 6 | 0.31 M | 0.011 s | 0.0070 s | 44 M | 0.19 |
-| adaptive, 400 Gaussians, 10 levels | squares | 6 | 0.31 M | 0.050 s | 0.0048 s | 64 M | 0.19 |
-| adaptive, 400 Gaussians, 9 levels | squares | 8 | 0.42 M | 0.027 s | 0.0043 s | 96 M | 0.039 |
+| uniform | circles | 8 | 1.05 M | 0.017 s | 0.0082 s | 128 M | 0.23 |
+| uniform | circles | 8 | 4.19 M | 0.069 s | 0.025 s | 167 M | 0.063 |
+| uniform | squares | 6 | 9.44 M | 0.37 s | 0.065 s | 145 M | 0.032 |
+| uniform | squares | 8 | 1.05 M | 0.038 s | 0.0061 s | 171 M | 0.23 |
+| uniform | squares | 8 | 4.19 M | 0.122 s | 0.020 s | 209 M | 0.030 |
+| uniform | squares | 8 | 16.8 M | 0.46 s | 0.078 s | 214 M | 0.031 |
+| uniform | squares | 12 | 2.36 M | 0.058 s | 0.0086 s | 275 M | 0.050 |
+| uniform | squares | 16 | 4.19 M | 0.12 s | 0.0124 s | 339 M | 0.032 |
+| adaptive, 400 Gaussians, 10 levels | circles | 6 | 0.31 M | 0.010 s | 0.0063 s | 49 M | 0.19 |
+| adaptive, 400 Gaussians, 10 levels | squares | 6 | 0.31 M | 0.029 s | 0.0043 s | 72 M | 0.19 |
+| adaptive, 400 Gaussians, 9 levels | squares | 8 | 0.42 M | 0.026 s | 0.0040 s | 104 M | 0.039 |
 
 The potentials agree with the host's to Float32 rounding (`1e-6` to `4e-6` of
 `max|u|`), and with the exact solution as the host's do. Of the 0.020 s at order 8
 and 4.19 M nodes, the near field takes 0.006 s (700 M nodes/s), the densities
 0.001 s, and the plan's passes with the leaf GEMMs the rest. The application of a
 small tree is bound by the number of its launches, not by arithmetic, and what
-remains of them is per level (M2M, L2L and the leaf steps): 3.6 ms for an adaptive
+remains of them is per level (M2M, L2L and the leaf steps): 2.8 ms for an adaptive
 tree of 9 levels and 2.3·10⁴ nodes, which the host with circles does in 1.3 ms.
+(The refined-colleague pairs by class of slot, in place of a launch per slot, took
+that from 3.6 ms and the adaptive rows from 7.0, 4.8 and 4.3 ms.)
 With lists per level (the first version) that floor was 11 ms with the squares
 and 25 ms with the circles, the levels times the class operators, 7 against 40
 (one per offset); the squares remain the faster method on a device in every row
 measured, while the circles are the faster on the host.
 
+Three dimensions, `Laplace3D` with the cube method, the two Gaussians of the host
+table on adaptive trees of 5 to 9 levels, Float32 on both sides, the orders and
+`p` given:
+
+| `tol` | order | `p` | leaves | `N` | host | Metal | points/s | Metal against the host, of `scale` | error / (`tol·scale`) |
+|---|---|---|---|---|---|---|---|---|---|
+| `1e-2` | 4 | 4 | 3095 | 0.20 M | 0.078 s | 0.0105 s | 18.8 M | `2.5e-6` | 0.030 |
+| `1e-3` | 4 | 4 | 8093 | 0.52 M | 0.158 s | 0.0235 s | 22.1 M | `2.6e-6` | 0.30 |
+| `1e-4` | 6 | 6 | 3802 | 0.82 M | 0.283 s | 0.032 s | 25.5 M | `2.9e-6` | 0.040 |
+| `1e-4` | 8 | 6 | 1849 | 0.95 M | 0.249 s | 0.024 s | 39.7 M | `1.3e-5` | 0.13 |
+| `1e-4` | 12 | 6 | 470 | 0.81 M | 0.213 s | 0.018 s | 44.3 M | `2.2e-5` | 0.22 |
+
+Seven to twelve times the host. At orders 8 and 12 the error is the device's
+arithmetic and not the method's: Metal differs from the host by `1e-5` of `scale`
+there, where the CPU backend in the same precision differs by `1e-6` and the host
+alone is at 0.04 of `tol·scale`. The cause is not isolated. It is not the length
+of the rows of the stacked product as such (`27·q³`, 14 to 47 thousand): on random
+matrices of those shapes Metal's product rounds within three times the CPU's,
+`2e-6` of `Σ|a||x|` at worst. It is inside `tol`, and it means a high order buys
+speed and not accuracy on Metal.
+
 Metal has no Float64, so `tol ≥ 6e-5` there. The suite runs the device code on
 KernelAbstractions' CPU backend in Float64, where it reproduces the host's
-potentials to `1e-13` (`test/test_device_boxcode.jl`: adaptive and uniform trees,
-every list cut into several chunks, complex and dual densities, a non-finite
-density followed by a clean one).
+potentials to `1e-13` (`test/test_device_boxcode.jl`: adaptive and uniform trees in
+two and three dimensions, every list cut into several chunks, complex and dual
+densities, a non-finite density followed by a clean one, and the classes of the
+slots against the tables).
 
 ## Decided against
 
-- **The host's lists per table on the device** (41 per level, a GEMM each): the
-  launches are what a device application waits for; the stacked tables take all
-  levels in one GEMM per chunk of leaves.
+- **The host's lists on the device** (41 per level in 2D, 13 in 3D, a GEMM
+  each): the launches are what a device application waits for; the stacked tables
+  take all levels in one GEMM per chunk of leaves.
+- **All 235 tables in memory**, or the same-level stack on the host: the classes
+  are 13 tables; the device expands 27 of them for its stack because a GEMM there
+  is worth more than the memory, the host has no such reason.
+- **Order 16 by default in 3D**: see The order. It can be asked for.
+- **The classes on the 2D host**: they made the 2D near field up to 40% slower
+  (Symmetry classes). The tables in full go through the same lists, with the plain
+  loops.
+- **Threads in the gather and the add**: a target occurs several times in a list
+  by class, so the add would need the lists cut by target; the tables in full
+  remove most of what there was to gain in 2D.
 - **Refining on the device**: `f` is a host callable, and a build is 0.1 to 0.5 s.
 - **A method chosen by the backend** (squares on a device): the method is the
   user's, and the measurements above say which to pass.
@@ -358,9 +537,7 @@ density followed by a clean one).
   on a tree of 2·10⁴ nodes, 3 to 4% at 3·10⁵, 8% slower at order 16. A leaf at a
   coarse-fine interface has 2.1 refined colleagues of 8 on average, so the stack
   is mostly zeros, and the whole stage is 0.35 to 0.65 ms. The classes of the
-  slots under the symmetries of the square (two: edge and corner) would take the
-  launches without the zeros; that is left for the 3D tables, which need the
-  permutations (Next).
+  slots take the launches without the zeros, and are what the device does now.
 - **A W list** (the separated children of a refined colleague through their
   multipoles): a second mechanism to save products that cost what every other near
   interaction costs.
@@ -373,12 +550,9 @@ density followed by a clean one).
 
 ## Next
 
-Three dimensions need the tables (Duffy on pyramids, where `1/r` against the
-Jacobian `u²` leaves a polynomial and no special rule), the weighted scale
-`max_B w_B^a ∫_B|f|` in place of `∫_Ω|f|` for a kernel of homogeneity `a`, and the
-symmetry classes for the 235 tables (13 classes; the same permutations give a
-device its refined-colleague pairs by class of slot, 3 in 3D and 2 in 2D, instead
-of by slot). `docs/notes/volume_codes_report.md` compares with PVFMM's volume code
-and volumential, and measures the truncated leaf bases. Stokes needs matrix-valued tables and a
-matrix `log_scaling`. Gradients of `u` need tables of the kernel's gradient (the interpolant's derivative
-loses a factor `q²/w`).
+Stokes needs matrix-valued tables and a logarithm on the diagonal only.
+`docs/notes/volume_codes_report.md` compares with PVFMM's volume code and
+volumential, and measures the truncated leaf bases. Gradients of `u` need tables of
+the kernel's gradient (the interpolant's derivative loses a factor `q²/w`). In 3D
+the application is bound by the cube method's downward pass, which is also the one
+stage that allocates.

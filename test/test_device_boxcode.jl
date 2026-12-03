@@ -2,7 +2,7 @@
 # this suite; bench/gpu/metal_boxcode.jl runs it on Metal): against the host box code
 # to rounding on adaptive and uniform trees, with every list cut into several chunks,
 # against an exact solution, for complex, dual and single-precision densities, after
-# a non-finite density, and the errors.
+# a non-finite density, and the errors; in two and in three dimensions.
 rng = MersenneTwister(51)
 box_poly(x, y) = 1 + x * y - 0.5 * y            # resolved by any tree of order 4
 
@@ -18,8 +18,8 @@ box_poly(x, y) = 1 + x * y - 0.5 * y            # resolved by any tree of order 
     u = similar(u0)
     @test volume_potential!(u, dbc, bc.density) === u
     @test mrd(u, u0) < 1e-13
-    # the pairs with the children of refined colleagues: 8 slots on an adaptive tree
-    @test length(dbc.fine) == (adaptive ? 8 : 0)
+    # the pairs with the children of refined colleagues: 2 classes of slots on an adaptive tree
+    @test length(dbc.fine) == (adaptive ? 2 : 0)
     # another density on the same plan, after the first
     g = randn(rng, size(bc.density))
     v0 = volume_potential(bc, g)
@@ -91,4 +91,68 @@ end
     bb = BoxCode(BlackBox(Laplace2D(); p=6), box_poly; bbox=UNIT_BOX, tol=1e-3)
     @test_throws ArgumentError DeviceBoxCode(bb)
     @test_throws ArgumentError DeviceBoxCode(bc; near_chunk=0)
+end
+
+@testset "the classes of the colleague slots, D = $D" for D in (2, 3)
+    K = D == 2 ? Laplace2D() : Laplace3D()
+    q = 3
+    nt = near_tables(K, Val(D), q)
+    ncol = 3^D
+    sc = FlexibleFMM._slot_classes(K, Val(D))
+    # an edge and a corner; a face, an edge and a corner
+    @test length(sc.rep) == D && sc.class[(ncol+1)÷2] == 0 && count(iszero, sc.class) == 1
+    @test [count(==(cl), sc.class) for cl in 1:D] == (D == 2 ? [4, 4] : [8, 12, 6])
+    @test all(sort(sc.child[:, k]) == 1:2^D for k in 1:ncol)
+    # the table of a slot's child from the table of its class's slot
+    e = 0.0
+    for k in 1:ncol, j in 1:2^D
+        sc.class[k] == 0 && continue
+        π = nt.nodes[:, sc.perm[k]]
+        Tk = expand_table(nt, ncol + (sc.child[j, k] - 1) * ncol + k)
+        e = max(e, maximum(abs, Tk[π, π] - expand_table(nt, ncol + (j - 1) * ncol + sc.rep[sc.class[k]])))
+    end
+    @test e < 1e-15
+    # without the symmetries every slot is its own class
+    sn = FlexibleFMM._slot_classes((s, t) -> 0.0, Val(D))
+    @test length(sn.rep) == ncol - 1 && all(==(sn.perm[1]), sn.perm) && all(sn.child[:, k] == 1:2^D for k in 1:ncol)
+    @test nt.nodes[:, sn.perm[1]] == 1:q^D
+end
+
+@testset "3D device box code against the host's" begin
+    K = Laplace3D()
+    bc = BoxCode(K, box3_f; bbox=UNIT_CUBE, tol=1e-3)
+    @test count(bc.fmm.tree.ghost) > 0
+    u0 = volume_potential(bc)
+    dbc = DeviceBoxCode(bc)
+    u = similar(u0)
+    @test mrd(volume_potential!(u, dbc, bc.density), u0) < 1e-13
+    # the pairs with the children of refined colleagues: faces, edges and corners
+    @test length(dbc.fine) == 3
+    # a leaf has several refined colleagues of a class, and they are added together
+    @test any(maximum(diff(Array(f))) > 1 for f in dbc.fine_first)
+    g = randn(rng, size(bc.density))
+    v0 = volume_potential(bc, g)
+    @test mrd(volume_potential!(u, dbc, g), v0) < 1e-13
+    # every list in several chunks; a chunk of pairs holds whole leaves
+    dch = DeviceBoxCode(bc; chunk=64, near_chunk=16)
+    @test all(length(c) > 2 for c in dch.fine_chunks)
+    @test all(c[4] <= 27 for ch in dch.fine_chunks for c in ch)
+    @test all(sum(c[2] for c in ch) == length(t) for (ch, t) in zip(dch.fine_chunks, dch.fine_tgt))
+    @test mrd(volume_potential!(u, dch, g), v0) < 1e-13
+    X = box_nodes(bc)
+    volume_potential!(u, dbc, bc.density)
+    @test maximum(abs(u[k] - box3_u(X[k]...)) for k in eachindex(u)) < 1e-3 * bc.scale
+    # single precision
+    f32(x, y, z) = Float32(box3_f(Float64(x), Float64(y), Float64(z)))
+    b32 = BoxCode(Laplace3D(Float32), f32; bbox=(SVector(0f0, 0f0, 0f0), 1f0), tol=1e-3)
+    d32 = DeviceBoxCode(b32)
+    u32 = volume_potential!(similar(b32.density), d32, b32.density)
+    @test eltype(u32) == Float32
+    @test mrd(u32, volume_potential(b32)) < 1e-4
+    # after a non-finite density the next application is the clean one, bitwise
+    clean = volume_potential!(similar(bc.density), dbc, bc.density)
+    bad = copy(bc.density)
+    bad[3, 7] = NaN
+    @test any(!isfinite, volume_potential!(u, dbc, bad))
+    @test volume_potential!(u, dbc, bc.density) == clean
 end

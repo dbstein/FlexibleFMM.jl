@@ -1,10 +1,13 @@
 # The box code: the tree of a refinement rule, exactness for polynomial densities on
 # adaptive trees (ghosts and fine tables included), tolerance-driven accuracy against
 # exact solutions for every method, and the generic paths (other densities on the
-# same tree, complex and dual numbers, Float32, the leaf interpolant).
-using FlexibleFMM: BoxWorkspace, VolumeS2M, default_order, method_for_tolerance, method_tolerance, near_tables,
-    TableRules, _moments_inside!, _boxcode, _set_densities!, _far!, _near!, upward_pass!, downward_pass!,
-    chebyshev_points, chebyshev_vandermonde_inverse, nlevels, nnodes, has_children, center, width, level_width
+# same tree, complex and dual numbers, Float32, the leaf interpolant); in two and in
+# three dimensions.
+using FlexibleFMM: BoxWorkspace, VolumeS2M, default_order, method_for_tolerance, method_tolerance, near_tables, expand_table,
+    _near_gather!, _near_add!, basis_integrals, _s2m_degree, _volume_s2m, l2t, local_length, operator_eltype,
+    TableRules, TableWork3, DensityRule, _potential_mass, _moments_inside!, _tensor_apply!, _boxcode, _set_densities!,
+    _far!, _near!, upward_pass!, downward_pass!, chebyshev_points, chebyshev_tensor_nodes, chebyshev_vandermonde_inverse,
+    nlevels, nnodes, has_children, center, width, level_width
 
 # u = Σ a·exp(-|x - c|²/σ²) and f = -Δu; in free space u is the volume potential of f
 # (every Gaussian is below 1e-16 at the boundary of the unit square)
@@ -15,6 +18,17 @@ box_f(x, y) = sum(a * (4 / σ^2 - 4 * ((x - c[1])^2 + (y - c[2])^2) / σ^4) * ex
 const UNIT_BOX = (P2(0, 0), 1.0)
 # refinement towards a point down to level `depth`: restriction, ghosts and fine tables all occur
 forced_rule(p0, depth) = (l, cells) -> [c for c in eachindex(cells) if l < 3 || (l < depth && maximum(abs.((cells[c] .+ 0.5) .* level_width(1.0, l) .- p0)) < 1.2 * level_width(1.0, l))]
+# the L2T matrix by its definition: the method's `l2t` of each unit vector of the local expansion at the nodes, component-major
+function l2t_by_unit_vectors(m, ops, xhat, w)
+    e = zeros(operator_eltype(m), local_length(m))
+    cols = map(eachindex(e)) do k
+        e[k] = 1
+        v = [l2t(m, ops, e, x * (w / 2)) for x in xhat]
+        e[k] = 0
+        v isa Vector{<:Number} ? v : reduce(vcat, [getindex.(v, a) for a in eachindex(first(v))])
+    end
+    return reduce(hcat, cols)
+end
 
 @testset "the tree of a refinement rule" begin
     tree = Tree(forced_rule(P2(0.3141, 0.6535), 8), P2(0, 0), 1.0)
@@ -45,6 +59,15 @@ end
 
 @testset "tolerance to order and method" begin
     @test default_order.((1e-2, 1e-3, 1e-4, 1e-6, 1e-9, 1e-12, 1e-13)) == (4, 4, 6, 8, 12, 16, 16)
+    @test default_order.((1e-3, 1e-6, 1e-9, 1e-12), Val(2)) == (4, 8, 12, 16)
+    @test default_order.((1e-2, 1e-3, 1e-4, 1e-6, 1e-9, 1e-12), Val(3)) == (6, 6, 6, 8, 12, 12)
+    for tol in (1e-2, 1e-3, 1e-6, 1e-9, 1e-12)
+        m = method_for_tolerance(CubeKernelIndependent{3}, Laplace3D(), tol)
+        @test m isa CubeKernelIndependent{3} && iseven(m.p)
+        @test method_tolerance(m) <= tol * (1 + 1e-9)
+    end
+    @test method_for_tolerance(CubeKernelIndependent{3}, Laplace3D(), 1e-3).p == 4
+    @test method_for_tolerance(CubeKernelIndependent{3}, Laplace3D(), 1e-6).p == 8
     K = Laplace2D()
     for M in (KernelIndependent, SquareKernelIndependent, BlackBox), tol in (1e-2, 1e-3, 1e-6, 1e-9, 1e-12)
         m = method_for_tolerance(M, K, tol)
@@ -56,6 +79,31 @@ end
     @test FlexibleFMM.order(method_for_tolerance(BlackBox, K, 1e-6)) == 8
     @test_throws ArgumentError method_for_tolerance(SphericalHarmonics, Laplace3D(), 1e-6)
     @test_throws ArgumentError method_tolerance(SphericalHarmonics(Laplace3D(); p=8))
+end
+
+@testset "the near field's loops: $(nameof(typeof(K)))" for (K, D, q) in ((Laplace2D(), 2, 5), (Laplace3D(), 3, 3))
+    # a product through a class is the product with the table in full, the log term with it (no box code takes
+    # that path: the tables are in full in two dimensions, and there is no logarithm in three)
+    rng = MersenneTwister(11)
+    nt = near_tables(K, Val(D), q)
+    ω = basis_integrals(Val(D), q)
+    n = q^D
+    F = randn(rng, n, 3)
+    α, β = 0.7, -0.3
+    e = 0.0
+    for t in findall(!=(0), nt.class)
+        T = expand_table(nt, t)
+        ref = α .* (T * F[:, 2] .+ β * dot(ω, F[:, 2]))
+        G = zeros(n, 1); u = zeros(n, 2)
+        _near_gather!(G, F, [2], nt.nodes, [nt.perm[t]])
+        _near_add!(u, nt.reps[nt.class[t]] * G, G, [2], nt.invnodes, [nt.perm[t]], ω, α, β)
+        e = max(e, maximum(abs, u[:, 2] - ref), maximum(abs, u[:, 1]))
+        # the loops of the tables in full
+        v = zeros(n, 2)
+        _near_add!(v, T * F[:, 2:2], F[:, 2:2], [1], ω, α, β)
+        e = max(e, maximum(abs, v[:, 1] - ref), maximum(abs, v[:, 2]))
+    end
+    @test e < 1e-13
 end
 
 @testset "a polynomial density on an adaptive tree is integrated exactly: $(nameof(typeof(m))), order $q" for (q, m, rtol) in
@@ -77,6 +125,12 @@ end
     end
     bc = _boxcode(m, tree, q, dens, 1e-12, 1.0, 0)
     @test bc.leaves == leaves
+    # the log: every width has its own S2M; the L2T is the method's `l2t` of the unit vectors
+    @test _s2m_degree(m) === nothing
+    @test bc.L2T[6] == l2t_by_unit_vectors(m, bc.fmm.ops[6], bc.xhat, width(tree, 6))
+    # the tables in full in two dimensions, all of them in use
+    @test !bc.tables.permuted && length(bc.tables.reps) == 41
+    @test all(any(!isempty(lists[cl].tgt) for lists in bc.near) for cl in eachindex(bc.tables.reps))
     u = volume_potential(bc)
     X = box_nodes(bc)
     r = TableRules(q)
@@ -99,7 +153,7 @@ end
 
 @testset "a tolerance in, that accuracy out: $(nameof(M))" for M in (KernelIndependent, SquareKernelIndependent, BlackBox)
     K = Laplace2D()
-    ghat = maximum(abs, sum(near_tables(K, Val(2), 4)[1][5]; dims=2))
+    ghat = maximum(abs, sum(expand_table(near_tables(K, Val(2), 4), 5); dims=2))
     mass = 2 * 8π / exp(1)                               # ∫|f| of the two Gaussians
     for tol in (1e-3, 1e-6, 1e-9)
         bc = BoxCode(K, box_f; bbox=UNIT_BOX, tol=tol, method=M, min_level=6)
@@ -240,4 +294,173 @@ end
     X = box_nodes(bc)
     @test maximum(abs(u[k] - box_u(Float64.(X[k])...)) for k in eachindex(u)) < 1e-4 * bc.scale
     @test_throws ArgumentError BoxCode(K, f32; bbox=(SVector(0f0, 0f0), 1f0), tol=1e-7)
+end
+
+# ---- three dimensions ----
+
+# u = Σ a·exp(-|x - c|²/σ²) and f = -Δu, below 1e-14 at the boundary of the unit cube
+const BOX3_GAUSSIANS = ((P3(0.40, 0.45, 0.52), 0.06, 1.0), (P3(0.62, 0.57, 0.44), 0.03, 0.7))
+_r2(x, y, z, c) = (x - c[1])^2 + (y - c[2])^2 + (z - c[3])^2
+box3_u(x, y, z) = sum(a * exp(-_r2(x, y, z, c) / σ^2) for (c, σ, a) in BOX3_GAUSSIANS)
+box3_f(x, y, z) = sum(a * (6 / σ^2 - 4 * _r2(x, y, z, c) / σ^4) * exp(-_r2(x, y, z, c) / σ^2) for (c, σ, a) in BOX3_GAUSSIANS)
+const UNIT_CUBE = (P3(0, 0, 0), 1.0)
+
+@testset "3D: a polynomial density on an adaptive tree is integrated exactly" begin
+    # as in two dimensions: the reference is the root box integrated directly at the target
+    K = Laplace3D()
+    q = 6
+    m = CubeKernelIndependent{3}(K; p=10)
+    tree = Tree(forced_rule(P3(0.3141, 0.6535, 0.5897), 6), P3(0, 0, 0), 1.0)
+    @test nlevels(tree) == 6 && count(tree.ghost) == 8 * count(tree.xlist) > 0
+    g(t) = 2t - 1
+    f(x, y, z) = (0.3 - 0.2g(x) + 0.5g(x)^3 - 0.4g(x)^(q - 1)) * (1 + 0.7g(y)^(q - 1)) * (0.6 - g(z)^2) + g(x)^(q - 1) * g(y)^2 * g(z)^(q - 1)
+    leaves = findall(tree.leaf)
+    xh = chebyshev_tensor_nodes(Val(3), q)
+    dens = Matrix{Float64}(undef, q^3, length(leaves))
+    for (c, i) in enumerate(leaves), j in 1:q^3
+        dens[j, c] = f((center(tree, i) + width(tree, tree.level[i]) / 2 * xh[j])...)
+    end
+    bc = _boxcode(m, tree, q, dens, 1e-9, 1.0, 0)
+    @test bc.leaves == leaves && bc.wpow == 2 && bc.clog == 0
+    # the kernel is homogeneous: the S2M of the finer levels is that of level 3, scaled
+    @test _s2m_degree(m) == -1
+    for l in (4, 6)
+        @test bc.S2M[l] ≈ _volume_s2m(m, bc.fmm.ops[l], q, width(tree, l), Val(3)) rtol = 1e-13
+    end
+    # the L2T of the kernel-independent methods is the method's `l2t` of the unit vectors
+    @test bc.L2T[5] == l2t_by_unit_vectors(m, bc.fmm.ops[5], bc.xhat, width(tree, 5))
+    # tables of every class occur, the fine ones included
+    @test bc.tables.permuted && length(bc.tables.reps) == 13
+    @test all(any(!isempty(lists[cl].tgt) for lists in bc.near) for cl in eachindex(bc.tables.reps))
+    u = volume_potential(bc)
+    X = box_nodes(bc)
+    r = TableRules(q, Val(3))
+    VI = r.VI
+    C = similar(dens, q^3)
+    _tensor_apply!(C, (VI, VI, VI), [f((0.5 .+ 0.5 .* z)...) for z in xh], similar(C), q)
+    wk = TableWork3(q, length(r.glo[1]))
+    M = zeros(q, q, q)
+    err = 0.0; umax = 0.0
+    for c in 1:max(1, length(leaves) ÷ 60):length(leaves), j in 1:17:q^3
+        fill!(M, 0.0)
+        _moments_inside!(M, K, X[j, c], P3(0.5, 0.5, 0.5), 1.0, r, wk)
+        ref = dot(vec(M), C)
+        err = max(err, abs(u[j, c] - ref)); umax = max(umax, abs(ref))
+    end
+    @test err < 5 * method_tolerance(m) * umax
+    ws = BoxWorkspace(bc)
+    _set_densities!(ws, bc, bc.density)
+    gi = findfirst(tree.ghost)
+    xg = [center(tree, gi) + width(tree, tree.level[gi]) / 2 * z for z in bc.xhat]
+    @test ws.F[:, gi] ≈ [f(z...) for z in xg] rtol = 1e-12
+end
+
+@testset "3D: the size of the potential" begin
+    # m = max_B ∫_B|f| / w_B over the boxes of the tree, from the accepted boxes
+    r = DensityRule((x, y, z) -> 1.0, Float64, P3(0, 0, 0), 1.0, 4, -1, 1e-3, 1, 5, false)
+    Z = SVector{3,Int}
+    push!(r.done, (3, Z(0, 0, 0), 1.0), (3, Z(1, 0, 0), 2.0), (2, Z(1, 1, 1), 0.5))
+    @test _potential_mass(r) == 2.0 / 0.25                 # a leaf of level 3
+    empty!(r.done)
+    push!(r.done, (3, Z(0, 0, 0), 1.0), (3, Z(1, 0, 0), 1.0), (3, Z(0, 1, 0), 1.0), (3, Z(0, 1, 1), 1.0))
+    @test _potential_mass(r) == 4.0 / 0.5                  # their parent
+    empty!(r.done)
+    push!(r.done, (3, Z(0, 0, 0), 1.0), (3, Z(3, 0, 0), 1.0), (3, Z(0, 3, 0), 1.0), (3, Z(0, 0, 3), 1.0), (2, Z(1, 1, 1), 1.0))
+    @test _potential_mass(r) == 5.0                        # the root
+    # a kernel with a logarithm: the integral
+    r2 = DensityRule((x, y) -> 1.0, Float64, P2(0, 0), 1.0, 4, 0, 1e-3, 1, 5, false)
+    r2.accepted = 3.5
+    @test _potential_mass(r2) == 3.5
+    # the unit density on a cube of width 2: the root, 8/2, and the potential in closed form
+    K = Laplace3D()
+    o = P3(-1, 0.5, 2)
+    bc = BoxCode(K, (x, y, z) -> 1.0; bbox=(o, 2.0), tol=1e-6)
+    @test laplace_cube_potential(P3(0, 0, 0), P3(0, 0, 0), 1.0) ≈ 2.3800774 / 4π rtol = 1e-7
+    @test bc.order == 8 && nlevels(bc.fmm) == 3 && length(bc.leaves) == 64
+    # ĝ: the largest potential of the unit density on the unit box at its nodes
+    ghat = maximum(laplace_cube_potential(z / 2, P3(0, 0, 0), 1.0) for z in bc.xhat)
+    @test bc.scale ≈ 4 * ghat rtol = 1e-12
+    X = box_nodes(bc)
+    u = volume_potential(bc)
+    @test maximum(abs(u[k] - laplace_cube_potential(X[k], o .+ 1.0, 2.0)) for k in eachindex(u)) < 1e-6 * bc.scale
+end
+
+@testset "3D: a tolerance in, that accuracy out" begin
+    K = Laplace3D()
+    scales = Float64[]
+    for tol in (1e-3, 1e-6)
+        bc = BoxCode(K, box3_f; bbox=UNIT_CUBE, tol=tol, threaded=true)
+        @test bc.order == default_order(tol, Val(3)) == (tol == 1e-3 ? 6 : 8) && bc.tol == tol && bc.unresolved == 0
+        @test bc.fmm.method isa CubeKernelIndependent{3} && bc.fmm.method.p == (tol == 1e-3 ? 4 : 8)
+        push!(scales, bc.scale)
+        X = box_nodes(bc)
+        u = volume_potential(bc)
+        @test size(u) == size(X) == (bc.order^3, length(bc.leaves))
+        @test bc.density == [box3_f(x...) for x in X]
+        @test maximum(abs(u[k] - box3_u(X[k]...)) for k in eachindex(u)) < tol * bc.scale
+        tree = bc.fmm.tree
+        lev(p) = tree.level[locate(tree, p)]
+        # deeper at the narrow Gaussian; no corner box is more than one level below min_level
+        # (each has a colleague that holds a part of a Gaussian)
+        @test lev(P3(0.62, 0.57, 0.44)) > lev(P3(0.40, 0.45, 0.52)) > lev(P3(0.05, 0.95, 0.05)) == 4
+    end
+    # the scale is the same number whatever the order, and of the size of u (max|u| = 1)
+    @test scales[1] ≈ scales[2] rtol = 0.15
+    @test 0.3 < scales[2] < 3
+    # a method instance, another box: u(x) = v((x - sh)/2) solves -Δu = f/4
+    sh = P3(-3.0, 2.0, 0.5)
+    m = CubeKernelIndependent{3}(K; p=6)
+    bs = BoxCode(m, (x, y, z) -> box3_f((x + 3) / 2, (y - 2) / 2, (z - 0.5) / 2) / 4; bbox=(sh, 2.0), threaded=true)
+    @test bs.tol == method_tolerance(m) && bs.order == default_order(bs.tol, Val(3)) && bs.fmm.method === m
+    X = box_nodes(bs); u = volume_potential(bs)
+    @test maximum(abs(u[k] - box3_u(((X[k] - sh) / 2)...)) for k in eachindex(u)) < bs.tol * bs.scale
+    @test bs.scale ≈ scales[2] rtol = 0.15
+    @test_throws ArgumentError BoxCode(Stokeslet3D(), box3_f; bbox=UNIT_CUBE, tol=1e-3)
+    @test_throws ArgumentError BoxCode(Yukawa3D(1.0), box3_f; bbox=UNIT_CUBE, tol=1e-3)
+    @test_throws ArgumentError BoxCode(K, box3_f; bbox=UNIT_CUBE, tol=1e-3, method=SphericalHarmonics)
+end
+
+@testset "3D: other densities, the interpolant, single precision" begin
+    K = Laplace3D()
+    tol = 1e-3
+    bc = BoxCode(K, box3_f; bbox=UNIT_CUBE, tol=tol)
+    X = box_nodes(bc)
+    u = volume_potential(bc)
+    ws = BoxWorkspace(bc)
+    u2 = similar(u)
+    volume_potential!(u2, bc, bc.density, ws)
+    @test u2 == u
+    g = [sin(7x[1]) * exp(x[2]) * (1 + x[3]^2) for x in X]
+    ug = volume_potential(bc, g)
+    @test volume_potential(bc, 2 .* bc.density .- 3 .* g) ≈ 2 .* u .- 3 .* ug rtol = 1e-11
+    uc = volume_potential(bc, complex.(bc.density, g))
+    @test eltype(uc) == ComplexF64
+    @test real.(uc) ≈ u rtol = 1e-12
+    @test imag.(uc) ≈ ug rtol = 1e-12
+    d = ForwardDiff.Dual{Nothing}
+    ud = volume_potential(bc, d.(bc.density, g))
+    @test ForwardDiff.value.(ud) ≈ u rtol = 1e-12
+    @test ForwardDiff.partials.(ud, 1) ≈ ug rtol = 1e-12
+    a = boxcode_stage_allocations(bc, ws, u2, bc.density)
+    a = boxcode_stage_allocations(bc, ws, u2, bc.density)
+    @test all(==(0), a)
+    # the buffers of a product are bounded, whatever the tree
+    @test length(ws.R) <= max(1 << 24, 64 * size(ws.R, 1))
+    # the leaf interpolant
+    @test evaluate(bc, u, vec(X)) ≈ vec(u) rtol = 1e-12
+    rng = MersenneTwister(5)
+    ts = vcat(uniform_points3(rng, 2000), [P3(0.62, 0.57, 0.44) + 0.03 * randn(rng, P3) for _ in 1:500],
+              [P3(0, 0, 0), P3(1, 1, 1), P3(0.5, 0.5, 0.5), P3(0.25, 1.0, 0.5)])
+    v = evaluate(bc, u, ts)
+    @test maximum(abs(v[j] - box3_u(ts[j]...)) for j in eachindex(ts)) < 10 * tol * bc.scale
+    @test_throws ArgumentError evaluate(bc, u, [P3(1.5, 0.5, 0.5)])
+    # single precision
+    K32 = Laplace3D(Float32)
+    f32(x, y, z) = Float32(box3_f(Float64(x), Float64(y), Float64(z)))
+    b32 = BoxCode(K32, f32; bbox=(SVector(0f0, 0f0, 0f0), 1f0), tol=1e-3)
+    @test eltype(b32.density) == Float32 && b32.scale isa Float32 && eltype(b32.tables.reps[1]) == Float32
+    u32 = volume_potential(b32)
+    @test eltype(u32) == Float32
+    X32 = box_nodes(b32)
+    @test maximum(abs(u32[k] - box3_u(Float64.(X32[k])...)) for k in eachindex(u32)) < 1e-3 * b32.scale
 end
