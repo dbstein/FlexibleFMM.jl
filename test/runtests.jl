@@ -99,4 +99,7 @@ include("operator_checks.jl")
     @testset "box code" begin
         include("test_boxcode.jl")
     end
+    @testset "device box code" begin
+        include("test_device_boxcode.jl")
+    end
 end

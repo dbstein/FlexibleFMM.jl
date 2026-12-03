@@ -26,7 +26,7 @@ the class operators of the cube method are replaced by their low-rank factors
 chunk instead of one, `4·n·k` flops per pair instead of `2·n²`; `tol` should sit
 below the accuracy of the order used (`1e-8` for Laplace at `p = 8`, `1e-6` for
 Stokes). `verbose` prints the build's stages (evaluator, operators, pair lists, buffers
-and uploads).
+and uploads). `chunk` is the most pairs of one class a translation GEMM takes.
 """
 struct DevicePlan{D,E,M,V,VI,MI,MB,VO}
     dev::E
@@ -88,11 +88,11 @@ _mover(::Array) = identity
 _mover(xs::AbstractArray) = typeof(xs).name.wrapper
 
 function DevicePlan(f::FMM{D,T}, to=identity; tol::Real=0, fast::Bool=false, eltype::Type=operator_eltype(f.method),
-                    verbose::Bool=false) where {D,T}
+                    verbose::Bool=false, chunk::Integer=4096) where {D,T}
     dt = DeviceTree(f.tree, to)
     return _device_plan(dt, f.method, f.ops, [to(Int32.(f.s2m_nodes[l])) for l in 1:nlevels(dt)],
                         [to(Int32.(f.leaf_nodes[l])) for l in 1:nlevels(dt)], to; cache=f.cache, tol=tol, fast=fast, eltype=eltype,
-                        verbose=verbose)
+                        verbose=verbose, chunk=chunk)
 end
 
 """
@@ -154,7 +154,7 @@ _pad_cols(n::Integer) = n <= 16 ? 16 : (s = 1 << (60 - leading_zeros(Int64(n)));
 
 function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, leaf_nodes::Vector, to;
                       cache::Union{Nothing,OperatorCache}=nothing, tol::Real=0, fast::Bool=false,
-                      eltype::Type=operator_eltype(m), verbose::Bool=false) where {D,T}
+                      eltype::Type=operator_eltype(m), verbose::Bool=false, chunk::Integer=4096) where {D,T}
     t_start = time()
     m isa AbstractKernelIndependent || m isa HarmonicMethod ||
         throw(ArgumentError("the device passes are written for the kernel-independent and harmonic methods"))
@@ -264,7 +264,7 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     # the lists, the class lists and the chunks of every level, built on the device
     # from the tree's flat arrays (device_lists.jl); levels 1 and 2 have no far pairs
     nclass = length(sc.reps)
-    chunk = 4096
+    chunk = Int(chunk)
     VI = typeof(to(Int32[]))
     t_lists = @elapsed begin
         far_index_d = to(Int32.(far_index_table(Val(D))))
@@ -508,12 +508,48 @@ The upward and downward passes on the device from the device state `ds`
 (sources and densities): fills `plan.multipoles`, `plan.plocals` and
 `plan.locals`, the last of which the evaluation kernel reads.
 """
-function device_build_expansions!(plan::DevicePlan{D}, ds; sorted::Bool=false) where {D}
+function device_build_expansions!(plan::DevicePlan, ds; sorted::Bool=false)
     ds = sorted ? (sources=_group_tuple(ds.sources), τ=_group_tuple(ds.τ)) : _sorted_inputs(plan, ds)
+    return _device_passes!(plan, (l, backend) -> _device_s2m!(plan, ds, l, backend),
+                           (l, backend) -> _device_leaf_locals!(plan, l, backend))
+end
+# the leaf step of the upward pass from point sources: the multipoles of the
+# childless nodes of level l into plan.Mup[l]
+function _device_s2m!(plan::DevicePlan{D}, ds, l::Int, backend) where {D}
     dev = plan.dev
-    backend = get_backend(plan.multipoles)
     K = dev.kernel
-    nc = ncomp(K, Val(D))
+    nq = length(plan.s2m_nodes[l])
+    if plan.pinv
+        pM = plan.pM[l]
+        ysoa = dev.far.ysoa
+        _s2m_kernel!(backend, 256)(pM, plan.s2m_nodes[l], dev.centers, ysoa, l, dev.gplo, dev.gphi,
+                                   ds.sources, ds.τ, K, Val(D), Val(ncomp(K, Val(D))); ndrange=nq * size(ysoa, 1))
+        _pinv_apply!(plan.Mup[l], plan.Uh_up[l], plan.invS_up[l], plan.V_up[l], pM, plan.tup[l], plan.pinv_scale[l])
+    else
+        _s2m_harmonic_kernel!(backend, 256)(plan.Mup[l], plan.s2m_nodes[l], dev.centers, dev.level, dev.far, dev.gplo, dev.gphi,
+                                            ds.sources, ds.τ, Val(plan.nb); ndrange=nq * (dev.far.p + 1))
+    end
+    return plan
+end
+# the leaf step of the downward pass for point targets: the densities the evaluation
+# reads (plan.locals), from the partial locals of the level's leaves in plan.pLq[l]
+function _device_leaf_locals!(plan::DevicePlan, l::Int, backend)
+    nq = length(plan.leaf_nodes[l])
+    Lc = plan.locals
+    if plan.pinv
+        _pinv_apply!(plan.Ldn[l], plan.Uh_dn[l], plan.invS_dn[l], plan.V_dn[l], plan.pLq[l], plan.tdn[l], plan.pinv_scale[l])
+        _scatter_cols!(backend, 256)(Lc, plan.Ldn[l], plan.leaf_nodes[l], one(eltype(Lc)); ndrange=plan.nloc * nq)
+    else                                # the locals are the partial locals
+        _scatter_cols!(backend, 256)(Lc, plan.pLq[l], plan.leaf_nodes[l], one(eltype(Lc)); ndrange=plan.pll * nq)
+    end
+    return plan
+end
+# The passes, with their leaf steps as arguments, where the data enter and leave:
+# `leaf_multipoles!(l, backend)` fills plan.Mup[l] for the childless nodes of level l,
+# and `leaf_locals!(l, backend)` takes the partial locals of its leaves from
+# plan.pLq[l]. The box code's are GEMMs on its leaves' densities and potentials.
+function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!::LL) where {D,LM,LL}
+    backend = get_backend(plan.multipoles)
     nch = 1 << D
     L = plan.nlevels
     Nm, pml, pll = plan.nm, plan.pml, plan.pll
@@ -524,16 +560,7 @@ function device_build_expansions!(plan::DevicePlan{D}, ds; sorted::Bool=false) w
     for l in L:-1:3
         nq = length(plan.s2m_nodes[l])
         if nq > 0
-            if plan.pinv
-                pM = plan.pM[l]
-                ysoa = dev.far.ysoa
-                _s2m_kernel!(backend, 256)(pM, plan.s2m_nodes[l], dev.centers, ysoa, l, dev.gplo, dev.gphi,
-                                           ds.sources, ds.τ, K, Val(D), Val(nc); ndrange=nq * size(ysoa, 1))
-                _pinv_apply!(plan.Mup[l], plan.Uh_up[l], plan.invS_up[l], plan.V_up[l], pM, plan.tup[l], plan.pinv_scale[l])
-            else
-                _s2m_harmonic_kernel!(backend, 256)(plan.Mup[l], plan.s2m_nodes[l], dev.centers, dev.level, dev.far, dev.gplo, dev.gphi,
-                                                    ds.sources, ds.τ, Val(plan.nb); ndrange=nq * (dev.far.p + 1))
-            end
+            leaf_multipoles!(l, backend)
             _scatter_cols!(backend, 256)(Mp, plan.Mup[l], plan.s2m_nodes[l], one(eltype(Mp)); ndrange=Nm * nq)
         end
         if l < L
@@ -582,14 +609,8 @@ function device_build_expansions!(plan::DevicePlan{D}, ds; sorted::Bool=false) w
         # the densities of the level's real leaves only (the propagation runs on the partials)
         nq = length(plan.leaf_nodes[l])
         if nq > 0
-            G = plan.pLq[l]
-            _gather_cols!(backend, 256)(G, pL, plan.leaf_cols[l]; ndrange=pll * nq)
-            if plan.pinv
-                _pinv_apply!(plan.Ldn[l], plan.Uh_dn[l], plan.invS_dn[l], plan.V_dn[l], G, plan.tdn[l], plan.pinv_scale[l])
-                _scatter_cols!(backend, 256)(Lc, plan.Ldn[l], plan.leaf_nodes[l], one(eltype(Lc)); ndrange=plan.nloc * nq)
-            else                                # the locals are the partial locals
-                _scatter_cols!(backend, 256)(Lc, G, plan.leaf_nodes[l], one(eltype(Lc)); ndrange=pll * nq)
-            end
+            _gather_cols!(backend, 256)(plan.pLq[l], pL, plan.leaf_cols[l]; ndrange=pll * nq)
+            leaf_locals!(l, backend)
         end
     end
     synchronize(backend)

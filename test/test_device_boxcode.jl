@@ -1,0 +1,89 @@
+# The box code on a device, on KernelAbstractions' CPU backend (as the device tests of
+# this suite; bench/gpu/metal_boxcode.jl runs it on Metal): against the host box code
+# to rounding on adaptive and uniform trees, with every list cut into several chunks,
+# against an exact solution, for complex, dual and single-precision densities, after
+# a non-finite density, and the errors.
+rng = MersenneTwister(51)
+box_poly(x, y) = 1 + x * y - 0.5 * y            # resolved by any tree of order 4
+
+@testset "device box code against the host's: $name" for (name, f, kw, adaptive) in (
+        ("adaptive, circles", box_f, (tol=1e-6, min_level=4), true),
+        ("adaptive, squares", box_f, (tol=1e-9, min_level=4, method=SquareKernelIndependent), true),
+        ("uniform", box_poly, (tol=1e-3, min_level=5, max_level=5), false),
+        ("two levels", box_poly, (tol=1e-3, min_level=2, max_level=2), false))
+    bc = BoxCode(Laplace2D(), f; bbox=UNIT_BOX, kw...)
+    @test (count(bc.fmm.tree.ghost) > 0) == adaptive
+    u0 = volume_potential(bc)
+    dbc = DeviceBoxCode(bc)
+    u = similar(u0)
+    @test volume_potential!(u, dbc, bc.density) === u
+    @test mrd(u, u0) < 1e-13
+    # the pairs with the children of refined colleagues: 8 slots on an adaptive tree
+    @test length(dbc.fine) == (adaptive ? 8 : 0)
+    # another density on the same plan, after the first
+    g = randn(rng, size(bc.density))
+    v0 = volume_potential(bc, g)
+    @test mrd(volume_potential!(u, dbc, g), v0) < 1e-13
+    # every list in several chunks: the plan's translations and both near lists
+    dch = DeviceBoxCode(bc; chunk=64, near_chunk=8)
+    @test length(bc.leaves) < 8 || dch.nleaves > 2 * dch.near_chunk
+    adaptive && @test maximum(size(s, 2) for s in dch.fine_src) > 2 * dch.near_chunk
+    adaptive && @test maximum(length, dch.plan.chunks) > maximum(length, dbc.plan.chunks)
+    @test mrd(volume_potential!(u, dch, g), v0) < 1e-13
+end
+
+@testset "device box code: a tolerance in, that accuracy out" begin
+    for (M, tol) in ((KernelIndependent, 1e-6), (SquareKernelIndependent, 1e-9))
+        bc = BoxCode(Laplace2D(), box_f; bbox=UNIT_BOX, tol=tol, method=M, min_level=6)
+        dbc = DeviceBoxCode(bc)
+        u = volume_potential!(similar(bc.density), dbc, bc.density)
+        X = box_nodes(bc)
+        @test maximum(abs(u[k] - box_u(X[k]...)) for k in eachindex(u)) < tol * bc.scale
+    end
+end
+
+@testset "device box code: other element types" begin
+    bc = BoxCode(Laplace2D(), box_f; bbox=UNIT_BOX, tol=1e-6, min_level=4)
+    g = randn(rng, size(bc.density))
+    h = randn(rng, size(bc.density))
+    ug, uh = volume_potential(bc, g), volume_potential(bc, h)
+    # complex densities: the operators promoted
+    dc = DeviceBoxCode(bc; eltype=ComplexF64)
+    uc = volume_potential!(Matrix{ComplexF64}(undef, size(g)), dc, complex.(g, h))
+    @test mrd(uc, complex.(ug, uh)) < 1e-13
+    @test_throws ArgumentError volume_potential!(similar(g), dc, g)
+    # dual numbers (the CPU backend's generic products): the derivative of a linear map
+    gd = ForwardDiff.Dual{Nothing}.(g, h)
+    dd = DeviceBoxCode(bc; eltype=eltype(gd))
+    ud = volume_potential!(similar(gd), dd, gd)
+    @test mrd(ForwardDiff.value.(ud), ug) < 1e-13
+    @test mrd(first.(ForwardDiff.partials.(ud)), uh) < 1e-13
+    # single precision
+    f32(x, y) = Float32(box_f(Float64(x), Float64(y)))
+    b32 = BoxCode(Laplace2D(Float32), f32; bbox=(SVector(0f0, 0f0), 1f0), tol=1e-4, min_level=6)
+    d32 = DeviceBoxCode(b32)
+    u32 = volume_potential!(similar(b32.density), d32, b32.density)
+    @test eltype(u32) == Float32
+    @test mrd(u32, volume_potential(b32)) < 1e-4
+    X = box_nodes(b32)
+    @test maximum(abs(u32[k] - box_u(Float64.(X[k])...)) for k in eachindex(u32)) < 1e-4 * b32.scale
+end
+
+@testset "device box code: robustness and errors" begin
+    bc = BoxCode(Laplace2D(), box_f; bbox=UNIT_BOX, tol=1e-6, min_level=4)
+    dbc = DeviceBoxCode(bc)
+    clean = volume_potential!(similar(bc.density), dbc, bc.density)
+    # after a non-finite density the next application is the clean one, bitwise
+    bad = copy(bc.density)
+    bad[3, 7] = NaN
+    bad[1, end] = Inf
+    u = volume_potential!(similar(bc.density), dbc, bad)
+    @test any(!isfinite, u)
+    @test volume_potential!(u, dbc, bc.density) == clean
+    @test occursin("DeviceBoxCode", sprint(show, dbc))
+    @test_throws DimensionMismatch volume_potential!(u, dbc, bc.density[:, 1:end-1])
+    @test_throws DimensionMismatch volume_potential!(u[1:end-1, :], dbc, bc.density)
+    bb = BoxCode(BlackBox(Laplace2D(); p=6), box_poly; bbox=UNIT_BOX, tol=1e-3)
+    @test_throws ArgumentError DeviceBoxCode(bb)
+    @test_throws ArgumentError DeviceBoxCode(bc; near_chunk=0)
+end

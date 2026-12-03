@@ -11,6 +11,10 @@ u  = volume_potential(bc)             # the potential at them
 ws = BoxWorkspace(bc)
 volume_potential!(u, bc, g, ws)       # another density on the same tree, in place
 v  = evaluate(bc, u, targets)         # the leaf interpolant of u anywhere in the box
+
+dbc = DeviceBoxCode(bc, MtlArray)     # the same plan on a device (Metal: a Float32 kernel)
+fd  = MtlArray(bc.density); ud = similar(fd)
+volume_potential!(ud, dbc, fd)
 ```
 
 ## Structure
@@ -239,8 +243,83 @@ centres in `[0.1, 0.9]²` one Gaussian is 3.5 widths from the boundary, its dens
 outside the box is missing from the integral, and the error against the
 free-space `u` stays at `1.6e-5` whatever the tolerance.
 
+## On a device
+
+`DeviceBoxCode(bc, to)` moves the plan of a host `BoxCode` to a device (`to` as for
+`DevicePlan`; `src/volume/device_boxcode.jl`). The tree is refined and `f` sampled
+on the host, where `f` is a callable; an application runs on the device, and every
+stage of it is a gather, a GEMM and a scatter:
+
+| stage | on the device |
+|---|---|
+| densities | the leaves' into their nodes' columns; the ghosts' by one GEMM with the prolongation, the ghosted leaves of all levels together |
+| upward | per level, multipoles = S2M · densities of the childless nodes, then the device plan's own M2M, translations and L2L |
+| far | per level, L2T · the leaves' partial locals |
+| near, same level | the leaves of all levels through one matrix `[T̂₁ … T̂₉; ω … ω]`, `(q² + 1) × 9q²`, in chunks of leaves: the nine colleagues' densities gathered into a column (zero where a colleague is missing or refined), one GEMM, and the result added to the leaf's column times its `w²`, the last row times `C·log w` |
+| near, refined colleagues | per colleague slot, the pairs (leaf, refined colleague) through `[T̂ₖ₁ … T̂ₖ₄; ω/4 …]`, the same three steps |
+
+The scaling law is what lets one stacked matrix serve every level: the width enters
+as two numbers per leaf in the last kernel. A leaf occurs once in each list, so the
+additions of a launch never meet. The host code's 41 lists per level would be as
+many GEMMs per level here; the stack is one per 4·10⁶ gathered values.
+
+For this `device_passes.jl` changed in two places. The leaf steps of the passes,
+where the data enter and leave, are arguments of `_device_passes!`: the point code's
+(`device_build_expansions!`) are the S2M kernel with the upward pseudo-inverse, and
+the downward pseudo-inverse to the densities the evaluation reads; the box code's
+are one GEMM each, with the pseudo-inverses folded into `S2M` and `L2T` in the
+order `docs/kifmm.md` folds them into M2M and L2L (projected on the singular
+vectors before the inverse singular values scale). The fold is 2 to 8% of an
+application of 10⁶ nodes or more and 7 to 25% of a small one, and changes the
+potentials at rounding level in either precision. And `DevicePlan` takes `chunk`,
+the most pairs of a translation GEMM: with the 20 coefficients of an expansion at
+this tolerance, the plan's 4096 leaves the translations bound by their launches,
+and 32768 (the box code's default; 8192 to 65536 measured) is 1.2 to 2.3 times
+faster overall.
+
+Metal on an M3 Max, Float32, `tol = 1e-4`, one application
+(`bench/gpu/metal_boxcode.jl`); the host is the same box code on 12 threads, also
+in Float32:
+
+| tree | method | order | `N` | host | Metal | points/s | error / (`tol·scale`) |
+|---|---|---|---|---|---|---|---|
+| uniform | circles | 8 | 1.05 M | 0.019 s | 0.025 s | 42 M | 0.23 |
+| uniform | circles | 8 | 4.19 M | 0.090 s | 0.042 s | 100 M | 0.063 |
+| uniform | squares | 6 | 9.44 M | 0.48 s | 0.069 s | 136 M | 0.031 |
+| uniform | squares | 8 | 1.05 M | 0.043 s | 0.013 s | 81 M | 0.23 |
+| uniform | squares | 8 | 4.19 M | 0.127 s | 0.027 s | 158 M | 0.030 |
+| uniform | squares | 8 | 16.8 M | 0.54 s | 0.083 s | 203 M | 0.030 |
+| uniform | squares | 12 | 2.36 M | 0.063 s | 0.014 s | 165 M | 0.050 |
+| uniform | squares | 16 | 4.19 M | 0.17 s | 0.018 s | 236 M | 0.033 |
+| adaptive, 400 Gaussians, 10 levels | circles | 6 | 0.31 M | 0.011 s | 0.032 s | 9.7 M | 0.19 |
+| adaptive, 400 Gaussians, 10 levels | squares | 6 | 0.31 M | 0.050 s | 0.014 s | 23 M | 0.19 |
+| adaptive, 400 Gaussians, 9 levels | squares | 8 | 0.42 M | 0.027 s | 0.012 s | 35 M | 0.039 |
+
+The potentials agree with the host's to Float32 rounding (`1e-6` to `4e-6` of
+`max|u|`), and with the exact solution as the host's do. Of the 0.027 s at order 8
+and 4.19 M nodes, the near field takes 0.006 s (700 M nodes/s), the densities
+0.001 s, and the plan's passes with the leaf GEMMs the rest: the translations of a
+tree with 64 times fewer leaves than nodes are what an application waits for, and
+they are bound by the number of launches, not by arithmetic. Hence the squares,
+with 7 class operators per level against the circles' 40 (one per offset), are the
+faster method on a device, while the circles are the faster on the host; and hence
+a floor of 6 to 30 ms per application (the levels times the operators): the host
+with circles is the faster below some 3·10⁵ to 10⁶ nodes.
+
+Metal has no Float64, so `tol ≥ 6e-5` there. The suite runs the device code on
+KernelAbstractions' CPU backend in Float64, where it reproduces the host's
+potentials to `1e-13` (`test/test_device_boxcode.jl`: adaptive and uniform trees,
+every list cut into several chunks, complex and dual densities, a non-finite
+density followed by a clean one).
+
 ## Decided against
 
+- **The host's lists per table on the device** (41 per level, a GEMM each): the
+  launches are what a device application waits for; the stacked tables take all
+  levels in one GEMM per chunk of leaves.
+- **Refining on the device**: `f` is a host callable, and a build is 0.1 to 0.5 s.
+- **A method chosen by the backend** (squares on a device): the method is the
+  user's, and the measurements above say which to pass.
 - **Tables from an anti-Laplacian and Green's identity** (boundary integrals of
   `log` against polynomials, in closed form): specific to the kernel, where the
   Duffy construction needs its scaling law only. It is what the tests check the
@@ -261,7 +340,7 @@ Three dimensions need the tables (Duffy on pyramids, where `1/r` against the
 Jacobian `u²` leaves a polynomial and no special rule), the weighted scale
 `max_B w_B^a ∫_B|f|` in place of `∫_Ω|f|` for a kernel of homogeneity `a`, and the
 symmetry classes for the 235 tables. Stokes needs matrix-valued tables and a
-matrix `log_scaling`. On a device every stage here is a gather, a GEMM and a
-scatter, the shape `device_passes.jl` already runs for the class translations.
-Gradients of `u` need tables of the kernel's gradient (the interpolant's derivative
+matrix `log_scaling`. On a device the remaining cost is the plan's translations:
+fewer, larger launches there (levels together, as the near field is here) would
+serve the point code as well. Gradients of `u` need tables of the kernel's gradient (the interpolant's derivative
 loses a factor `q²/w`).
