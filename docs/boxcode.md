@@ -669,6 +669,8 @@ and the classes of the slots against the tables).
 `docs/notes/volume_codes_report.md` compares with PVFMM's volume code and
 volumential, and measures the truncated leaf bases. Gradients of `u` (and the
 pressure and stress of a Stokes flow) need tables of the kernel's gradient: the
-interpolant's derivative loses a factor `q²/w`. In 3D the application is bound by the
-cube method's downward pass, which is also the one stage that allocates. On a device the translations of
-`Stokeslet2D` stay lists per level: the merged list's log law is the scalar one.
+interpolant's derivative loses a factor `q²/w`. In 3D the application is bound by
+the cube method's downward pass, which is also the one stage that allocates. On a
+device the translations of `Stokeslet2D` stay lists per level: the merged list's
+log law is the scalar one. `docs/notes/boxcode_status.md` lists the choices of the
+3D and Stokes stages, what was deferred and what is open.
