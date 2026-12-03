@@ -8,6 +8,7 @@ import ForwardDiff
 import Adapt
 
 include("util.jl")
+include("blas.jl")
 include("kernels.jl")
 include("sources.jl")
 include("chebyshev.jl")
@@ -50,5 +51,6 @@ export FMM, FMMState, build_expansions, build_expansions!
 export evaluate, evaluate!, evaluate_at_sources, evaluate_at_sources!
 export DeviceEvaluator, device_state, DevicePlan, device_build_expansions!, device_matvec!, DeviceTree, device_tree
 export BoxCode, BoxWorkspace, box_nodes, volume_potential, volume_potential!, DeviceBoxCode
+export use_accelerate
 
 end

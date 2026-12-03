@@ -10,8 +10,7 @@ repository root; the `.sh` scripts write to `$OUT` (default: the current directo
     julia -t 12 --project=. bench/volume/compare/stages.jl
 
 - `<problem>`: `paper` (PVFMM's `exp(-160|x|²)`), `two3`, `flow3`, `paper2d`.
-- `<blas>`: `openblas` or `accelerate`. Accelerate is forwarded with `BLAS.lbt_forward`.
-  AppleAccelerate.jl is not loaded, because it breaks the cube method's 3D FFTs.
+- `<blas>`: `openblas` or `accelerate` (`use_accelerate()`).
 - A case is `tol`, or `tol:order:p[:min_level]`; with `p` the cube method's order is
   fixed and `tol` sets only the tree. `ours2d.jl` takes `tol` or `tol:order:level` (a
   uniform tree).

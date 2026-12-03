@@ -2,13 +2,7 @@
 # blas (openblas | accelerate), then tol[:order] ...; output one line per case.
 const PROBLEM, BLASLIB = ARGS[1], ARGS[2]
 using FlexibleFMM, StaticArrays, LinearAlgebra, Printf
-# Accelerate's BLAS as AppleAccelerate.jl's load_accelerate() forwards it; the package itself is not
-# loaded, because it also takes AbstractFFTs' 3D transforms, which vDSP refuses (the cube method's M2L)
-if BLASLIB == "accelerate"
-    const libacc = "/System/Library/Frameworks/Accelerate.framework/Accelerate"
-    BLAS.lbt_forward(libacc; clear=false, suffix_hint="\x1a\$NEWLAPACK")
-    BLAS.lbt_forward(libacc; suffix_hint="\x1a\$NEWLAPACK\$ILP64")
-end
+BLASLIB == "accelerate" && (use_accelerate() || error("Accelerate's ILP64 interface is not available"))
 import Logging
 
 struct Gaussians{V}; g::V; end

@@ -1,8 +1,6 @@
 # stage split of one application for a few grid points of ours.jl (papers' Gaussian, Accelerate)
-const libacc = "/System/Library/Frameworks/Accelerate.framework/Accelerate"
-using LinearAlgebra
-BLAS.lbt_forward(libacc; clear=false, suffix_hint="\x1a\$NEWLAPACK"); BLAS.lbt_forward(libacc; suffix_hint="\x1a\$NEWLAPACK\$ILP64")
-using FlexibleFMM, StaticArrays, Printf
+using LinearAlgebra, FlexibleFMM, StaticArrays, Printf
+use_accelerate() || error("Accelerate's ILP64 interface is not available")
 using FlexibleFMM: BoxWorkspace, VolumeS2M, _set_densities!, _far!, _near!, upward_pass!, downward_pass!
 import Logging
 const σ = 1 / sqrt(160)

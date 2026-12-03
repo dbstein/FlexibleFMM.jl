@@ -32,6 +32,9 @@
 # tree column is then the device build (part of the plan), nothing of the tree on
 # the host.
 #
+# blas=accelerate forwards BLAS and LAPACK to Apple's Accelerate (`use_accelerate()`) for
+# the whole run; the default is the OpenBLAS Julia ships.
+#
 # fast=true switches the kernel to the FastMath policy (`fastmath(K)`: the kernel
 # bodies under relaxed arithmetic, docs/framework.md), which every phase the kernel
 # enters then uses; the direct reference stays precise.
@@ -191,4 +194,7 @@ cores = parse(Int, get(args, "cores", string(max(1, Sys.CPU_THREADS ÷ 2))))
 fast = get(args, "fast", "false") == "true"
 devtree = get(args, "tree", "host") == "device"
 devtree && to === nothing && error("tree=device needs a device")
+blas = get(args, "blas", "openblas")
+blas in ("openblas", "accelerate") || error("blas must be openblas or accelerate")
+blas == "accelerate" && (use_accelerate() || error("Accelerate's ILP64 interface is not available"))
 main(dim, N, ppls, dists, kernels, methods, device, to, T, nerr, cores, fast, devtree)

@@ -165,6 +165,22 @@ thread (up 50, down 36, self 116 ms) and 0.50 s in the default configuration,
 where the sleeping threads' wake-ups (one region per level) and OpenBLAS's
 per-call wake-ups are the difference; it started at 14 s.
 
+On Apple silicon, `use_accelerate()` forwards BLAS and LAPACK to Accelerate for the
+session; the package never switches by itself. Its DGEMM runs on the matrix units of
+the performance clusters, not the cores. On an M3 Max one call gets 600 to 700
+GFlop/s, and twelve Julia threads calling it together about 800 in total, at the
+shapes of the box code's products (`q³ × q³` by 64 to 100 columns). OpenBLAS gets
+about 200 for one threaded call and 390 from twelve threads with one BLAS thread
+each. Twelve threads calling OpenBLAS with its own twelve threads get 2 to 7: the
+pattern the one-thread region above exists to avoid. Accelerate's rate is the same
+whichever way it is called, and `BLAS.set_num_threads` does not reach it: through
+`lbt_forward` it sets the threads of the libraries kept as the fallback. So the
+threading above needs nothing new under Accelerate.
+
+At 10⁶ points it shortens the 2D black-box matvec 1.5 times and the circles' 1.2; in
+3D the cube method's on sphere points 1.35 times, and on uniform points hardly at
+all, the downward pass there being FFT translations.
+
 ## Sources and targets
 
 A source is a point with a density whose *type* says what singularity sits there:

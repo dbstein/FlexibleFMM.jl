@@ -18,14 +18,15 @@ parse_kv(args) = Dict{String,String}(String(a[1]) => String(a[2]) for a in split
 # a mismatch there, or BLAS threads far above the cores a job was given, shows
 # up as GEMM phases many times slower than on another node)
 function config_line()
-    core = try
-        jll = Base.require(Base.PkgId(Base.UUID("4536629a-c528-5b80-bd46-f80d51c5b363"), "OpenBLAS_jll"))
-        dl = Base.require(Base.PkgId(Base.UUID("8f399da3-3557-5675-b5ff-fb832c97cbdb"), "Libdl"))
-        fp = dl.dlsym(dl.dlopen(jll.libopenblas), :openblas_get_corename64_)
-        unsafe_string(ccall(fp, Ptr{Cchar}, ()))
-    catch
-        "unknown"
-    end
+    core = any(l -> occursin("Accelerate", l.libname), BLAS.get_config().loaded_libs) ? "Accelerate" :
+        "OpenBLAS core " * try
+            jll = Base.require(Base.PkgId(Base.UUID("4536629a-c528-5b80-bd46-f80d51c5b363"), "OpenBLAS_jll"))
+            dl = Base.require(Base.PkgId(Base.UUID("8f399da3-3557-5675-b5ff-fb832c97cbdb"), "Libdl"))
+            fp = dl.dlsym(dl.dlopen(jll.libopenblas), :openblas_get_corename64_)
+            unsafe_string(ccall(fp, Ptr{Cchar}, ()))
+        catch
+            "unknown"
+        end
     fftw = try
         Base.require(Base.PkgId(Base.UUID("7a1cc6ca-52ef-59f5-83cd-3a7055c09341"), "FFTW")).get_num_threads()
     catch
@@ -36,7 +37,7 @@ function config_line()
     ct = Base.JLOptions().cpu_target
     target = ct == C_NULL ? "native" : unsafe_string(ct)
     return string("CPU ", Sys.CPU_NAME, " (", Sys.CPU_THREADS, " hardware threads, code for ", target, "), Julia threads ", Threads.nthreads(),
-                  ", GC threads ", Threads.ngcthreads(), ", BLAS threads ", BLAS.get_num_threads(), " (OpenBLAS core ", core,
+                  ", GC threads ", Threads.ngcthreads(), ", BLAS threads ", BLAS.get_num_threads(), " (", core,
                   "), FFTW threads ", fftw, " (the package transforms box by box on Julia threads), KernelAbstractions CPU backend ",
                   kacpu, "; OPENBLAS_THREAD_TIMEOUT ",
                   env("OPENBLAS_THREAD_TIMEOUT"), ", OMP_NUM_THREADS ", env("OMP_NUM_THREADS"), ", OMP_WAIT_POLICY ",

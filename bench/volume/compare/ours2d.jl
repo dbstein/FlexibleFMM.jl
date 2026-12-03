@@ -2,12 +2,8 @@
 # square centred at the Gaussian, f = -Δu. ARGS: blas, then cases "tol" (everything from tol) or
 # "tol:order:level" (a uniform tree of that level, root = level 1).
 const BLASLIB = ARGS[1]
-using LinearAlgebra
-if BLASLIB == "accelerate"
-    const libacc = "/System/Library/Frameworks/Accelerate.framework/Accelerate"
-    BLAS.lbt_forward(libacc; clear=false, suffix_hint="\x1a\$NEWLAPACK"); BLAS.lbt_forward(libacc; suffix_hint="\x1a\$NEWLAPACK\$ILP64")
-end
-using FlexibleFMM, StaticArrays, Printf
+using LinearAlgebra, FlexibleFMM, StaticArrays, Printf
+BLASLIB == "accelerate" && (use_accelerate() || error("Accelerate's ILP64 interface is not available"))
 import Logging
 const α = 120.0
 f(x, y) = (r2 = (x - 0.5)^2 + (y - 0.5)^2; (4α - 4α^2 * r2) * exp(-α * r2))

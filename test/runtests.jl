@@ -5,6 +5,10 @@ using StaticArrays
 using SpecialFunctions
 using ForwardDiff
 
+# FLEXIBLEFMM_BLAS=accelerate runs the whole suite on Accelerate (`use_accelerate`); a call
+# inside a test set would switch the BLAS for every test after it
+get(ENV, "FLEXIBLEFMM_BLAS", "") == "accelerate" && (use_accelerate() || error("Accelerate's ILP64 interface is not available"))
+
 include("testutils.jl")
 include("operator_checks.jl")
 

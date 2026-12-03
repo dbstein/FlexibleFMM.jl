@@ -394,7 +394,13 @@ tree against the root box integrated entry by entry; the generic paths as above.
 ## Performance
 
 One application of `volume_potential!` on an M3 Max, 12 threads, Float64, circle
-method; the plan is built once and `N` is the number of leaf nodes.
+method; the plan is built once and `N` is the number of leaf nodes. The tables of
+this section are with the OpenBLAS Julia ships. Under Accelerate (`use_accelerate()`,
+`docs/framework.md`) the 3D applications are 1.8 to 2.1 times faster for Laplace and
+1.5 to 2.3 for the Stokeslet, the near field and the pseudo-inverse transforms being
+products; the 2D ones 1.0 to 1.8 times, more at higher order, none at order 4. The
+device applications do not change, so the device's lead over the host in 3D falls
+from 6–11 times to 3.4–5.
 
 Uniform trees (`min_level = max_level`):
 
