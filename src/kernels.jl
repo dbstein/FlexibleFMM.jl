@@ -361,12 +361,14 @@ homogeneity(K) = nothing
 
 The constant `C` such that `K(λs, λt) = K(s, t) + C·log(λ)` for all `λ > 0`, or
 `nothing`: the scaling law of a 2D kernel with a logarithm (`-1/2π` for
-`Laplace2D`). With it the near-field tables of a box code are those of the unit
+`Laplace2D`; for a matrix-valued kernel the logarithm multiplies the identity,
+`-1/4π` for `Stokeslet2D`). With it the near-field tables of a box code are those of the unit
 box times `w²` plus a rank-one term, and the singular part of their integrands is
 integrated exactly (`docs/boxcode.md`).
 """
 log_scaling(K) = nothing
 log_scaling(K::Laplace2D) = 2 * K.c
+log_scaling(K::Stokeslet2D) = -K.c
 
 """
     covariant(K)

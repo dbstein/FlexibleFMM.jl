@@ -2,7 +2,8 @@
 
 `BoxCode` evaluates the volume potential `u(x) = ∫_Ω K(y, x) f(y) dy` of a density
 given as a callable, on a square or a cube `Ω`, with the package's tree and
-translation passes: `Laplace2D` and `Laplace3D`. The code is in `src/volume/`.
+translation passes: `Laplace2D`, `Laplace3D` and the Stokeslets of both
+dimensions. The code is in `src/volume/`.
 
 ```julia
 bc = BoxCode(Laplace2D(), f; bbox=(SVector(0.0, 0.0), 1.0), tol=1e-6)   # method=KernelIndependent
@@ -17,6 +18,9 @@ fd  = MtlArray(bc.density); ud = similar(fd)
 volume_potential!(ud, dbc, fd)
 
 b3 = BoxCode(Laplace3D(), f3; bbox=(SVector(0.0, 0.0, 0.0), 1.0), tol=1e-4)   # method=CubeKernelIndependent{3}
+bs = BoxCode(Stokeslet3D(), g3; bbox=(SVector(0.0, 0.0, 0.0), 1.0), tol=1e-3)  # g3 returns three components
+us = volume_potential(bs)             # 3·order³ × nleaves, component major
+vs = evaluate(bs, us, targets)        # an SVector{3} per target
 ```
 
 ## Structure
@@ -51,9 +55,9 @@ its L2T matrix is the kernel from that surface to the nodes, `N·q^D` values; th
 `N²·q^D`, and was three quarters of a build in 3D at order 8. And for a
 homogeneous kernel of degree `a` the same methods' check surface scales with the
 box (`rescale`), so the S2M of width `w` is `w^(D+a)` times that of width 1: level
-3 is computed and the finer levels are multiples of it. `Laplace3D` qualifies. No
-2D kernel does (the log), and the black-box method's moments scale otherwise:
-those are computed per width.
+3 is computed and the finer levels are multiples of it. `Laplace3D` and
+`Stokeslet3D` qualify. No 2D kernel does (the log), and the black-box method's
+moments scale otherwise: those are computed per width.
 
 ### What the ghosts do
 
@@ -114,7 +118,7 @@ box, where they are `~1e12` at order 16.
 
 ### Three dimensions
 
-For a kernel homogeneous of degree -1.
+For a kernel homogeneous of degree -1 (`Laplace3D`, `Stokeslet3D`).
 
 *Target inside.* The cube of half side `ρ` centred at the target, `ρ` the target's
 distance to the boundary of the source box, is cut into its 8 octants and each into
@@ -158,13 +162,43 @@ package; `test/test_volume_tables.jl` has one) gets every position as its own
 class.
 
 The host applies the classes in 3D only. In 2D it expands them to the 41 tables
-(`expand_tables`, 22 MB at order 16) and moves whole columns: a permuted gather or
-add is an indexed loop that does not vectorise and takes twice the time of the
-plain one, and in 2D those two loops are a third to a half of the near field (a
-pair costs `q⁴` in the product against `q²` to move, and the product has twelve
-threads where the loops have one). By class the 2D near field was up to 40% slower
-between orders 4 and 16. In 3D the ratio is `q⁶` to `q³` and the loops are a few
-percent.
+(`expand_tables`, 22 MB at order 16, four times that for the Stokeslet) and moves
+whole columns: a permuted gather or add is an indexed loop that does not vectorise
+and takes twice the time of the plain one, and in 2D those two loops are a third
+to a half of the near field (a pair costs `q⁴` in the product against `q²` to move,
+and the product has twelve threads where the loops have one). By class the 2D near
+field was up to 40% slower between orders 4 and 16, and up to twice as slow with a
+sign per entry. In 3D the ratio is `q⁶` to `q³` and the loops are a few percent.
+
+### Vector fields
+
+A kernel of `C` components (`ncomp`; the Stokeslets, `C = D`) takes a density that
+returns `C` numbers (an `SVector` or a tuple), and a leaf's column holds `C·q^D`
+values, component major: row `(a - 1)·q^D + i` is component `a` at node `i`. The
+table is
+
+    T[(a, i), (b, j)] = ∫_S K_ab(y, xᵢ) ℓⱼ(y) dy,
+
+each block the table of the scalar kernel `K_ab` by the quadratures above
+(`KernelEntry`), which ask a scaling law of the kernel and nothing else. The
+logarithm of `Stokeslet2D` multiplies the identity (`log_scaling`), so the term
+`C·log(w)·ωᵀf_a` is added per component. The prolongation to the ghosts and the
+L2T act per component; the S2M matrix is the method's own on unit charges along
+each axis.
+
+The symmetry is `K(g·s, g·t) = g·K(s, t)·gᵀ`, so `g` acts on the components as
+well as on the nodes, with its signs: `Π_g` takes `(g.perm[a], i)` to `(a, π_g(i))`
+with the sign `g.sign[a]`, and
+
+    T_{g·c}[Π_g(I), Π_g(J)] = s_g(I)·s_g(J)·T_c[I, J].
+
+The classes are the same 8 and 13, the gather is `X[J] = s(J)·f[Π(J)]` and the
+target takes `u[I] += s(I′)·Y[I′]`, `I′ = Π⁻¹(I)`. A sign belongs to a component,
+so the loops go a component at a time with the sign outside. The scalar code is
+this one with a single component and a sign of one.
+
+For the refinement `δ` is the largest of the components', `|f|` the Euclidean
+norm, and `ĝ` the largest row sum of the diagonal blocks of the self table.
 
 Checked in `test/test_volume_tables.jl`, all at rounding level. In 2D at orders 4,
 8, 12: a constant density against the closed form at all 41 positions (`2e-15`),
@@ -175,7 +209,13 @@ same four (the closed form, the potential of a uniform cube, at all 235 position
 Green's identity on a table of every class; `7e-15` the largest), and at seven
 positions the table expanded from its class against the one computed with no
 symmetry. The 13 tables build in 0.02, 0.08, 0.23 and 1.8 s at orders 4, 6, 8 and
-12.
+12. The Stokeslet tables (2D at orders 4 and 8, 3D at 3 and 4): a
+constant density against the closed form for every entry of the kernel at every
+position (the potential of a uniform box, and its second moments `∫ rₐr_b/r^D`),
+the trace against the Laplace tables (`Σ_a T^{aa} = T_Lap + w²/(4π)·1ωᵀ` in 2D for
+a source of width `w`, with the package's constant; `2·T_Lap` in 3D), the
+children's sum, the classes against the tables computed directly, and the rules
+enlarged; `1e-15` throughout.
 
 ## Tolerances
 
@@ -196,12 +236,20 @@ to `max|u|`:
 | `SquareKernelIndependent` | `10^(-0.1 - 0.87·p)` | 4, 8, 12, 14 |
 | `BlackBox` | `10^(-0.05 - 0.755·p)` | 4, 8, 12, 16 |
 | `CubeKernelIndependent{3}` | `10^(0.1 - 0.85·p)` | 4, 8, 12, 16 |
+| `KernelIndependent`, `Stokeslet2D` | `10^(-0.1 - 0.18·nequiv)` | 20, 36, 52, 68 |
+| `SquareKernelIndependent`, `Stokeslet2D` | `10^(-0.6 - 0.744·p)` | 4, 8, 12, 16 |
+| `BlackBox`, `Stokeslet2D` | `10^(-0.4 - 0.70·p)` | 4, 8, 13, 17 |
+| `CubeKernelIndependent{3}`, `Stokeslet3D` | `10^(0.5 - 0.815·p)` | 6, 8, 12, 16 |
 
 (The circle method's rate here, `0.63^nequiv`, is slower than the `0.547^nequiv` of
 its worst-case translation, by a factor that reaches 100 at 56 points; part of it
 is the scale, `max|u|` being smaller than the potential of `|f|` when `f = -Δu`.)
-The cubes of 3D were calibrated on one tree and density, the parameter varied
-against a large one.
+The cubes of 3D and the Stokes rows were calibrated on one tree and density, the
+parameter varied against a large one. The first four rows serve every other
+kernel, the Stokes rows the Stokeslets (`_calibration`). The circles with 16
+points fail for `Stokeslet2D`, in the point
+FMM as here (a relative error of `4e5`, where 12, 14, 18 and 20 points behave):
+the map gives 20 in its place, and the cause is open.
 
 **The refinement.** A box of width `w` is split while `δ·w² > tol·∫_Ω|f|`, where
 `δ` is the larger of the tail of its Chebyshev coefficients (the last two shells)
@@ -298,6 +346,15 @@ the order (at `1e-4`, 0.39 s at order 6 and 0.53 s at 8; at `1e-6`, 0.89, 1.4 an
 choice and is not it: it gains 5 to 15% per application at `1e-4` and `1e-6`, for
 a longer build and tables 3.8 times the size at `q = 8` (`(q + 2)⁶/q⁶`).
 
+For `Stokeslet3D`, whose tables are nine times as large, the same rule: 0.49 and
+0.24 s at orders 4 and 6 for `1e-2`; 4.2, 1.6 and 1.0 s at 4, 6 and 8 for `1e-3`,
+with builds of 1.6, 2.0 and 4.7 s; 3.0 and 2.3 s at 6 and 8 for `1e-4`, with
+builds of 2.4 and 4.7 s; at `1e-6` orders 8 and 10 apply in the same time (to the
+10% between runs), with builds of 6.9 and 13 s. Order 8 is the faster to apply at
+`1e-3` and `1e-4`, by a third and a fifth, for twice the build and 245 MB of
+tables in place of 44 MB: `order = 8` asks for it, and the default stays one
+rule for both kernels.
+
 The cap: the 13 tables of order 16 are 1.7 GB, and by the count above
 (`tol^(-3/q)` leaves of `q⁶` each) the near field at `1e-12` is the same work at
 12 and at 16.
@@ -327,7 +384,12 @@ method's tolerance at `p = 10`; the permuted loops against the table in full, th
 log term with them (which no box code takes: 2D has its tables in full and 3D no
 logarithm); the weighted mass on trees where it is known, and a unit density on a
 cube of width 2 (`scale = 4ĝ`); Gaussians at `1e-3` and `1e-6` within `tol·scale`;
-the same generic paths, and no allocations in the box code's own stages.
+the same generic paths, and no allocations in the box code's own stages. Stokes: fields `u = ∇^⊥ψ` (2D) and `∇ψ × e` (3D) with `ψ` and a
+pressure `p` sums of Gaussians and `f = -Δu + ∇p`, so that `u` is the potential of
+`f` with the Stokeslet, and the pressure checks that a gradient in `f` adds
+nothing; in 2D at `1e-3`, `1e-6`, `1e-9` for the three methods and in 3D at `1e-2`
+(and `1e-3` at order 4), within `tol·scale`; a vector polynomial on an adaptive
+tree against the root box integrated entry by entry; the generic paths as above.
 
 ## Performance
 
@@ -382,6 +444,42 @@ A uniform tree of 4096 leaves takes 0.30 s at order 6 (0.88 M nodes, 2.9 M/s) an
 to 60% of an application. The box code's own stages allocate nothing and stay within the buffers of
 `BoxWorkspace`, 0.2 GB at order 8: a product is 2²⁰ numbers or 8 boxes per node,
 whichever is more, and a buffer at most 2²⁴ numbers.
+
+The Stokeslets, everything from `tol`; `N` counts the components. In 2D a flow of
+two Gaussian stream functions of widths 0.05 and 0.02 with a pressure (`scale`
+127 to 136, `max|u| = 21`), adaptive trees of 8 and 9 levels:
+
+| method | `tol` | order | parameter | leaves | `N` | time | error / (`tol·scale`) |
+|---|---|---|---|---|---|---|---|
+| circles | `1e-3` | 4 | 20 | 538 | 17 k | 3.3 ms | 0.058 |
+| circles | `1e-6` | 8 | 36 | 463 | 59 k | 8.0 ms | 0.065 |
+| circles | `1e-9` | 12 | 52 | 376 | 108 k | 17.2 ms | 0.077 |
+| squares | `1e-3` | 4 | 4 | 538 | 17 k | 3.1 ms | 0.20 |
+| squares | `1e-6` | 8 | 8 | 463 | 59 k | 16.7 ms | 0.19 |
+| squares | `1e-9` | 12 | 12 | 376 | 108 k | 27.7 ms | 0.22 |
+| black box | `1e-3` | 4 | 4 | 538 | 17 k | 1.9 ms | 0.32 |
+| black box | `1e-6` | 8 | 8 | 463 | 59 k | 10.1 ms | 0.63 |
+| black box | `1e-9` | 12 | 13 | 376 | 108 k | 40.2 ms | 0.10 |
+
+A uniform tree of 16384 leaves at order 8 (2.10 M values) takes 0.13 s with the
+circles or the squares, 16 M values/s: 0.072 s of translations and 0.042 s of near
+field, whose tables are four times the Laplace ones.
+
+In 3D, a flow `∇ψ × e` of two Gaussians of widths 0.06 and 0.035 with a pressure
+(`scale` 16, `max|u| = 13`), the cube method:
+
+| `tol` | order | `p` | leaves | `N` | build | time | values/s | upward | downward | far (L2T) | near | error / (`tol·scale`) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `1e-2` | 6 | 4 | 876 | 0.57 M | 1.5 s | 0.25 s | 2.3 M | 0.010 | 0.100 | 0.002 | 0.118 | 0.080 |
+| `1e-3` | 6 | 6 | 2304 | 1.49 M | 2.3 s | 1.52 s | 0.98 M | 0.152 | 0.922 | 0.025 | 0.394 | 0.024 |
+| `1e-4` | 6 | 6 | 4565 | 2.96 M | 2.4 s | 2.81 s | 1.05 M | 0.277 | 1.69 | 0.048 | 0.737 | 0.25 |
+| `1e-6` | 8 | 8 | 4992 | 7.67 M | 6.9 s | 7.61 s | 1.01 M | 1.07 | 3.41 | 0.216 | 3.35 | 0.48 |
+
+The translations carry three components and are 40 to 60% of every row. Of the
+build at order 8 the tables are 3.1 s and the S2M of one width 0.75 s (a rule of
+`32³` points against `8³` basis functions for each of three unit forces); before
+the two shortcuts of the Structure section it was 32 s, the L2T matrices three
+quarters of it.
 
 ## On a device
 
@@ -496,12 +594,30 @@ matrices of those shapes Metal's product rounds within three times the CPU's,
 `2e-6` of `Σ|a||x|` at worst. It is inside `tol`, and it means a high order buys
 speed and not accuracy on Metal.
 
+The Stokeslets on Metal, Float32, the flows of the host tables (`tol = 1e-4` in 2D):
+
+| kernel | tree | method | order | `N` | host | Metal | values/s | Metal against the host, of `scale` | error / (`tol·scale`) |
+|---|---|---|---|---|---|---|---|---|---|
+| `Stokeslet2D` | uniform, 8 levels | squares | 8 | 2.10 M | 0.083 s | 0.0119 s | 176 M | `3.5e-7` | 0.14 |
+| `Stokeslet2D` | uniform, 9 levels | squares | 8 | 8.39 M | 0.309 s | 0.039 s | 213 M | `2.0e-7` | 0.14 |
+| `Stokeslet2D` | adaptive, 8 levels | squares | 6 | 28.8 k | 0.0057 s | 0.0048 s | 6.0 M | `2.9e-7` | 0.13 |
+| `Stokeslet2D` | adaptive, 8 levels | circles | 6 | 28.8 k | 0.0025 s | 0.0174 s | 1.7 M | `2.9e-7` | 0.048 |
+| `Stokeslet3D` | adaptive, `tol = 1e-2` | cubes, `p = 4` | 6 | 0.57 M | 0.152 s | 0.0147 s | 38.5 M | `4.7e-6` | 0.080 |
+| `Stokeslet3D` | adaptive, `tol = 1e-3` | cubes, `p = 6` | 6 | 1.49 M | 0.80 s | 0.079 s | 18.9 M | `3.0e-6` | 0.037 |
+| `Stokeslet3D` | adaptive, `tol = 1e-4` | cubes, `p = 6` | 8 | 2.79 M | 1.25 s | 0.100 s | 28.0 M | `4.9e-6` | 0.38 |
+
+The uniform 2D rows are at the values per second of the Laplace kernel: the same
+launches on columns twice as long. The translations of `Stokeslet2D` are lists per
+level (the merged list's log law is the scalar one), which the squares bear with
+their 7 operators per level and the circles, with 40, do not: 17 ms for a tree the
+host does in 2.5 ms. In 3D the device is 10 to 12 times the host.
+
 Metal has no Float64, so `tol ≥ 6e-5` there. The suite runs the device code on
 KernelAbstractions' CPU backend in Float64, where it reproduces the host's
 potentials to `1e-13` (`test/test_device_boxcode.jl`: adaptive and uniform trees in
-two and three dimensions, every list cut into several chunks, complex and dual
-densities, a non-finite density followed by a clean one, and the classes of the
-slots against the tables).
+two and three dimensions, the Stokeslets in both, every list cut into several
+chunks, complex and dual densities, a non-finite density followed by a clean one,
+and the classes of the slots against the tables).
 
 ## Decided against
 
@@ -550,9 +666,9 @@ slots against the tables).
 
 ## Next
 
-Stokes needs matrix-valued tables and a logarithm on the diagonal only.
 `docs/notes/volume_codes_report.md` compares with PVFMM's volume code and
-volumential, and measures the truncated leaf bases. Gradients of `u` need tables of
-the kernel's gradient (the interpolant's derivative loses a factor `q²/w`). In 3D
-the application is bound by the cube method's downward pass, which is also the one
-stage that allocates.
+volumential, and measures the truncated leaf bases. Gradients of `u` (and the
+pressure and stress of a Stokes flow) need tables of the kernel's gradient: the
+interpolant's derivative loses a factor `q²/w`. In 3D the application is bound by the
+cube method's downward pass, which is also the one stage that allocates. On a device the translations of
+`Stokeslet2D` stay lists per level: the merged list's log law is the scalar one.

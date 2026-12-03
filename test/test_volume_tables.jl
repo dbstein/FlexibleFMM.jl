@@ -2,9 +2,9 @@
 # moments, the closed form for a constant density, Green's third identity for
 # polynomial densities, the identity between a box's table and its children's, and
 # every table of a symmetry class against the table computed on its own; in two and
-# in three dimensions.
+# in three dimensions, and for the Stokeslets.
 using FlexibleFMM: gauss_log01, _gauss_legendre01, graded_panels, TableRules, TableWork3, near_table, near_tables,
-    expand_table, expand_tables, node_permutations, hyperoctahedral_group, prolongation, basis_integrals, _moments_inside!, _mode_apply!,
+    expand_table, expand_tables, node_permutations, row_permutations, hyperoctahedral_group, prolongation, basis_integrals, _moments_inside!, _mode_apply!,
     _tensor_apply!, chebyshev_tensor_nodes, chebyshev_points, chebyshev_values_derivatives2, chebyshev_vandermonde,
     chebyshev_vandermonde_inverse, colleague_offsets, child_offsets, AbstractKernel
 
@@ -19,6 +19,56 @@ function laplace_box_potential(x, c, ws)
     a2, b2 = c[2] - ws / 2 - x[2], c[2] + ws / 2 - x[2]
     F = _log_antiderivative
     return -(F(b1, b2) - F(a1, b2) - F(b1, a2) + F(a1, a2)) / (2π)
+end
+
+# ∫∫ s²/(s² + t²) and ∫∫ st/(s² + t²) have these antiderivatives
+_xx_antiderivative(s, t) = (s == 0 || t == 0) ? 0.0 : s^2 / 2 * atan(t / s) + s * t / 2 - t^2 / 2 * atan(s / t)
+_xy_antiderivative(s, t) = (r2 = s^2 + t^2; r2 == 0 ? 0.0 : r2 * (log(r2) - 1) / 4)
+# exact ∫_S K(y, x) dy of the 2D Stokeslet over the box of centre c and width ws
+function stokeslet_box_potential(x, c, ws)
+    lo = c .- ws / 2 .- x
+    hi = c .+ ws / 2 .- x
+    box(F) = F(hi[1], hi[2]) - F(lo[1], hi[2]) - F(hi[1], lo[2]) + F(lo[1], lo[2])
+    L = -box(_log_antiderivative)
+    xx = box(_xx_antiderivative)
+    yy = box((s, t) -> _xx_antiderivative(t, s))
+    xy = box(_xy_antiderivative)
+    return SMatrix{2,2}(L + xx, xy, xy, L + yy) / (4π)
+end
+# exact ∫_S K(y, x) dy of the 3D Stokeslet over the cube: with s = y - x, s_a s_b/r³ = δ_ab/r - ∂_a(s_b/r),
+# so the second term is a sum over the faces, in closed form at the corners
+function stokeslet_cube_potential(x, c, ws)
+    lo = c .- ws / 2 .- x
+    hi = c .+ ws / 2 .- x
+    lg(p, r, a, b) = p + r > 0.5r ? log(p + r) : log((a^2 + b^2) / (r - p))
+    corners(h) = sum((-1)^(k1 + k2 + k3 + 1) * h(P3(k1 == 1 ? hi[1] : lo[1], k2 == 1 ? hi[2] : lo[2], k3 == 1 ? hi[3] : lo[3]))
+                     for k1 in 0:1, k2 in 0:1, k3 in 0:1)
+    I0 = corners(s -> _rinv_antiderivative(s[1], s[2], s[3]))
+    function second(a, b)                         # ∫ s_a s_b / r³
+        if a == b
+            b1, c1 = a == 1 ? (2, 3) : a == 2 ? (1, 3) : (1, 2)
+            h = function (s)                      # s_a·∫∫ 1/r over the face s_a = const
+                r = norm(s)
+                r == 0 && return 0.0
+                acc = 0.0
+                s[b1] != 0 && (acc += s[b1] * lg(s[c1], r, s[a], s[b1]))
+                s[c1] != 0 && (acc += s[c1] * lg(s[b1], r, s[a], s[c1]))
+                s[a] != 0 && (acc -= s[a] * atan(s[b1] * s[c1] / (s[a] * r)))
+                return s[a] * acc
+            end
+            return I0 - corners(h)
+        else
+            c1 = 6 - a - b
+            h = function (s)                      # ∫∫ s_b/r over the face s_a = const
+                r = norm(s)
+                r == 0 && return 0.0
+                A2 = s[a]^2 + s[b]^2
+                return (s[c1] * r + (A2 == 0 ? 0.0 : A2 * lg(s[c1], r, s[a], s[b]))) / 2
+            end
+            return -corners(h)
+        end
+    end
+    return SMatrix{3,3}(ntuple(k -> (a = (k - 1) % 3 + 1; b = (k - 1) ÷ 3 + 1; ((a == b) * I0 + second(a, b)) / (8π)), 9))
 end
 
 # A kernel with the scaling law of the logarithm and none of the symmetries but the
@@ -148,6 +198,10 @@ end
     K = Laplace2D()
     @test log_scaling(K) ≈ -1 / (2π)
     @test log_scaling(Helmholtz2D(1.0)) === nothing
+    # the Stokeslet: the logarithm on the diagonal
+    KS = Stokeslet2D()
+    @test log_scaling(KS) ≈ -1 / (4π)
+    @test KS(2.5 * P2(0.3, -0.2), 2.5 * P2(-0.7, 0.45)) ≈ KS(P2(0.3, -0.2), P2(-0.7, 0.45)) + log_scaling(KS) * log(2.5) * I rtol = 1e-14
     s, t = P2(0.3, -0.2), P2(-0.7, 0.45)
     for λ in (0.01, 0.5, 3.0)
         @test K(λ * s, λ * t) ≈ K(s, t) + log_scaling(K) * log(λ) rtol = 1e-14
@@ -272,6 +326,82 @@ end
     end
 end
 
+@testset "the permutations of a vector field's values, D = $D" for D in (2, 3)
+    q = 3
+    n = q^D
+    G = hyperoctahedral_group(Val(D))
+    rows, sgn = row_permutations(Val(D), q, G, D)
+    @test all(sort(rows[:, g]) == 1:D*n for g in eachindex(G)) && all(abs.(sgn) .== 1)
+    r1, s1 = row_permutations(Val(D), q, G, 1)
+    @test r1 == node_permutations(Val(D), q, G) && all(s1 .== 1)
+    @test_throws ArgumentError row_permutations(Val(D), q, G, D + 1)
+    # the values of x ↦ g·v(g⁻¹x) at the nodes are those of v, permuted with the signs
+    x = chebyshev_tensor_nodes(Val(D), q)
+    v(z) = SVector{D}(ntuple(a -> sin(a + z[1]) + a * z[D]^2 - z[1] * z[D], D))
+    V = [v(x[i])[a] for a in 1:D for i in 1:n]
+    P = node_permutations(Val(D), q, G)
+    for g in eachindex(G)
+        W = Vector{Float64}(undef, D * n)
+        for i in 1:n, a in 1:D
+            W[(a-1)*n+P[i, g]] = G[g](v(x[i]))[a]
+        end
+        @test W[rows[:, g]] ≈ sgn[:, g] .* V rtol = 1e-14
+    end
+end
+
+@testset "Stokeslet tables, D = $D, order $q" for (D, q) in ((2, 4), (2, 8), (3, 3), (3, 4))
+    K = D == 2 ? Stokeslet2D() : Stokeslet3D()
+    KL = D == 2 ? Laplace2D() : Laplace3D()
+    exact = D == 2 ? stokeslet_box_potential : stokeslet_cube_potential
+    P = SVector{D,Float64}
+    n = q^D; ncol = 3^D; nc = 2^D
+    xs = chebyshev_tensor_nodes(Val(D), q) ./ 2
+    cols = colleague_offsets(Val(D)); chs = child_offsets(Val(D))
+    nt = near_tables(K, Val(D), q)
+    ntL = near_tables(KL, Val(D), q)
+    @test nt.ncomp == D && size(nt.reps[1]) == (D * n, D * n) && nt.class == ntL.class
+    centre(t) = (k = (t - 1) % ncol + 1; j = (t - 1) ÷ ncol;
+                 j == 0 ? (P(cols[k]), 1.0) : (P(cols[k]) + (P(chs[j]) .- 0.5) ./ 2, 0.5))
+    ω = basis_integrals(Val(D), q)
+    e1 = 0.0; e2 = 0.0
+    full = Dict{Int,Matrix{Float64}}()
+    for t in eachindex(nt.class)
+        nt.class[t] == 0 && continue
+        T = expand_table(nt, t)
+        full[t] = T
+        c, ws = centre(t)
+        # a constant density against the closed form: every table, every row, every pair of components
+        for i in 1:n
+            ex = exact(xs[i], c, ws)
+            for a in 1:D, b in 1:D
+                e1 = max(e1, abs(sum(view(T, (a - 1) * n + i, (b-1)*n+1:b*n)) - ex[a, b]))
+            end
+        end
+        # the trace of the Stokeslet is the Laplace kernel (twice it in 3D; plus 1/4π in 2D): every density
+        tr = sum(T[(a-1)*n+1:a*n, (a-1)*n+1:a*n] for a in 1:D)
+        ref = D == 2 ? expand_table(ntL, t) .+ ws^2 / (4π) .* transpose(ω) : 2 .* expand_table(ntL, t)
+        e2 = max(e2, maximum(abs, tr - ref))
+    end
+    @test e1 < 2e-14
+    @test e2 < 2e-14
+    # a colleague's table is the sum of its children's after restriction
+    @test maximum(maximum(abs, sum(full[ncol+(j-1)*ncol+k] * kron(Matrix(I, D, D), prolongation(Val(D), q, j)) for j in 1:nc) -
+                               full[k]) for k in 1:ncol if k != (ncol + 1) ÷ 2) < 2e-15
+    # a table from its class is the table computed on its own, with no symmetry used
+    r = TableRules(q, Val(D))
+    clog = D == 2 ? log_scaling(K) : 0.0
+    for t in (D == 2 ? (1, 2, 5, 6, 9, 10, 12, 20, 45) : (1, 5, 12, 14, 27 + 3, 27 + 27 * 5 + 22, 27 + 27 * 7 + 1))
+        c, ws = centre(t)
+        @test maximum(abs, near_table(K, clog, r, c, ws) - full[t]) < 2e-15
+    end
+    # the tables do not move when every rule is enlarged
+    r2 = D == 2 ? TableRules(q; extra_u=6, extra_v=24, extra_o=20) : TableRules(q, Val(3); extra_u=5, extra_v=18, extra_o=18)
+    for t in ((ncol + 1) ÷ 2, 1)
+        c, ws = centre(t)
+        @test maximum(abs, near_table(K, clog, r2, c, ws) - full[t]) < 2e-15
+    end
+end
+
 @testset "a kernel without the symmetries: every table its own class" begin
     K = StretchedLog(1.25)
     q = 6
@@ -292,7 +422,7 @@ end
     @test e < 2e-14
 end
 
-@testset "the tables in full: $(nameof(typeof(K)))" for (K, D, q) in ((Laplace2D(), 2, 5), (Laplace3D(), 3, 3))
+@testset "the tables in full: $(nameof(typeof(K)))" for (K, D, q) in ((Laplace2D(), 2, 5), (Laplace3D(), 3, 3), (Stokeslet2D(), 2, 4), (Stokeslet3D(), 3, 3))
     nt = near_tables(K, Val(D), q)
     ne = expand_tables(nt)
     @test nt.permuted && !ne.permuted && expand_tables(ne) === ne
@@ -301,7 +431,7 @@ end
     @test ne.class[ts] == 1:length(ts) && all(iszero, ne.class[setdiff(eachindex(ne.class), ts)])
     @test all(ne.reps[ne.class[t]] == expand_table(nt, t) == expand_table(ne, t) for t in ts)
     @test all(ne.fine[ne.class[t]] == (t > 3^D) for t in ts)
-    @test all(view(ne.nodes, :, p) == axes(ne.nodes, 1) for p in ne.perm)
+    @test all(view(ne.nodes, :, p) == axes(ne.nodes, 1) && all(==(1), view(ne.sgn, :, p)) for p in ne.perm)
 end
 
 @testset "3D near tables, order $q" for q in (4, 6, 8)
@@ -369,12 +499,11 @@ end
 
 @testset "table errors" begin
     @test_throws ArgumentError near_tables(Helmholtz2D(1.0), Val(2), 4)
-    @test_throws ArgumentError near_tables(Stokeslet2D(), Val(2), 4)
+    @test_throws ArgumentError near_tables((s, t) -> SMatrix{1,2}(1.0, 2.0), Val(2), 4)       # neither scalar nor D × D
     @test_throws ArgumentError TableRules(1)
     r = TableRules(4)
     M = zeros(4, 4)
     @test_throws ArgumentError _moments_inside!(M, Laplace2D(), -1 / (2π), P2(0.5, 0.0), P2(0, 0), 1.0, r, zeros(4), zeros(4))
-    @test_throws ArgumentError near_tables(Stokeslet3D(), Val(3), 4)
     @test_throws ArgumentError near_tables(Yukawa3D(1.0), Val(3), 4)
     @test_throws ArgumentError TableRules(1, Val(3))
     r3 = TableRules(4, Val(3))

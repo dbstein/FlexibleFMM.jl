@@ -4,7 +4,8 @@
 #
 # A real leaf carries the values of f at its q^D first-kind Chebyshev tensor nodes;
 # a ghost carries the exact restriction of its parent's polynomial. Every operation
-# on a leaf is then a fixed matrix applied to a column of q^D values:
+# on a leaf is then a fixed matrix applied to a column of q^D values (C·q^D for a
+# kernel of C components, the Stokeslet: component major, as the tables):
 #   S2M      the method's own point `s2m_accumulate!` integrated against the basis
 #            functions by a Gauss–Legendre rule of the box, once per width
 #   L2T      the method's own `l2t` at the nodes, once per width
@@ -28,10 +29,13 @@ end
 A box code for the volume potential `u(x) = ∫_Ω K(y, x) f(y) dy` on the square or
 cube `Ω = bbox = (origin, width)`, of the callable density `f(x, y)` or
 `f(x, y, z)`. The tree is refined on `f`; a leaf holds `f` on a tensor Chebyshev
-grid of `order` points per direction. The kernel is scalar with a scaling law:
-`log_scaling` in two dimensions (`Laplace2D`), homogeneous of degree -1 in three
-(`Laplace3D`). `method` defaults to `KernelIndependent` in two dimensions and to
-`CubeKernelIndependent{3}` in three.
+grid of `order` points per direction. The kernel has a scaling law: `log_scaling`
+in two dimensions (`Laplace2D`, `Stokeslet2D`), homogeneous of degree -1 in three
+(`Laplace3D`, `Stokeslet3D`). For a Stokeslet `f` returns the `D` components of the
+force density (an `SVector` or a tuple) and `u` is the velocity; the densities and
+potentials of a leaf are then columns of `D·order^D` numbers, component major
+(rows `1:order^D` the first component at the leaf's nodes). `method` defaults to
+`KernelIndependent` in two dimensions and to `CubeKernelIndependent{3}` in three.
 
 `tol` is the accuracy asked of `u`: the error is aimed at `tol·scale`, with `scale`
 (a field of the result) an a priori size of the potential, `ĝ·m`, `ĝ` the potential
@@ -53,12 +57,13 @@ the guard against it. At `max_level` refinement stops; `unresolved` counts the
 leaves left above the tolerance there. `threaded` evaluates `f` on Julia threads.
 
     x = box_nodes(bc)                    # order^D × nleaves nodes
-    u = volume_potential(bc)             # the potential at those nodes
+    u = volume_potential(bc)             # the potential at those nodes: ncomp·order^D × nleaves
     volume_potential!(u, bc, fv, ws)     # another density on the same tree, in place
     evaluate(bc, u, targets)             # the leaf interpolant of u at any points of the box
 """
 struct BoxCode{D,T,Tf,O,FM<:FMM{D,T}}
     order::Int
+    ncomp::Int                            # components of the density and of the potential
     tol::Float64
     scale::T
     unresolved::Int
@@ -108,45 +113,60 @@ default_order(tol::Real, ::Val{D}) where {D} = D == 3 ? clamp(default_order(tol)
 
 The method of type `M` whose translation error on a volume density is below `tol`,
 and the tolerance a given method delivers. Calibrated on the box code itself (the
-far field alone, on a tree far finer than needed, against an exact solution;
-`docs/boxcode.md`) and asserted in `test/test_boxcode.jl`: the error is at most
-`10^(-0.55 - 0.2025·nequiv)` for `KernelIndependent`, `10^(-0.1 - 0.87·p)` for
-`SquareKernelIndependent`, `10^(-0.05 - 0.755·p)` for `BlackBox` and
-`10^(0.1 - 0.85·p)` for `CubeKernelIndependent{3}`.
+far field alone: one tree and one density, the method's parameter varied against a
+large one; `docs/boxcode.md`) and asserted in `test/test_boxcode.jl`. The error is
+at most `10^(-c - s·n)` in the method's parameter `n`, with `(c, s)`:
+
+| method | parameter | Laplace | Stokeslet |
+|---|---|---|---|
+| `KernelIndependent` | `nequiv` | 0.55, 0.2025 | 0.1, 0.18 |
+| `SquareKernelIndependent` | `p` | 0.1, 0.87 | 0.6, 0.744 |
+| `BlackBox` | `p` | 0.05, 0.755 | 0.4, 0.70 |
+| `CubeKernelIndependent{3}` | `p` | -0.1, 0.85 | -0.5, 0.815 |
+
+Another kernel takes the Laplace column. (The circles of `KernelIndependent` fail
+for the 2D Stokeslet at `nequiv = 16`, for points as well: 20 is taken instead.)
 """
 function method_for_tolerance(::Type{KernelIndependent}, K, tol::Real)
-    n = 4 * cld(ceil(Int, (log10(1 / tol) - 0.55) / 0.2025 - 1e-9), 4)
-    return KernelIndependent(K; nequiv=clamp(n, 8, 64))
+    n = clamp(4 * cld(_calibrated(KernelIndependent, K, tol), 4), 8, K isa Stokeslet2D ? 72 : 64)
+    K isa Stokeslet2D && n == 16 && (n = 20)
+    return KernelIndependent(K; nequiv=n)
 end
-function method_for_tolerance(::Type{CubeKernelIndependent{2}}, K, tol::Real)
-    p = 2 * cld(ceil(Int, (log10(1 / tol) - 0.1) / 0.87 - 1e-9), 2)
-    return CubeKernelIndependent{2}(K; p=clamp(p, 4, 16))
-end
-function method_for_tolerance(::Type{CubeKernelIndependent{3}}, K, tol::Real)
-    p = 2 * cld(ceil(Int, (log10(1 / tol) + 0.1) / 0.85 - 1e-9), 2)
-    return CubeKernelIndependent{3}(K; p=clamp(p, 4, 16))
-end
-function method_for_tolerance(::Type{BlackBox}, K, tol::Real)
-    p = ceil(Int, (log10(1 / tol) - 0.05) / 0.755 - 1e-9)
-    return BlackBox(K; p=clamp(p, 4, 18))
-end
+method_for_tolerance(::Type{CubeKernelIndependent{D}}, K, tol::Real) where {D} =
+    CubeKernelIndependent{D}(K; p=clamp(2 * cld(_calibrated(CubeKernelIndependent{D}, K, tol), 2), 4, 16))
+method_for_tolerance(::Type{BlackBox}, K, tol::Real) = BlackBox(K; p=clamp(_calibrated(BlackBox, K, tol), 4, 18))
 method_for_tolerance(M, K, tol::Real) =
     throw(ArgumentError("no tolerance calibration for $M: pass a method instance and `tol`"))
-method_tolerance(m::KernelIndependent) = exp10(-0.55 - 0.2025 * m.nequiv)
-method_tolerance(m::CubeKernelIndependent{2}) = exp10(-0.1 - 0.87 * m.p)
-method_tolerance(m::CubeKernelIndependent{3}) = exp10(0.1 - 0.85 * m.p)
-method_tolerance(m::BlackBox) = exp10(-0.05 - 0.755 * order(m))
+method_tolerance(m::KernelIndependent) = _delivered(KernelIndependent, near_kernel(m), m.nequiv)
+method_tolerance(m::CubeKernelIndependent{D}) where {D} = _delivered(CubeKernelIndependent{D}, near_kernel(m), m.p)
+method_tolerance(m::BlackBox) = _delivered(BlackBox, near_kernel(m), order(m))
 method_tolerance(m::AbstractMethod) =
     throw(ArgumentError("no tolerance calibration for $(typeof(m).name.name): pass `tol`"))
+_calibration(::Type{KernelIndependent}, K) = (0.55, 0.2025)
+_calibration(::Type{KernelIndependent}, ::Stokeslet2D) = (0.1, 0.18)
+_calibration(::Type{CubeKernelIndependent{2}}, K) = (0.1, 0.87)
+_calibration(::Type{CubeKernelIndependent{2}}, ::Stokeslet2D) = (0.6, 0.744)
+_calibration(::Type{BlackBox}, K) = (0.05, 0.755)
+_calibration(::Type{BlackBox}, ::Stokeslet2D) = (0.4, 0.70)
+_calibration(::Type{CubeKernelIndependent{3}}, K) = (-0.1, 0.85)
+_calibration(::Type{CubeKernelIndependent{3}}, ::Stokeslet3D) = (-0.5, 0.815)
+_calibration(M, K) = throw(ArgumentError("no tolerance calibration for $M: pass a method instance and `tol`"))
+# the smallest parameter for a tolerance, and the tolerance of a parameter
+_calibrated(M, K, tol::Real) = ((c, s) = _calibration(M, K); ceil(Int, (log10(1 / tol) - c) / s - 1e-9))
+_delivered(M, K, n::Integer) = ((c, s) = _calibration(M, K); exp10(-c - s * n))
 
 # ---- refinement on the density ----
 
 # the nodes of a box, f at them, and the level-wise refinement rule of `Tree(refine, …)`
 @inline _box_center(origin::SVector{D,T}, W0::T, l::Int, cell::SVector{D,Int}) where {D,T} = _center(origin, cell, level_width(W0, l))
-function _sample!(v::AbstractVector, f::Fn, xhat::Vector{SVector{D,T}}, c::SVector{D,T}, w::T) where {Fn,D,T}
+function _sample!(v::AbstractVector, f::Fn, xhat::Vector{SVector{D,T}}, c::SVector{D,T}, w::T, C::Int=1) where {Fn,D,T}
     h = w / 2
+    n = length(xhat)
     @inbounds for j in eachindex(xhat)
-        v[j] = f(Tuple(c + h * xhat[j])...)
+        y = f(Tuple(c + h * xhat[j])...)
+        for a in 1:C
+            v[(a-1)*n+j] = y[a]
+        end
     end
     return v
 end
@@ -194,11 +214,15 @@ end
 # m = max_B w_B^a ∫_B |f| over the boxes of the tree, the root included; for a = 0
 # that is ∫_Ω |f|. The first pass takes the boxes accepted so far, the level's boxes
 # and the root; its accepted boxes, summed into their ancestors, give m.
+#
+# A density of several components: δ is the largest over the components, |f| the
+# Euclidean norm.
 mutable struct DensityRule{D,T,Tf,Fn}
     const f::Fn
     const origin::SVector{D,T}
     const W0::T
     const q::Int
+    const ncomp::Int
     const a::Int
     const tol::Float64
     const min_level::Int
@@ -220,13 +244,13 @@ mutable struct DensityRule{D,T,Tf,Fn}
 end
 
 function DensityRule(f::Fn, ::Type{Tf}, origin::SVector{D,T}, W0::T, q::Int, a::Int, tol::Float64,
-                     min_level::Int, max_level::Int, threaded::Bool) where {Fn,Tf,D,T}
+                     min_level::Int, max_level::Int, threaded::Bool, ncomp::Int=1) where {Fn,Tf,D,T}
     VI = Matrix(chebyshev_vandermonde_inverse(q, T))
     x = chebyshev_points(q, T)
     A = [chebyshev_vandermonde(x ./ 2 .+ (b - T(0.5)), q) * VI for b in 0:1]
     tail = vec([any(>=(q - 1), Tuple(I)) for I in CartesianIndices(ntuple(_ -> q, Val(D)))])
     K = Tuple{Int,SVector{D,Int}}
-    return DensityRule{D,T,Tf,Fn}(f, origin, W0, q, a, tol, min_level, max_level, threaded,
+    return DensityRule{D,T,Tf,Fn}(f, origin, W0, q, ncomp, a, tol, min_level, max_level, threaded,
                                   chebyshev_tensor_nodes(Val(D), q, T), VI, A, tail, basis_integrals(Val(D), q, T),
                                   Dict{K,Vector{Tf}}(), Dict{K,T}(), Tuple{Int,SVector{D,Int},T}[], false, zero(T), zero(T),
                                   zero(T), 0)
@@ -271,8 +295,8 @@ end
 function _sample_boxes!(vals, r::DensityRule{D,T,Tf}, keys, which) where {D,T,Tf}
     for i in which
         l, cell = keys[i]
-        vals[i] = _sample!(Vector{Tf}(undef, length(r.xhat)), r.f, r.xhat, _box_center(r.origin, r.W0, l, cell),
-                           level_width(r.W0, l))
+        vals[i] = _sample!(Vector{Tf}(undef, r.ncomp * length(r.xhat)), r.f, r.xhat, _box_center(r.origin, r.W0, l, cell),
+                           level_width(r.W0, l), r.ncomp)
     end
     return nothing
 end
@@ -288,7 +312,7 @@ function (r::DensityRule{D,T,Tf})(l::Int, cells::Vector{SVector{D,Int}}) where {
     for c in 1:n
         s = zero(T)
         for δ in offs
-            s += _abs_mean(r.ω, r.samples[(l + 1, 2 * cells[c] + δ)])
+            s += _abs_mean(r.ω, r.samples[(l + 1, 2 * cells[c] + δ)], r.ncomp)
         end
         m[c] = s * wD / (1 << D)
     end
@@ -300,17 +324,19 @@ function (r::DensityRule{D,T,Tf})(l::Int, cells::Vector{SVector{D,Int}}) where {
         split = l < r.min_level
         if !split
             δ = get!(r.err, (l, cells[c])) do
-                V = r.samples[(l, cells[c])]
                 e = zero(T)
-                _tensor_apply!(out, ntuple(_ -> r.VI, Val(D)), V, tmp, r.q)
-                @inbounds for j in 1:nq
-                    r.tail[j] && (e = max(e, abs(out[j])))
-                end
-                for δk in offs
-                    Vc = r.samples[(l + 1, 2 * cells[c] + δk)]
-                    _tensor_apply!(out, ntuple(d -> r.A[δk[d]+1], Val(D)), V, tmp, r.q)
+                for a in 0:nq:(r.ncomp-1)*nq
+                    V = view(r.samples[(l, cells[c])], a+1:a+nq)
+                    _tensor_apply!(out, ntuple(_ -> r.VI, Val(D)), V, tmp, r.q)
                     @inbounds for j in 1:nq
-                        e = max(e, abs(out[j] - Vc[j]))
+                        r.tail[j] && (e = max(e, abs(out[j])))
+                    end
+                    for δk in offs
+                        Vc = r.samples[(l + 1, 2 * cells[c] + δk)]
+                        _tensor_apply!(out, ntuple(d -> r.A[δk[d]+1], Val(D)), V, tmp, r.q)
+                        @inbounds for j in 1:nq
+                            e = max(e, abs(out[j] - Vc[a+j]))
+                        end
                     end
                 end
                 e
@@ -332,10 +358,21 @@ function (r::DensityRule{D,T,Tf})(l::Int, cells::Vector{SVector{D,Int}}) where {
     r.fixed || (r.mass = mass)
     return which
 end
-@inline function _abs_mean(ω::AbstractVector, v::AbstractVector)
+@inline function _abs_mean(ω::AbstractVector, v::AbstractVector, C::Int=1)
     s = zero(eltype(ω))
-    @inbounds for j in eachindex(ω, v)
-        s += ω[j] * abs(v[j])
+    n = length(ω)
+    if C == 1
+        @inbounds for j in 1:n
+            s += ω[j] * abs(v[j])
+        end
+    else
+        @inbounds for j in 1:n
+            t = zero(eltype(ω))
+            for a in 0:n:(C-1)*n
+                t += abs2(v[a+j])
+            end
+            s += ω[j] * sqrt(t)
+        end
     end
     return s
 end
@@ -357,9 +394,12 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
     1 <= min_level <= max_level || throw(ArgumentError("expected 1 ≤ min_level ≤ max_level"))
     origin, W = SVector{D,T}(bbox[1]), T(bbox[2])
     W > 0 || throw(ArgumentError("box width must be positive"))
-    Tf = promote_type(T, typeof(f(Tuple(origin .+ W / 2)...)))
-    Tf <: Number || throw(ArgumentError("the density must be scalar valued"))
-    rule = DensityRule(f, Tf, origin, W, Int(order), wpow - D, Float64(tol), Int(min_level), Int(max_level), threaded)
+    C = ncomp(K, Val(D))
+    f0 = f(Tuple(origin .+ W / 2)...)
+    length(f0) == C || throw(ArgumentError("the density must have $C component" * (C == 1 ? "" : "s")))
+    Tf = promote_type(T, eltype(f0))
+    Tf <: Number || throw(ArgumentError("the density must be a number, or $C of them"))
+    rule = DensityRule(f, Tf, origin, W, Int(order), wpow - D, Float64(tol), Int(min_level), Int(max_level), threaded, C)
     # first pass: the levels of the rule alone, for ∫|f|; second pass: the tree, against it
     cells = [zero(SVector{D,Int})]
     l = 1
@@ -375,12 +415,12 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
     tree = Tree(rule, origin, W; max_levels=max_level)
     # the leaves the rule did not sample are the children of restriction splits
     lv = [i for i in 1:nnodes(tree) if tree.leaf[i]]
-    density = Matrix{Tf}(undef, length(rule.xhat), length(lv))
+    density = Matrix{Tf}(undef, C * length(rule.xhat), length(lv))
     for (c, i) in enumerate(lv)
         l = tree.level[i]
         v = get(rule.samples, (l, tree.cell[i]), nothing)
         if v === nothing
-            _sample!(view(density, :, c), f, rule.xhat, center(tree, i), width(tree, l))
+            _sample!(view(density, :, c), f, rule.xhat, center(tree, i), width(tree, l), C)
         else
             density[:, c] .= v
         end
@@ -406,7 +446,9 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
     leaf_nodes = [[i for i in tree.level_range[l] if tree.leaf[i]] for l in 1:L]
     fmm = FMM(m, tree, cache, ops, s2m_nodes, leaf_nodes)
     leaves = reduce(vcat, leaf_nodes)
-    size(density) == (q^D, length(leaves)) || throw(DimensionMismatch("expected $(q^D) × $(length(leaves)) densities"))
+    nk = ncomp(K, Val(D))
+    nq = q^D
+    size(density) == (nk * nq, length(leaves)) || throw(DimensionMismatch("expected $(nk * nq) × $(length(leaves)) densities"))
     leaf_column = zeros(Int, nnodes(tree))
     leaf_column[leaves] .= 1:length(leaves)
     ends = cumsum(length.(leaf_nodes))
@@ -422,18 +464,19 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
         end
     end
     L2T = [l >= 3 ? _volume_l2t(m, ops[l], xhat, width(tree, l)) : Matrix{O}(undef, 0, 0) for l in 1:L]
-    P = reduce(vcat, [prolongation(Val(D), q, k, T) for k in 1:nc])
+    P = reduce(vcat, [kron(Matrix{T}(I, nk, nk), prolongation(Val(D), q, k, T)) for k in 1:nc])
     ghosted = [[i for i in leaf_nodes[l] if has_children(tree, i)] for l in 1:L]
     wpow, clog = table_scaling(K, Val(D))
     nt = near_tables(K, Val(D), q)
     # In two dimensions every table in full: the gather and the add are then loops over
     # whole columns, half the cost of the permuted ones, and with the product of q² × q²
     # tables they are what the near field takes (by class it was up to 40% slower from
-    # order 4 to 16); the 41 tables of order 16 are 22 MB. In three the 13 classes: 235
-    # tables do not fit, and the product is all there is.
+    # order 4 to 16); the 41 tables of order 16 are 22 MB, 88 MB for two components. In
+    # three the 13 classes: 235 tables do not fit, and the product is all there is.
     D == 2 && (nt = expand_tables(nt))
-    # the potential of the unit density on the unit box
-    ghat = maximum(abs, sum(nt.reps[nt.class[self_colleague_slot(Val(D))]]; dims=2))
+    # the potential of the unit density on the unit box (of a component, in its own direction)
+    Ts = nt.reps[nt.class[self_colleague_slot(Val(D))]]
+    ghat = maximum(maximum(abs, sum(view(Ts, a+1:a+nq, a+1:a+nq); dims=2)) for a in 0:nq:(nk-1)*nq)
     near = Vector{Vector{NearList}}(undef, L)
     for l in 1:L
         lists = [NearList(Int[], Int[], Int[]) for _ in nt.reps]
@@ -452,7 +495,7 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
         end
         near[l] = lists
     end
-    return BoxCode{D,T,Tf,O,typeof(fmm)}(q, tol, T(ghat * mass), unresolved, fmm, xhat,
+    return BoxCode{D,T,Tf,O,typeof(fmm)}(q, nk, tol, T(ghat * mass), unresolved, fmm, xhat,
                                          Matrix(chebyshev_vandermonde_inverse(q, T)), leaves, leaf_column, level_columns,
                                          density, S2M, L2T, P, ghosted, NearTables{T}(nt), basis_integrals(Val(D), q, T),
                                          wpow, T(clog), near)
@@ -477,38 +520,48 @@ _s2m_degree(m::AbstractMethod) = nothing
 # on the check surface, at least 0.4 widths away for every method) is smooth and the
 # rule, with 24 points more than the order per direction, exact to rounding. S2M is
 # linear in the densities, so it is taken once per quadrature node with a unit
-# charge and multiplied by the weighted basis values, one direction at a time.
+# charge and multiplied by the weighted basis values, one direction at a time (for a
+# kernel of several components, a unit charge in each).
 function _volume_s2m(m::AbstractMethod, ops, q::Int, w::T, ::Val{D}) where {T,D}
     ng = q + 24
     gx, gw = _gauss_legendre01(ng)
     t = T.(2 .* gx .- 1)
     Lb = Diagonal(T.(gw)) * (chebyshev_vandermonde(t, q) * chebyshev_vandermonde_inverse(q, T))   # weight·ℓ_j(t_g)
     ys = vec([SVector{D,T}(ntuple(d -> w / 2 * t[I[d]], Val(D))) for I in CartesianIndices(ntuple(_ -> ng, Val(D)))])
-    E = zeros(operator_eltype(m), partial_multipole_length(m), ng^D)
-    unit = [one(T)]
-    for g in eachindex(ys)
-        s2m_accumulate!(view(E, :, g), m, ops, view(ys, g:g), unit, zero(SVector{D,T}))
+    C = ncomp(near_kernel(m), Val(D))
+    Lb = Matrix{operator_eltype(m)}(Lb)
+    blocks = map(1:C) do b
+        E = zeros(operator_eltype(m), partial_multipole_length(m), ng^D)
+        unit = C == 1 ? [one(T)] : [SVector{C,T}(ntuple(k -> T(k == b), C))]
+        for g in eachindex(ys)
+            s2m_accumulate!(view(E, :, g), m, ops, view(ys, g:g), unit, zero(SVector{D,T}))
+        end
+        # the columns of E are a tensor over the rule's points, coordinate 1 fastest: the last
+        # direction is contracted and moved to the front, D times
+        for _ in 1:D
+            n = size(E, 2) ÷ ng
+            A = reshape(reshape(E, :, ng) * Lb, size(E, 1), n, q)
+            E = reshape(permutedims(A, (1, 3, 2)), size(E, 1), q * n)
+        end
+        E
     end
-    # the columns of E are a tensor over the rule's points, coordinate 1 fastest: the last
-    # direction is contracted and moved to the front, D times
-    Lb = Matrix{eltype(E)}(Lb)
-    for _ in 1:D
-        n = size(E, 2) ÷ ng
-        A = reshape(reshape(E, :, ng) * Lb, size(E, 1), n, q)
-        E = reshape(permutedims(A, (1, 3, 2)), size(E, 1), q * n)
-    end
-    return w^D .* E
+    return w^D .* reduce(hcat, blocks)
 end
 # the volume L2T of one width: the method's `l2t` of each basis vector of the local expansion at the nodes
 function _volume_l2t(m::AbstractMethod, ops, xhat::Vector{SVector{D,T}}, w::T) where {D,T}
     O = operator_eltype(m)
     nl = local_length(m)
-    A = Matrix{O}(undef, length(xhat), nl)
+    C = ncomp(near_kernel(m), Val(D))
+    n = length(xhat)
+    A = Matrix{O}(undef, C * n, nl)
     e = zeros(O, nl)
     for k in 1:nl
         e[k] = one(O)
         for i in eachindex(xhat)
-            A[i, k] = l2t(m, ops, e, xhat[i] * (w / 2), Potential())
+            v = l2t(m, ops, e, xhat[i] * (w / 2), Potential())
+            for a in 1:C
+                A[(a-1)*n+i, k] = v[a]
+            end
         end
         e[k] = zero(O)
     end
@@ -577,7 +630,7 @@ function BoxWorkspace(bc::BoxCode{D,T}, ::Type{Tf}=eltype(bc.density)) where {D,
     m = f.method
     S = promote_type(operator_eltype(m), T, Tf)
     state = FMMState(f, S, T, (Tf,))
-    nq = length(bc.xhat)
+    nq = bc.ncomp * length(bc.xhat)
     rows = max(nq << D, partial_multipole_length(m))
     longest = max(maximum(length, f.tree.level_range), maximum(nl -> length(nl.tgt), Iterators.flatten(bc.near)))
     ncols = _box_chunk(nq, rows, longest)
@@ -677,7 +730,9 @@ end
 # through the same permutations, read through their inverses, so that both loops
 # store in order. The table of width w is w^p·(T̂ + C·log(w)·1ωᵀ) for the unit table
 # T̂ (`table_scaling`), ω the integrals of the source box's basis, which the
-# permutations leave as they are: the second term is a number per column.
+# permutations leave as they are: the second term is a number per column and
+# component. For a kernel of several components the permutations move the
+# components and carry a sign for each, and the loops go a component at a time.
 function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace) where {D,T}
     tree = bc.fmm.tree
     nt = bc.tables
@@ -695,9 +750,9 @@ function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace) where {D,
                 G = view(ws.G, 1:nq, 1:n)
                 R = view(ws.R, 1:nq, 1:n)
                 if nt.permuted
-                    _near_gather!(G, ws.F, view(nl.src, ch), nt.nodes, view(nl.perm, ch))
+                    _near_gather!(G, ws.F, view(nl.src, ch), nt.nodes, nt.sgn, view(nl.perm, ch), length(bc.ω))
                     mul!(R, nt.reps[cl], G)
-                    _near_add!(u, R, G, view(nl.tgt, ch), nt.invnodes, view(nl.perm, ch), bc.ω, α, β)
+                    _near_add!(u, R, G, view(nl.tgt, ch), nt.invnodes, nt.invsgn, view(nl.perm, ch), bc.ω, α, β)
                 else
                     _gather_columns!(G, ws.F, view(nl.src, ch))
                     mul!(R, nt.reps[cl], G)
@@ -709,46 +764,48 @@ function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace) where {D,
     return u
 end
 function _near_gather!(G::AbstractMatrix, F::AbstractMatrix, src::AbstractVector{Int}, nodes::Matrix{Int},
-                       perm::AbstractVector{Int})
-    nq = size(G, 1)
-    @inbounds for (c, i) in enumerate(src)
+                       sgn::Matrix{Int8}, perm::AbstractVector{Int}, n::Int)
+    @inbounds for b in 0:n:size(G, 1)-n, (c, i) in enumerate(src)
         p = perm[c]
-        @simd for k in 1:nq
-            G[k, c] = F[nodes[k, p], i]
+        sg = sgn[b+1, p]
+        @simd for k in b+1:b+n
+            G[k, c] = sg * F[nodes[k, p], i]
         end
     end
     return G
 end
 function _near_add!(u::AbstractMatrix, R::AbstractMatrix, G::AbstractMatrix, tgt::AbstractVector{Int}, ω::Vector, α, β)
-    nq = size(R, 1)
-    @inbounds for (c, j) in enumerate(tgt)
+    n = length(ω)
+    @inbounds for b in 0:n:size(R, 1)-n, (c, j) in enumerate(tgt)
         s = zero(eltype(G))
         if !iszero(β)
-            @simd for k in 1:nq
-                s += ω[k] * G[k, c]
+            @simd for k in 1:n
+                s += ω[k] * G[b+k, c]
             end
             s *= β
         end
-        @simd for k in 1:nq
+        @simd for k in b+1:b+n
             u[k, j] += α * (R[k, c] + s)
         end
     end
     return u
 end
 function _near_add!(u::AbstractMatrix, R::AbstractMatrix, G::AbstractMatrix, tgt::AbstractVector{Int}, invnodes::Matrix{Int},
-                    perm::AbstractVector{Int}, ω::Vector, α, β)
-    nq = size(R, 1)
-    @inbounds for (c, j) in enumerate(tgt)
+                    invsgn::Matrix{Int8}, perm::AbstractVector{Int}, ω::Vector, α, β)
+    n = length(ω)
+    @inbounds for b in 0:n:size(R, 1)-n, (c, j) in enumerate(tgt)
         p = perm[c]
         s = zero(eltype(G))
         if !iszero(β)
-            @simd for k in 1:nq
-                s += ω[k] * G[k, c]
+            a = ((invnodes[b+1, p] - 1) ÷ n) * n         # the component of the product that lands in this one
+            @simd for k in 1:n
+                s += ω[k] * G[a+k, c]
             end
             s *= β
         end
-        @simd for k in 1:nq
-            u[k, j] += α * (R[invnodes[k, p], c] + s)
+        sg = invsgn[b+1, p]
+        @simd for k in b+1:b+n
+            u[k, j] += α * (sg * (R[invnodes[k, p], c] + s))
         end
     end
     return u
@@ -758,11 +815,13 @@ end
     volume_potential!(u, bc, fv=bc.density, ws=BoxWorkspace(bc, eltype(fv)))
 
 `u[j, c]` = the volume potential at node `j` of leaf `c` (`box_nodes`) of the
-density with values `fv` at those nodes. With a workspace, allocation free.
+density with values `fv` at those nodes (for a kernel of `C` components, row
+`(a-1)·order^D + j` is component `a` at node `j`, in both). With a workspace,
+allocation free.
 """
 function volume_potential!(u::AbstractMatrix, bc::BoxCode, fv::AbstractMatrix=bc.density,
                            ws::BoxWorkspace=BoxWorkspace(bc, eltype(fv)))
-    sz = (length(bc.xhat), length(bc.leaves))
+    sz = (bc.ncomp * length(bc.xhat), length(bc.leaves))
     size(u) == sz == size(fv) || throw(DimensionMismatch("expected $(sz[1]) × $(sz[2]) densities and potentials"))
     _set_densities!(ws, bc, fv)
     upward_pass!(ws.state, bc.fmm, VolumeS2M(bc, ws))
@@ -773,11 +832,11 @@ function volume_potential!(u::AbstractMatrix, bc::BoxCode, fv::AbstractMatrix=bc
 end
 
 """
-    volume_potential(bc, fv=bc.density) -> order^D × nleaves matrix
+    volume_potential(bc, fv=bc.density) -> ncomp·order^D × nleaves matrix
 """
 function volume_potential(bc::BoxCode, fv::AbstractMatrix=bc.density)
     ws = BoxWorkspace(bc, eltype(fv))
-    u = Matrix{eltype(ws.F)}(undef, length(bc.xhat), length(bc.leaves))
+    u = Matrix{eltype(ws.F)}(undef, bc.ncomp * length(bc.xhat), length(bc.leaves))
     return volume_potential!(u, bc, fv, ws)
 end
 
@@ -788,14 +847,18 @@ end
     evaluate(bc::BoxCode, u, targets)
 
 The values at `targets` (anywhere in the box) of the piecewise polynomial with the
-nodal values `u` (`order^D × nleaves`, as `volume_potential` returns): the tensor
-Chebyshev interpolant of the leaf holding each target. For a potential this is
-accurate to the order of the leaves, not to rounding.
+nodal values `u` (as `volume_potential` returns): the tensor Chebyshev interpolant
+of the leaf holding each target, an `SVector` per target for a kernel of several
+components. For a potential this is accurate to the order of the leaves, not to
+rounding.
 """
 function evaluate!(out::AbstractVector, bc::BoxCode{D}, u::AbstractMatrix, targets) where {D}
     ts = as_svectors(Val(D), targets)
     length(out) == length(ts) || throw(DimensionMismatch("out and targets differ in length"))
-    size(u) == (length(bc.xhat), length(bc.leaves)) || throw(DimensionMismatch("u is not a field on the leaves' nodes"))
+    size(u) == (bc.ncomp * length(bc.xhat), length(bc.leaves)) ||
+        throw(DimensionMismatch("u is not a field on the leaves' nodes"))
+    (bc.ncomp == 1 ? eltype(out) <: Number : eltype(out) <: SVector{bc.ncomp}) ||
+        throw(ArgumentError("out holds $(eltype(out)) for a field of $(bc.ncomp) component(s)"))
     nodes = locate(bc.fmm.tree, ts)
     Threads.@threads :dynamic for ch in _chunks(length(ts), 4 * Threads.nthreads())
         _interpolate!(out, bc, u, ts, nodes, ch)
@@ -804,7 +867,8 @@ function evaluate!(out::AbstractVector, bc::BoxCode{D}, u::AbstractMatrix, targe
 end
 function evaluate(bc::BoxCode{D,T}, u::AbstractMatrix, targets) where {D,T}
     ts = as_svectors(Val(D), targets)
-    out = Vector{promote_type(eltype(u), T, eltype(eltype(ts)))}(undef, length(ts))
+    S = promote_type(eltype(u), T, eltype(eltype(ts)))
+    out = bc.ncomp == 1 ? Vector{S}(undef, length(ts)) : Vector{SVector{bc.ncomp,S}}(undef, length(ts))
     return evaluate!(out, bc, u, ts)
 end
 function _interpolate!(out, bc::BoxCode{D,T}, u, ts::AbstractVector{SVector{D,Tx}}, nodes, ch) where {D,T,Tx}
@@ -829,12 +893,17 @@ function _interpolate!(out, bc::BoxCode{D,T}, u, ts::AbstractVector{SVector{D,Tx
                 B[k, d] = s
             end
         end
-        c = bc.leaf_column[i]
-        acc = zero(promote_type(eltype(u), eltype(B)))
-        for (k, I) in enumerate(CartesianIndices(ntuple(_ -> q, Val(D))))
-            acc += u[k, c] * prod(ntuple(d -> B[I[d], d], Val(D)))
-        end
-        out[j] = acc
+        out[j] = _leaf_value(out, u, bc.leaf_column[i], B, q, Val(D))
     end
     return nothing
+end
+@inline _leaf_value(::AbstractVector{<:Number}, u, c, B, q, ::Val{D}) where {D} = _leaf_component(u, c, 0, B, q, Val(D))
+@inline _leaf_value(::AbstractVector{<:SVector{C}}, u, c, B, q, ::Val{D}) where {C,D} =
+    SVector(ntuple(a -> _leaf_component(u, c, (a - 1) * q^D, B, q, Val(D)), Val(C)))
+@inline function _leaf_component(u, c::Int, off::Int, B, q::Int, ::Val{D}) where {D}
+    acc = zero(promote_type(eltype(u), eltype(B)))
+    @inbounds for (k, I) in enumerate(CartesianIndices(ntuple(_ -> q, Val(D))))
+        acc += u[off+k, c] * prod(ntuple(d -> B[I[d], d], Val(D)))
+    end
+    return acc
 end

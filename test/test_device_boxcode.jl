@@ -156,3 +156,35 @@ end
     @test any(!isfinite, volume_potential!(u, dbc, bad))
     @test volume_potential!(u, dbc, bc.density) == clean
 end
+
+@testset "Stokes device box code against the host's: $name" for (name, K, f, uex, bbox, kw) in (
+        ("2D, circles", Stokeslet2D(), stokes2_f, stokes2_u, UNIT_BOX, (tol=1e-6,)),
+        ("2D, squares", Stokeslet2D(), stokes2_f, stokes2_u, UNIT_BOX, (tol=1e-9, method=SquareKernelIndependent)),
+        ("3D", Stokeslet3D(), stokes3_f, stokes3_u, UNIT_CUBE, (tol=1e-2,)))
+    bc = BoxCode(K, f; bbox=bbox, kw...)
+    @test count(bc.fmm.tree.ghost) > 0
+    u0 = volume_potential(bc)
+    dbc = DeviceBoxCode(bc)
+    @test dbc.ncomp == bc.ncomp && dbc.nq == size(u0, 1)
+    u = similar(u0)
+    @test mrd(volume_potential!(u, dbc, bc.density), u0) < 1e-13
+    @test length(dbc.fine) == length(bbox[1])
+    g = randn(rng, size(bc.density))
+    v0 = volume_potential(bc, g)
+    @test mrd(volume_potential!(u, dbc, g), v0) < 1e-13
+    # every list in several chunks
+    dch = DeviceBoxCode(bc; chunk=64, near_chunk=16)
+    @test all(length(c) > 2 for c in dch.fine_chunks)
+    @test mrd(volume_potential!(u, dch, g), v0) < 1e-13
+    volume_potential!(u, dbc, bc.density)
+    @test maximum(abs, u - nodal(uex, box_nodes(bc))) < bc.tol * bc.scale
+end
+
+@testset "Stokes device box code: single precision" begin
+    f32(x, y) = Float32.(stokes2_f(Float64(x), Float64(y)))
+    b32 = BoxCode(Stokeslet2D(Float32), f32; bbox=(SVector(0f0, 0f0), 1f0), tol=1e-4)
+    d32 = DeviceBoxCode(b32)
+    u32 = volume_potential!(similar(b32.density), d32, b32.density)
+    @test eltype(u32) == Float32
+    @test mrd(u32, volume_potential(b32)) < 1e-4
+end

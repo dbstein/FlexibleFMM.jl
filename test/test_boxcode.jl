@@ -2,10 +2,10 @@
 # adaptive trees (ghosts and fine tables included), tolerance-driven accuracy against
 # exact solutions for every method, and the generic paths (other densities on the
 # same tree, complex and dual numbers, Float32, the leaf interpolant); in two and in
-# three dimensions.
+# three dimensions, and for the Stokeslets.
 using FlexibleFMM: BoxWorkspace, VolumeS2M, default_order, method_for_tolerance, method_tolerance, near_tables, expand_table,
     _near_gather!, _near_add!, basis_integrals, _s2m_degree, _volume_s2m, l2t, local_length, operator_eltype,
-    TableRules, TableWork3, DensityRule, _potential_mass, _moments_inside!, _tensor_apply!, _boxcode, _set_densities!,
+    TableRules, TableWork3, KernelEntry, DensityRule, _potential_mass, _moments_inside!, _tensor_apply!, _boxcode, _set_densities!,
     _far!, _near!, upward_pass!, downward_pass!, chebyshev_points, chebyshev_tensor_nodes, chebyshev_vandermonde_inverse,
     nlevels, nnodes, has_children, center, width, level_width
 
@@ -81,25 +81,27 @@ end
     @test_throws ArgumentError method_tolerance(SphericalHarmonics(Laplace3D(); p=8))
 end
 
-@testset "the near field's loops: $(nameof(typeof(K)))" for (K, D, q) in ((Laplace2D(), 2, 5), (Laplace3D(), 3, 3))
-    # a product through a class is the product with the table in full, the log term with it (no box code takes
-    # that path: the tables are in full in two dimensions, and there is no logarithm in three)
+@testset "the near field's loops: $(nameof(typeof(K)))" for (K, D, q) in ((Laplace2D(), 2, 5), (Laplace3D(), 3, 3), (Stokeslet2D(), 2, 4),
+                                                                               (Stokeslet3D(), 3, 3))
+    # a product through a class is the product with the table in full, the log term of every component with it (no
+    # box code takes that path: the tables are in full in two dimensions, and there is no logarithm in three)
     rng = MersenneTwister(11)
     nt = near_tables(K, Val(D), q)
     ω = basis_integrals(Val(D), q)
     n = q^D
-    F = randn(rng, n, 3)
+    F = randn(rng, nt.ncomp * n, 3)
     α, β = 0.7, -0.3
+    logs = repeat([dot(ω, view(F, (a-1)*n+1:a*n, 2)) for a in 1:nt.ncomp]; inner=n)
     e = 0.0
     for t in findall(!=(0), nt.class)
         T = expand_table(nt, t)
-        ref = α .* (T * F[:, 2] .+ β * dot(ω, F[:, 2]))
-        G = zeros(n, 1); u = zeros(n, 2)
-        _near_gather!(G, F, [2], nt.nodes, [nt.perm[t]])
-        _near_add!(u, nt.reps[nt.class[t]] * G, G, [2], nt.invnodes, [nt.perm[t]], ω, α, β)
+        ref = α .* (T * F[:, 2] .+ β .* logs)
+        G = zeros(nt.ncomp * n, 1); u = zeros(nt.ncomp * n, 2)
+        _near_gather!(G, F, [2], nt.nodes, nt.sgn, [nt.perm[t]], n)
+        _near_add!(u, nt.reps[nt.class[t]] * G, G, [2], nt.invnodes, nt.invsgn, [nt.perm[t]], ω, α, β)
         e = max(e, maximum(abs, u[:, 2] - ref), maximum(abs, u[:, 1]))
         # the loops of the tables in full
-        v = zeros(n, 2)
+        v = zeros(nt.ncomp * n, 2)
         _near_add!(v, T * F[:, 2:2], F[:, 2:2], [1], ω, α, β)
         e = max(e, maximum(abs, v[:, 1] - ref), maximum(abs, v[:, 2]))
     end
@@ -463,4 +465,227 @@ end
     @test eltype(u32) == Float32
     X32 = box_nodes(b32)
     @test maximum(abs(u32[k] - box3_u(Float64.(X32[k])...)) for k in eachindex(u32)) < 1e-3 * b32.scale
+end
+
+# ---- the Stokeslets ----
+
+# u = ∇^⊥ψ in two dimensions and ∇ψ × e in three, ψ a sum of Gaussians a·exp(-|x - c|²/σ²), and a pressure
+# p of Gaussians b·exp(-|x - c|²/σ²): f = -Δu + ∇p, and in free space u is the volume potential of f with
+# the Stokeslet. ∇Δ of the Gaussian g is g·(x - c)·(4(D + 2)/σ⁴ - 8|x - c|²/σ⁶).
+const STOKES2_GAUSSIANS = ((P2(0.40, 0.45), 0.05, 1.0, 0.7), (P2(0.66, 0.58), 0.02, 0.5, -1.0))
+const STOKES3_GAUSSIANS = ((P3(0.40, 0.45, 0.52), 0.06, 1.0, 0.7), (P3(0.62, 0.57, 0.44), 0.035, 0.6, -1.0))
+const STOKES3_AXIS = normalize(P3(1, 2, -1))
+function stokes2_u(x, y)
+    return sum(STOKES2_GAUSSIANS) do (c, σ, a, b)
+        d = SVector(x, y) - c
+        gψ = -2a / σ^2 * exp(-dot(d, d) / σ^2) * d                # ∇ψ
+        SVector(gψ[2], -gψ[1])
+    end
+end
+function stokes2_f(x, y)
+    return sum(STOKES2_GAUSSIANS) do (c, σ, a, b)
+        d = SVector(x, y) - c
+        r2 = dot(d, d)
+        g = exp(-r2 / σ^2)
+        gΔ = a * g * (16 / σ^4 - 8r2 / σ^6) * d                   # ∇Δψ
+        -SVector(gΔ[2], -gΔ[1]) - 2b / σ^2 * g * d
+    end
+end
+function stokes3_u(x, y, z)
+    return sum(STOKES3_GAUSSIANS) do (c, σ, a, b)
+        d = SVector(x, y, z) - c
+        cross(-2a / σ^2 * exp(-dot(d, d) / σ^2) * d, STOKES3_AXIS)
+    end
+end
+function stokes3_f(x, y, z)
+    return sum(STOKES3_GAUSSIANS) do (c, σ, a, b)
+        d = SVector(x, y, z) - c
+        r2 = dot(d, d)
+        g = exp(-r2 / σ^2)
+        -cross(a * g * (20 / σ^4 - 8r2 / σ^6) * d, STOKES3_AXIS) - 2b / σ^2 * g * d
+    end
+end
+# the values of a vector field at the leaves' nodes as the box code holds them: component major
+function nodal(g, X::Matrix{SVector{D,T}}) where {D,T}
+    C = length(g(X[1]...))
+    return reshape([g(X[j, c]...)[a] for j in axes(X, 1), a in 1:C, c in axes(X, 2)], C * size(X, 1), size(X, 2))
+end
+
+@testset "the Stokes fields are solutions" begin
+    # -Δu + ∇p = f and ∇·u = 0, by automatic differentiation
+    x0 = P2(0.43, 0.41)
+    lap(F, x) = sum(ForwardDiff.derivative(t -> ForwardDiff.derivative(s -> F(x + s * e), t), 0.0) for e in (P2(1, 0), P2(0, 1)))
+    p2(x) = sum(b * exp(-dot(x - c, x - c) / σ^2) for (c, σ, a, b) in STOKES2_GAUSSIANS)
+    @test -lap(x -> stokes2_u(x...), x0) + ForwardDiff.gradient(p2, x0) ≈ stokes2_f(x0...) rtol = 1e-10
+    @test abs(tr(ForwardDiff.jacobian(x -> stokes2_u(x...), x0))) < 1e-10 * norm(ForwardDiff.jacobian(x -> stokes2_u(x...), x0))
+    y0 = P3(0.43, 0.41, 0.55)
+    lap3(F, x) = sum(ForwardDiff.derivative(t -> ForwardDiff.derivative(s -> F(x + s * e), t), 0.0) for e in (P3(1, 0, 0), P3(0, 1, 0), P3(0, 0, 1)))
+    p3(x) = sum(b * exp(-dot(x - c, x - c) / σ^2) for (c, σ, a, b) in STOKES3_GAUSSIANS)
+    @test -lap3(x -> stokes3_u(x...), y0) + ForwardDiff.gradient(p3, y0) ≈ stokes3_f(y0...) rtol = 1e-10
+    @test abs(tr(ForwardDiff.jacobian(x -> stokes3_u(x...), y0))) < 1e-10 * norm(ForwardDiff.jacobian(x -> stokes3_u(x...), y0))
+end
+
+@testset "Stokes: tolerance to method" begin
+    for (M, K) in ((KernelIndependent, Stokeslet2D()), (SquareKernelIndependent, Stokeslet2D()), (BlackBox, Stokeslet2D()),
+                   (CubeKernelIndependent{3}, Stokeslet3D())), tol in (1e-2, 1e-3, 1e-6, 1e-9, 1e-12)
+        m = method_for_tolerance(M, K, tol)
+        @test m isa M
+        @test method_tolerance(m) <= tol * (1 + 1e-9)
+    end
+    # the circles fail for the 2D Stokeslet at 16 points and are never given them
+    ns = [method_for_tolerance(KernelIndependent, Stokeslet2D(), tol).nequiv for tol in exp10.(range(-1.5, -3.5; length=41))]
+    @test 12 in ns && 20 in ns && !(16 in ns)
+    @test method_for_tolerance(SquareKernelIndependent, Stokeslet2D(), 1e-6).p == 8
+    @test method_for_tolerance(CubeKernelIndependent{3}, Stokeslet3D(), 1e-6).p == 8
+    # the Laplace calibrations are those of other kernels too
+    @test method_tolerance(KernelIndependent(Laplace2D(); nequiv=28)) == method_tolerance(KernelIndependent(Yukawa2D(1.0); nequiv=28))
+end
+
+@testset "2D Stokes: a tolerance in, that accuracy out: $(nameof(M))" for M in (KernelIndependent, SquareKernelIndependent, BlackBox)
+    K = Stokeslet2D()
+    scales = Float64[]
+    for tol in (1e-3, 1e-6, 1e-9)
+        bc = BoxCode(K, stokes2_f; bbox=UNIT_BOX, tol=tol, method=M)
+        @test bc.ncomp == 2 && bc.order == default_order(tol) && bc.fmm.method isa M && bc.unresolved == 0
+        push!(scales, bc.scale)
+        X = box_nodes(bc)
+        u = volume_potential(bc)
+        @test size(u) == (2 * bc.order^2, length(bc.leaves))
+        @test bc.density == nodal(stokes2_f, X)
+        @test maximum(abs, u - nodal(stokes2_u, X)) < tol * bc.scale
+    end
+    @test scales[1] ≈ scales[3] rtol = 0.15
+end
+
+@testset "2D Stokes: a polynomial density on an adaptive tree is integrated exactly" begin
+    # as for the Laplace kernel: the reference is the root box integrated directly, entry by entry of the kernel
+    K = Stokeslet2D()
+    q = 8
+    m = SquareKernelIndependent(K; p=16)
+    tree = Tree(forced_rule(P2(0.3141, 0.6535), 8), P2(0, 0), 1.0)
+    g(t) = 2t - 1
+    f(x, y) = P2((0.3 - 0.2g(x) + 0.5g(x)^3) * (1 + 0.7g(y)^(q - 1)), g(x)^(q - 1) * g(y)^2 - 0.4g(x) * g(y))
+    leaves = findall(tree.leaf)
+    X = [center(tree, i) + width(tree, tree.level[i]) / 2 * z for z in chebyshev_tensor_nodes(Val(2), q), i in leaves]
+    bc = _boxcode(m, tree, q, nodal(f, X), 1e-12, 1.0, 0)
+    @test bc.L2T[6] == l2t_by_unit_vectors(m, bc.fmm.ops[6], bc.xhat, width(tree, 6))
+    @test bc.ncomp == 2 && box_nodes(bc) == X
+    u = volume_potential(bc)
+    r = TableRules(q)
+    xh = chebyshev_points(q)
+    Cf = [r.VI * [f(0.5 + 0.5 * xh[a], 0.5 + 0.5 * xh[b])[k] for a in 1:q, b in 1:q] * transpose(r.VI) for k in 1:2]
+    M = zeros(q, q)
+    err = 0.0; umax = 0.0
+    for c in 1:max(1, length(leaves) ÷ 40):length(leaves), j in 1:5:q^2, a in 1:2
+        ref = 0.0
+        for b in 1:2
+            _moments_inside!(M, KernelEntry(K, a, b), a == b ? log_scaling(K) : 0.0, X[j, c], P2(0.5, 0.5), 1.0, r, zeros(q), zeros(q))
+            ref += dot(M, Cf[b])
+        end
+        err = max(err, abs(u[(a-1)*q^2+j, c] - ref)); umax = max(umax, abs(ref))
+    end
+    @test err < 5 * method_tolerance(m) * umax
+    # the ghosts carry both components of the polynomial
+    ws = BoxWorkspace(bc)
+    _set_densities!(ws, bc, bc.density)
+    gi = findfirst(tree.ghost)
+    xg = [center(tree, gi) + width(tree, tree.level[gi]) / 2 * z for z in bc.xhat]
+    @test ws.F[:, gi] ≈ vcat([f(z...)[1] for z in xg], [f(z...)[2] for z in xg]) rtol = 1e-12
+end
+
+@testset "2D Stokes: other densities, the interpolant, single precision" begin
+    K = Stokeslet2D()
+    tol = 1e-6
+    bc = BoxCode(K, stokes2_f; bbox=UNIT_BOX, tol=tol)
+    X = box_nodes(bc)
+    u = volume_potential(bc)
+    ws = BoxWorkspace(bc)
+    u2 = similar(u)
+    volume_potential!(u2, bc, bc.density, ws)
+    @test u2 == u
+    g = nodal((x, y) -> P2(sin(7x) * exp(y), cos(3y) + x), X)
+    ug = volume_potential(bc, g)
+    @test volume_potential(bc, 2 .* bc.density .- 3 .* g) ≈ 2 .* u .- 3 .* ug rtol = 1e-11
+    uc = volume_potential(bc, complex.(bc.density, g))
+    @test real.(uc) ≈ u rtol = 1e-12
+    @test imag.(uc) ≈ ug rtol = 1e-12
+    d = ForwardDiff.Dual{Nothing}
+    ud = volume_potential(bc, d.(bc.density, g))
+    @test ForwardDiff.value.(ud) ≈ u rtol = 1e-12
+    @test ForwardDiff.partials.(ud, 1) ≈ ug rtol = 1e-12
+    a = boxcode_stage_allocations(bc, ws, u2, bc.density)
+    a = boxcode_stage_allocations(bc, ws, u2, bc.density)
+    @test all(==(0), a)
+    # a force in one direction moves the fluid in both: the components are coupled
+    g1 = copy(g); g1[end÷2+1:end, :] .= 0
+    @test maximum(abs, volume_potential(bc, g1)[end÷2+1:end, :]) > 1e-3 * maximum(abs, ug)
+    # the leaf interpolant: a vector per target
+    n = bc.order^2
+    v = evaluate(bc, u, vec(X))
+    @test v isa Vector{P2}
+    @test first.(v) ≈ vec(u[1:n, :]) rtol = 1e-12
+    @test last.(v) ≈ vec(u[n+1:end, :]) rtol = 1e-12
+    rng = MersenneTwister(5)
+    ts = vcat(uniform_points(rng, 2000), [P2(0.66, 0.58) + 0.02 * P2(randn(rng), randn(rng)) for _ in 1:500])
+    w = evaluate(bc, u, ts)
+    @test maximum(norm(w[j] - stokes2_u(ts[j]...)) for j in eachindex(ts)) < 10 * tol * bc.scale
+    @test_throws ArgumentError evaluate!(zeros(length(ts)), bc, u, ts)
+    @test_throws DimensionMismatch volume_potential(bc, g[1:n, :])
+    # the density has the kernel's components
+    @test_throws ArgumentError BoxCode(K, (x, y) -> 1.0; bbox=UNIT_BOX, tol=1e-3)
+    @test_throws ArgumentError BoxCode(K, (x, y) -> P3(x, y, 0); bbox=UNIT_BOX, tol=1e-3)
+    # a tuple is a density too
+    bt = BoxCode(K, (x, y) -> Tuple(stokes2_f(x, y)); bbox=UNIT_BOX, tol=tol)
+    @test bt.density == bc.density
+    # single precision
+    K32 = Stokeslet2D(Float32)
+    f32(x, y) = Float32.(stokes2_f(Float64(x), Float64(y)))
+    b32 = BoxCode(K32, f32; bbox=(SVector(0f0, 0f0), 1f0), tol=1e-4)
+    u32 = volume_potential(b32)
+    @test eltype(u32) == Float32 && b32.scale isa Float32
+    @test maximum(abs, u32 - nodal(stokes2_u, [Float64.(x) for x in box_nodes(b32)])) < 1e-4 * b32.scale
+end
+
+@testset "3D Stokes: a tolerance in, that accuracy out" begin
+    K = Stokeslet3D()
+    tol = 1e-2
+    bc = BoxCode(K, stokes3_f; bbox=UNIT_CUBE, tol=tol, threaded=true)
+    @test bc.ncomp == 3 && bc.order == 6 && bc.fmm.method isa CubeKernelIndependent{3} && bc.fmm.method.p == 4
+    @test bc.wpow == 2 && bc.clog == 0
+    # the S2M of the last level is that of level 3 scaled; the L2T is the method's `l2t` of the unit vectors
+    let m = bc.fmm.method, tree = bc.fmm.tree, l = nlevels(tree)
+        @test _s2m_degree(m) == -1 && l > 3
+        @test bc.S2M[l] ≈ _volume_s2m(m, bc.fmm.ops[l], 6, width(tree, l), Val(3)) rtol = 1e-13
+        @test bc.L2T[l] == l2t_by_unit_vectors(m, bc.fmm.ops[l], bc.xhat, width(tree, l))
+    end
+    X = box_nodes(bc)
+    u = volume_potential(bc)
+    @test size(u) == (3 * 6^3, length(bc.leaves))
+    @test bc.density == nodal(stokes3_f, X)
+    ue = nodal(stokes3_u, X)
+    @test maximum(abs, u - ue) < tol * bc.scale
+    # the scale is of the size of u
+    @test 0.2 < bc.scale / maximum(abs, ue) < 5
+    # other densities: linear, complex, dual; no allocations
+    g = nodal((x, y, z) -> P3(sin(7x) * exp(y), cos(3y) + z, x * z), X)
+    ug = volume_potential(bc, g)
+    uc = volume_potential(bc, complex.(bc.density, g))
+    @test real.(uc) ≈ u rtol = 1e-12
+    @test imag.(uc) ≈ ug rtol = 1e-12
+    ws = BoxWorkspace(bc)
+    u2 = similar(u)
+    a = boxcode_stage_allocations(bc, ws, u2, bc.density)
+    a = boxcode_stage_allocations(bc, ws, u2, bc.density)
+    @test all(==(0), a)
+    # the leaf interpolant
+    rng = MersenneTwister(5)
+    ts = vcat(uniform_points3(rng, 1000), [P3(0.62, 0.57, 0.44) + 0.03 * randn(rng, P3) for _ in 1:300])
+    w = evaluate(bc, u, ts)
+    @test w isa Vector{P3}
+    @test maximum(norm(w[j] - stokes3_u(ts[j]...)) for j in eachindex(ts)) < 10 * tol * bc.scale
+    # a method instance at a tighter tolerance, on a low order
+    m = CubeKernelIndependent{3}(K; p=6)
+    b6 = BoxCode(m, stokes3_f; bbox=UNIT_CUBE, tol=1e-3, order=4, threaded=true)
+    u6 = volume_potential(b6)
+    @test maximum(abs, u6 - nodal(stokes3_u, box_nodes(b6))) < 1e-3 * b6.scale
 end

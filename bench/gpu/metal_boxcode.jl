@@ -1,6 +1,6 @@
 # The box code on Apple Silicon through Metal.jl in Float32 (`DeviceBoxCode`) against
 # the threaded host box code: uniform trees and an adaptive one in two dimensions,
-# adaptive trees in three, the error against an exact solution, and the
+# adaptive trees in three, the Stokeslets of both, the error against an exact solution, and the
 # recovery from a non-finite density (Metal's matrix multiply reads its output at
 # β = 0; the suite's CPU backend cannot show it).
 #     julia --project=bench/gpu -t auto bench/gpu/metal_boxcode.jl
@@ -33,6 +33,24 @@ const many = let rng = MersenneTwister(1)
     Gaussians([(SVector(0.2 + 0.6rand(rng), 0.2 + 0.6rand(rng)), 0.002 * 15^rand(rng), randn(rng)) for _ in 1:400])
 end
 const two3 = Gaussians([(SVector(0.40, 0.45, 0.52), 0.06, 1.0), (SVector(0.62, 0.57, 0.44), 0.03, 0.7)])
+# a Stokes flow: u = ∇^⊥ψ in two dimensions and ∇ψ × e in three, ψ = Σ a·exp(-|x - c|²/σ²), with the pressure
+# p = Σ b·exp(-|x - c|²/σ²): f = -Δu + ∇p, and u is the potential of f with the Stokeslet
+struct Flow{V}
+    g::V
+end
+rot(v::SVector{2}) = SVector(v[2], -v[1])
+rot(v::SVector{3}) = cross(v, normalize(SVector(1.0, 2.0, -1.0)))
+function (m::Flow)(x::Vararg{Real,D}) where {D}
+    return Float32.(sum(m.g) do (c, σ, a, b)
+        d = SVector(x) .- c
+        r2 = dot(d, d)
+        g = exp(-r2 / σ^2)
+        -rot(a * g * (4 * (D + 2) / σ^4 - 8 * r2 / σ^6) * d) - 2b / σ^2 * g * d
+    end)
+end
+potential(m::Flow, x) = sum(rot(-2a / σ^2 * exp(-sum(abs2, x - c) / σ^2) * (x - c)) for (c, σ, a, b) in m.g)
+const flow2 = Flow([(SVector(0.40, 0.45), 0.05, 1.0, 0.7), (SVector(0.66, 0.58), 0.02, 0.5, -1.0)])
+const flow3 = Flow([(SVector(0.40, 0.45, 0.52), 0.06, 1.0, 0.7), (SVector(0.62, 0.57, 0.44), 0.035, 0.6, -1.0)])
 # the exact potential at the nodes, as the box code holds a field: component major
 function nodal(f, X)
     v = [potential(f, Float64.(x)) for x in X]
@@ -92,6 +110,15 @@ run(Laplace3D(Float32), two3, bbox3; tol=1f-2)                                  
 for (tol, order, p) in ((1f-2, 4, 4), (1f-3, 4, 4), (1f-4, 6, 6), (1f-4, 8, 6), (1f-4, 12, 6))
     run(CubeKernelIndependent{3}(Laplace3D(Float32); p=p), two3, bbox3; tol=tol, order=order)
 end
+println("Stokeslets, a flow of two Gaussian stream functions; N counts the components:")
+run(Stokeslet2D(Float32), flow2, bbox; method=SquareKernelIndependent)                      # compilation
+run(Stokeslet2D(Float32), flow2, bbox; method=SquareKernelIndependent, order=8, min_level=8, max_level=8)
+run(Stokeslet2D(Float32), flow2, bbox; method=SquareKernelIndependent, order=8, min_level=9, max_level=9)
+run(Stokeslet2D(Float32), flow2, bbox; method=SquareKernelIndependent)
+run(Stokeslet2D(Float32), flow2, bbox)
+run(Stokeslet3D(Float32), flow3, bbox3; tol=1f-2)
+run(Stokeslet3D(Float32), flow3, bbox3; tol=1f-3)
+run(Stokeslet3D(Float32), flow3, bbox3; order=8)
 println("a non-finite density, then a clean one:")
 bc, dbc, fv, u = run(K2, two, bbox; order=8, method=SquareKernelIndependent, min_level=4)
 clean = Array(u)

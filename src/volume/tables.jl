@@ -48,6 +48,14 @@
 # for the source box of centre c. So one table per class of centres is built
 # (`NearTables`), and of a table only the rows of one target per orbit of the
 # stabiliser of its centre.
+#
+# A matrix-valued kernel (the Stokeslet; C components) has the table
+#   T[(a-1)n + i, (b-1)n + j] = ∫_S K_ab(y, x_i) ℓ_j(y) dy,   n = q^D,
+# component major, each block the table of the scalar kernel K_ab (`KernelEntry`):
+# its entries have the scaling law of the kernel, the logarithm on the diagonal
+# ones. With K(g·s, g·t) = g·K(s, t)·gᵀ the permutation acts on the components too,
+# with the signs of g: Π_g takes (g.perm[a], i) to (a, π_g(i)) with the sign
+# g.sign[a], and T_{g·c}[Π(I), Π(J)] = s(I)·s(J)·T_c[I, J].
 
 struct TableRules
     q::Int
@@ -127,7 +135,7 @@ function _moments_inside!(M::Matrix{Float64}, K, clog::Float64, x::SVector{2,Flo
                     v = va + (vb - va) * r.glv[1][iv]
                     jac = h1 * h2 * (vb - va) * r.glv[2][iv]
                     d = tri == 1 ? SVector(sx * h1, sy * v * h2) : SVector(sx * v * h1, sy * h2)
-                    Kd = Float64(K(z, d))
+                    Kd = Float64(K(d, z))
                     for iu in eachindex(r.glu[1])
                         u = r.glu[1][iu]
                         _moment_add!(M, jac * r.glu[2][iu] * u * Kd, x + u * d, c, s, t1, t2)
@@ -274,7 +282,7 @@ function _moments_inside!(M::Array{Float64,3}, K, x::SVector{3,Float64}, c::SVec
         for iw in eachindex(gv), iv in eachindex(gv)
             v, w = gv[iv], gv[iw]
             d = ρ * (ax == 1 ? SVector(s1, s2 * v, s3 * w) : ax == 2 ? SVector(s1 * v, s2, s3 * w) : SVector(s1 * v, s2 * w, s3))
-            jac = ρ^3 * wv[iv] * wv[iw] * Float64(K(z, d))          # K(x + u·d, x) = K(0, d)/u
+            jac = ρ^3 * wv[iv] * wv[iw] * Float64(K(d, z))          # K(x + u·d, x) = K(d, 0)/u
             for iu in eachindex(gu)
                 u = gu[iu]
                 _moment_add!(M, jac * wu[iu] * u, x + u * d, c, s, t1, t2, t3)
@@ -293,38 +301,62 @@ function _moments_inside!(M::Array{Float64,3}, K, x::SVector{3,Float64}, c::SVec
     return _moments_boxes!(M, K, x, c, ws, r, wk)
 end
 
+# one entry of a matrix-valued kernel, as a scalar kernel
+struct KernelEntry{K}
+    kernel::K
+    a::Int
+    b::Int
+end
+@inline (e::KernelEntry)(s, t) = e.kernel(s, t)[e.a, e.b]
+
 """
-    near_table(K, clog, rules, c, ws[, stab]) -> q^D × q^D Matrix{Float64}
+    near_table(K, clog, rules, c, ws[, stab, sgn]) -> C·q^D × C·q^D Matrix{Float64}
 
 `T[i, j] = ∫_S K(y, x_i) ℓ_j(y) dy` for the source box `S` (centre `c`, width `ws`,
 relative to the unit target box at the origin) and the target box's nodes; the
-source box is the target box itself or does not contain any of its nodes. `stab`
-(`q^D × n`) holds node permutations under which the table is invariant,
-`T[stab[i, g], stab[j, g]] = T[i, j]`: the rows of one target per orbit are computed
-and the others copied. `clog` is not used in three dimensions.
+source box is the target box itself or does not contain any of its nodes. For a
+kernel with `C` components, component major (see the file header). `stab` and `sgn`
+(`C·q^D × n`) hold signed permutations of the rows under which the table is
+invariant, `T[stab[I, g], stab[J, g]] = sgn[I, g]·sgn[J, g]·T[I, J]`: the rows of one
+target node per orbit are computed and the others copied. `clog` is not used in
+three dimensions.
 """
 function near_table(K, clog::Float64, r::TableRules, c::SVector{D,Float64}, ws::Float64,
-                    stab::AbstractMatrix{Int}=reshape(collect(1:r.q^D), :, 1)) where {D}
+                    stab::AbstractMatrix{Int}=reshape(collect(1:ncomp(K, Val(D))*r.q^D), :, 1),
+                    sgn::AbstractMatrix{Int8}=ones(Int8, size(stab))) where {D}
     q = r.q
     n = q^D
-    size(stab, 1) == n || throw(DimensionMismatch("the node permutations are not of order $q"))
+    C = ncomp(K, Val(D))
+    size(stab, 1) == C * n == size(sgn, 1) || throw(DimensionMismatch("the permutations are not of $C components of order $q"))
     xs = chebyshev_tensor_nodes(Val(D), q) ./ 2
-    T = Matrix{Float64}(undef, n, n)
+    T = Matrix{Float64}(undef, C * n, C * n)
     rows = Int[]
     seen = falses(n)
     for i in 1:n
         seen[i] && continue
         push!(rows, i)
         for g in axes(stab, 2)
-            seen[stab[i, g]] = true
+            seen[(stab[i, g]-1)%n+1] = true              # the node of a row is the same for every component
         end
     end
-    Threads.@threads :dynamic for ch in _chunks(length(rows), 4 * Threads.nthreads())
-        _table_rows!(T, K, clog, r, c, ws, xs, view(rows, ch))
+    B = Matrix{Float64}(undef, n, n)
+    for b in 1:C, a in 1:C
+        Kab = C == 1 ? K : KernelEntry(K, a, b)
+        cab = a == b ? clog : 0.0
+        Threads.@threads :dynamic for ch in _chunks(length(rows), 4 * Threads.nthreads())
+            _table_rows!(B, Kab, cab, r, c, ws, xs, view(rows, ch))
+        end
+        for i in rows
+            T[(a-1)*n+i, (b-1)*n+1:b*n] = view(B, i, :)
+        end
     end
     for i in rows, g in axes(stab, 2)
         p = view(stab, :, g)
-        p[i] == i || (T[p[i], p] = T[i, :])
+        (p[i] - 1) % n + 1 == i && continue
+        for a in 1:C
+            I = (a - 1) * n + i
+            T[p[I], p] = sgn[I, g] .* view(sgn, :, g) .* view(T, I, :)
+        end
     end
     return T
 end
@@ -382,6 +414,25 @@ function node_permutations(::Val{D}, q::Int, G::Vector{SignedPermutation{D}}) wh
     end
     return P
 end
+"""
+    row_permutations(Val(D), q, G, C) -> (rows, sgn), C·q^D × length(G)
+
+`Π_g` of the file header for `C` components (1, or `D` for a kernel that maps
+vectors to vectors): `rows[I, g]` and its sign `sgn[I, g]`.
+"""
+function row_permutations(::Val{D}, q::Int, G::Vector{SignedPermutation{D}}, C::Int) where {D}
+    C == 1 || C == D || throw(ArgumentError("a kernel of $C components in $D dimensions"))
+    P = node_permutations(Val(D), q, G)
+    n = q^D
+    rows = Matrix{Int}(undef, C * n, length(G))
+    sgn = ones(Int8, C * n, length(G))
+    for (gi, g) in enumerate(G), a in 1:C, i in 1:n
+        ap = C == 1 ? 1 : g.perm[a]
+        rows[(ap-1)*n+i, gi] = (a - 1) * n + P[i, gi]
+        C == 1 || (sgn[(ap-1)*n+i, gi] = g.sign[a])
+    end
+    return rows, sgn
+end
 
 """
     NearTables
@@ -389,33 +440,41 @@ end
 The near-field tables of the unit target box by class. Table `t` is that of the
 source at colleague slot `k` (`t = k`, the box itself included) or of child `j` of
 the colleague at slot `k` (`t = 3^D + (j-1)·3^D + k`; none for the box's own slot,
-`class[t] = 0`). With `π = nodes[:, perm[t]]`, `table[π[i], π[j]] =
-reps[class[t]][i, j]` (`expand_table`): in an application the source's density is
-gathered through `π` and the product added through `π` (read through its inverse,
-`invnodes`). For a kernel that is not `covariant` every table is its own class, as
-after `expand_tables`: every `π` is then the identity (`permuted` is false).
+`class[t] = 0`). With `π = nodes[:, perm[t]]` and its signs `s = sgn[:, perm[t]]`
+(all 1 for a scalar kernel), `table[π[i], π[j]] = s[i]·s[j]·reps[class[t]][i, j]`
+(`expand_table`): in an application the source's density is gathered through `π`
+with the signs and the product added through `π` with the signs (read through its
+inverse, `invnodes` and `invsgn`). For a kernel that is not `covariant` every table
+is its own class, as after `expand_tables`: every `π` is then the identity
+(`permuted` is false).
 """
 struct NearTables{T}
     q::Int
+    ncomp::Int
     reps::Vector{Matrix{T}}
     fine::Vector{Bool}            # per class: a source of half the width
     class::Vector{Int}            # per table
     perm::Vector{Int}             # per table: a column of `nodes`
-    nodes::Matrix{Int}            # q^D × |G|
+    nodes::Matrix{Int}            # ncomp·q^D × |G|
+    sgn::Matrix{Int8}
     invnodes::Matrix{Int}         # invnodes[nodes[i, g], g] = i
+    invsgn::Matrix{Int8}          # invsgn[nodes[i, g], g] = sgn[i, g]
     permuted::Bool                # some table is not its class's representative
 end
 NearTables{T}(nt::NearTables{T}) where {T} = nt
 NearTables{T}(nt::NearTables) where {T} =
-    NearTables{T}(nt.q, [Matrix{T}(A) for A in nt.reps], nt.fine, nt.class, nt.perm, nt.nodes, nt.invnodes,
-                  nt.permuted)
+    NearTables{T}(nt.q, nt.ncomp, [Matrix{T}(A) for A in nt.reps], nt.fine, nt.class, nt.perm, nt.nodes, nt.sgn,
+                  nt.invnodes, nt.invsgn, nt.permuted)
 
 # The scaling law of the tables: that of width w is w^p·(T̂ + C·log(w)·1ωᵀ) for the
 # unit table T̂, with (p, C) = (D, log_scaling) for a kernel with K(λs, λt) = K(s, t)
 # + C·log λ and (D + a, 0) for a kernel homogeneous of degree a. The tables are built
-# for the first in two dimensions and for a = -1 in three.
+# for the first in two dimensions and for a = -1 in three. (For a matrix-valued
+# kernel 1ωᵀ acts within each component.)
 function table_scaling(K, ::Val{D}) where {D}
-    ncomp(K, Val(D)) == 1 || throw(ArgumentError("the box code's tables are built for scalar kernels"))
+    C = ncomp(K, Val(D))
+    (C == 1 || kernel_eltype(K, SVector{D,Float64}, SVector{D,Float64}) <: SMatrix{D,D}) ||
+        throw(ArgumentError("the box code's tables are built for scalar kernels and for D × D ones"))
     if D == 2
         clog = log_scaling(K)
         clog === nothing && throw(ArgumentError("the 2D box code needs a kernel with a scaling law (`log_scaling`)"))
@@ -430,15 +489,17 @@ end
 """
     near_tables(K, Val(D), q) -> NearTables
 
-The tables of the unit target box for a scalar kernel with a scaling law: in two
-dimensions `log_scaling`, in three `homogeneity(K) == -1`. With the symmetry
-classes 3 + 5 tables of the 9 + 32 are built in 2D and 4 + 9 of the 27 + 208 in 3D.
+The tables of the unit target box for a scalar or `D × D` kernel with a scaling
+law: in two dimensions `log_scaling`, in three `homogeneity(K) == -1`. With the
+symmetry classes 3 + 5 tables of the 9 + 32 are built in 2D and 4 + 9 of the
+27 + 208 in 3D.
 """
 function near_tables(K, ::Val{D}, q::Int) where {D}
     _, clog = table_scaling(K, Val(D))
     r = TableRules(q, Val(D))
     G = hyperoctahedral_group(Val(D))
-    nodes = node_permutations(Val(D), q, G)
+    C = ncomp(K, Val(D))
+    nodes, sgn = row_permutations(Val(D), q, G, C)
     id = findfirst(g -> g.perm == SVector{D,Int}(1:D) && all(==(1), g.sign), G)
     cols = colleague_offsets(Val(D))
     chs = child_offsets(Val(D))
@@ -461,13 +522,15 @@ function near_tables(K, ::Val{D}, q::Int) where {D}
     end
     reps = map(keys) do (fine, c4)
         stab = sym ? [g for g in eachindex(G) if G[g](c4) == c4] : [id]
-        near_table(K, clog, r, SVector{D,Float64}(c4) ./ 4, fine ? 0.5 : 1.0, nodes[:, stab])
+        near_table(K, clog, r, SVector{D,Float64}(c4) ./ 4, fine ? 0.5 : 1.0, nodes[:, stab], sgn[:, stab])
     end
     invnodes = similar(nodes)
+    invsgn = similar(sgn)
     for g in axes(nodes, 2)
-        invnodes[view(nodes, :, g), g] = 1:q^D
+        invnodes[view(nodes, :, g), g] = 1:C*q^D
+        invsgn[view(nodes, :, g), g] = view(sgn, :, g)
     end
-    return NearTables{Float64}(q, reps, first.(keys), class, perm, nodes, invnodes, sym)
+    return NearTables{Float64}(q, C, reps, first.(keys), class, perm, nodes, sgn, invnodes, invsgn, sym)
 end
 
 """
@@ -478,8 +541,9 @@ Table `t` in full, from its class representative.
 function expand_table(nt::NearTables, t::Int)
     nt.class[t] == 0 && throw(ArgumentError("no table $t"))
     π = view(nt.nodes, :, nt.perm[t])
+    s = view(nt.sgn, :, nt.perm[t])
     T = similar(nt.reps[nt.class[t]])
-    T[π, π] = nt.reps[nt.class[t]]
+    T[π, π] = nt.reps[nt.class[t]] .* s .* transpose(s)
     return T
 end
 
@@ -493,9 +557,9 @@ function expand_tables(nt::NearTables{T}) where {T}
     ts = findall(!=(0), nt.class)
     class = zeros(Int, length(nt.class))
     class[ts] = 1:length(ts)
-    id = findfirst(g -> view(nt.nodes, :, g) == axes(nt.nodes, 1), axes(nt.nodes, 2))
-    return NearTables{T}(nt.q, [expand_table(nt, t) for t in ts], [nt.fine[nt.class[t]] for t in ts], class,
-                         fill(id, length(class)), nt.nodes, nt.invnodes, false)
+    id = findfirst(g -> view(nt.nodes, :, g) == axes(nt.nodes, 1) && all(==(1), view(nt.sgn, :, g)), axes(nt.nodes, 2))
+    return NearTables{T}(nt.q, nt.ncomp, [expand_table(nt, t) for t in ts], [nt.fine[nt.class[t]] for t in ts], class,
+                         fill(id, length(class)), nt.nodes, nt.sgn, nt.invnodes, nt.invsgn, false)
 end
 
 """
