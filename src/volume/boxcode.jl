@@ -721,7 +721,7 @@ function BoxWorkspace(bc::BoxCode{D,T}, ::Type{Tf}=eltype(bc.density)) where {D,
     state = FMMState(f, S, T, (Tf,))
     nv = bc.ncomp * length(bc.xhat)
     nq = bc.degree === nothing ? nv : size(bc.A, 1)          # the rows of a box's data
-    rows = max(nq << D, partial_multipole_length(m))
+    rows = max(nq << D, multipole_length(m))     # S2M writes multipoles (`_fold_s2m`)
     longest = max(maximum(length, f.tree.level_range), maximum(nl -> length(nl.tgt), Iterators.flatten(bc.near)))
     ncols = _box_chunk(nq, rows, longest)
     U = bc.degree === nothing ? Matrix{S}(undef, 0, 0) : Matrix{S}(undef, nq, length(bc.leaves))

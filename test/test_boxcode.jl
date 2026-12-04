@@ -627,6 +627,16 @@ end
     @test scales[1] ≈ scales[3] rtol = 0.15
 end
 
+@testset "2D Stokes: a multipole longer than a parent's children's data" begin
+    # S2M writes the multipoles: 2·64 + 1 rows (the point source's) against the 4·2·4² of
+    # a parent's children's data at order 4; the workspace must hold the longer
+    m = KernelIndependent(Stokeslet2D(); nequiv=64)
+    @test FlexibleFMM.multipole_length(m) > 4 * 2 * 4^2
+    bc = BoxCode(m, stokes2_f; bbox=UNIT_BOX, tol=1e-5, order=4)
+    u = volume_potential(bc)
+    @test maximum(abs, u - nodal(stokes2_u, box_nodes(bc))) < 1e-5 * bc.scale
+end
+
 @testset "2D Stokes: a polynomial density on an adaptive tree is integrated exactly" begin
     # as for the Laplace kernel: the reference is the root box integrated directly, entry by entry of the kernel
     K = Stokeslet2D()
