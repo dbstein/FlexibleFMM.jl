@@ -156,12 +156,12 @@ Each was made without a discussion beforehand and can be reversed on its own.
    a relative error of `4e5` where 12, 14, 18 and 20 points behave. The box code
    avoids it (choice 9). Cause not found.
 
-3. **Metal differs from the host by `1e-5` of `scale` at orders 8 and 12 in
-   3D**, where KernelAbstractions' CPU backend in Float32 differs by `1e-6`. It
-   is not the row length of the stacked product: on random matrices of those
-   shapes Metal's product rounds within three times the CPU's. It is inside the
-   tolerance Metal allows (`6e-5`), and it means a high order buys speed and not
-   accuracy there. Cause not isolated.
+3. **Metal differed from the host by `1e-5` of `scale` at orders 8 and 12 in
+   3D.** Resolved: Metal's GEMM sums its inner dimension in Float32 one term after
+   the other, and the stacked near-field GEMM's is `27·q³`. The earlier check
+   used signed random matrices, where the growth hides; on positive ones it is
+   plain (`docs/boxcode.md`, the device's near field). The products are now
+   batched by slot, and Metal agrees with the host to its rounding.
 
 4. **The 3D rows of the tolerance map rest on one tree and one density each.**
    The delivered errors of the tables are 0.024 to 0.48 of `tol·scale`, so there

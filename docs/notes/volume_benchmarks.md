@@ -178,7 +178,8 @@ and against PVFMM's CPU times in Float64 at the same error:
 
 The device is 4 to 5 times faster than PVFMM down to 1e-4 and 1.5 times near 1e-5,
 where single precision ends it: at order 10, `tol = 1e-3`, the device's error is
-2.1e-5 and the host's 5.5e-6. PVFMM was not built in single precision. One
+2.1e-5 and the host's 5.5e-6. The device's excess was Metal's GEMM, since fixed
+(`docs/boxcode.md`, the device's near field); these rows were not remeasured. PVFMM was not built in single precision. One
 anomaly to look at: `1e-3:8:6` took 0.35 s on the device, more than `1e-4:8:6`
 (0.33 s) with 35% fewer leaves.
 

@@ -562,18 +562,29 @@ stage of it is a gather, a GEMM and a scatter:
 | densities | the leaves' into their nodes' columns; the ghosts' by one GEMM with the prolongation, the ghosted leaves of all levels together |
 | upward | per level, multipoles = S2M · densities of the childless nodes, then the device plan's own M2M, translations and L2L |
 | far | per level, L2T · the leaves' partial locals |
-| near, same level | the leaves of all levels through one matrix `[T̂₁ … T̂₉; ω … ω]`, `(q^D + 1) × 3^D·q^D`, in chunks of leaves: the colleagues' densities gathered into a column (zero where a colleague is missing or refined), one GEMM, and the result added to the leaf's column times its `w²`, the last row times `C·log w` |
-| near, refined colleagues | per class of colleague slots (an edge and a corner in 2D; a face, an edge and a corner in 3D), the pairs (leaf, refined colleague) through `[T̂ₖ₁ … T̂ₖ,2^D; ω/2^D …]` of the class's slot `k`: the children's densities gathered through the pair's permutation, one GEMM, and a kernel over the targets' entries that sums the target's pairs through the inverse permutations |
+| near, same level | the leaves of all levels through the tables `[T̂ₖ; ω]`, `(q^D + 1) × q^D`, one per colleague slot `k`, in chunks of leaves: the colleagues' densities gathered, a slot to a slice (zero where a colleague is missing or refined), one batched GEMM of the `3^D` products, and their sum added to the leaf's column times its `w²`, the last row times `C·log w` |
+| near, refined colleagues | per class of colleague slots (an edge and a corner in 2D; a face, an edge and a corner in 3D), the pairs (leaf, refined colleague) through `[T̂ₖⱼ; ω/2^D]` of the class's slot `k`, one per child `j`: the children's densities gathered through the pair's permutation, one batched GEMM, and a kernel over the targets' entries that sums the children's products and the target's pairs through the inverse permutations |
 
-The scaling law is what lets one stacked matrix serve every level: the width enters
+The scaling law is what lets one set of tables serve every level: the width enters
 as two numbers per leaf in the last kernel. A leaf occurs once in the same-level
 list. In a class of slots it occurs once per refined colleague of the class, so
 there the addition is owned by the target: a work-item is an entry of `u` and
 reads the columns of its leaf's pairs, which are contiguous, and a chunk holds
 whole targets. The host code's lists per level and class (8, or 13 in 3D) would
-be as many GEMMs per level here; the stack is one per 4·10⁶ gathered values. In 3D
-the stacks are `27·q⁶` and `3·8·q⁶` numbers, expanded from the classes at build
+be as many GEMMs per level here; the batch is one per 4·10⁶ gathered values. In 3D
+the tables are `27·q⁶` and `3·8·q⁶` numbers, expanded from the classes at build
 time (53 MB together at order 8 in Float32, 0.6 GB at order 12).
+
+The products are batched, one per slot or child, rather than one GEMM over the
+slots stacked side by side (`[T̂₁ … T̂₉; ω … ω]`, the first version): Metal's GEMM
+sums its inner dimension in Float32 one term after the other, and the stack's is
+`3^D·q^D`, 46,656 at order 12 in 3D. On positive data its error grows with that
+dimension, `3.4e-6` of `|A|·|B|` at 2,304 to `1.6e-5` at 46,656, where the CPU stays
+at `6e-7` and the same product as 27 sums of a slot each is at `6e-7`; on signed
+random data it hides (`3e-7` at every size), which is how a first look missed it
+(`bench/gpu/metal_gemm_sums.jl`). The batch is one MPS call
+(`ext/FlexibleFMMMetalExt.jl`) and as fast as the stacked GEMM at these shapes; the
+sum of the slices is in the scatter. Other backends take a GEMM per slice.
 
 For this `device_passes.jl` changed in three places. The leaf steps of the passes,
 where the data enter and leave, are arguments of `_device_passes!`: the point code's
@@ -654,14 +665,14 @@ table on adaptive trees of 5 to 9 levels, Float32 on both sides, the orders and
 | `1e-4` | 8 | 6 | 1849 | 0.95 M | 0.249 s | 0.024 s | 39.7 M | `1.3e-5` | 0.13 |
 | `1e-4` | 12 | 6 | 470 | 0.81 M | 0.213 s | 0.018 s | 44.3 M | `2.2e-5` | 0.22 |
 
-Seven to twelve times the host. At orders 8 and 12 the error is the device's
-arithmetic and not the method's: Metal differs from the host by `1e-5` of `scale`
-there, where the CPU backend in the same precision differs by `1e-6` and the host
-alone is at 0.04 of `tol·scale`. The cause is not isolated. It is not the length
-of the rows of the stacked product as such (`27·q³`, 14 to 47 thousand): on random
-matrices of those shapes Metal's product rounds within three times the CPU's,
-`2e-6` of `Σ|a||x|` at worst. It is inside `tol`, and it means a high order buys
-speed and not accuracy on Metal.
+Seven to twelve times the host. At orders 8 and 12 the last column is the device's
+arithmetic and not the method's: Metal differed from the host by `1e-5` of `scale`
+there, where the CPU backend in the same precision differs by `1e-6`. That was the
+stacked GEMM's inner dimension (above); with the products batched, the same rows on
+today's trees (`bench/gpu/metal_boxcode.jl`) differ from the host by `0.7e-6` to
+`3e-6` of `scale`, and the errors against the exact solution are the host's
+(`2.0e-6` against `8.4e-6` before at order 8, `2.4e-6` against `2.5e-5` at 12), at
+the same times.
 
 The Stokeslets on Metal, Float32, the flows of the host tables (`tol = 1e-4` in 2D):
 
@@ -691,8 +702,8 @@ and the classes of the slots against the tables).
 ## Decided against
 
 - **The host's lists on the device** (41 per level in 2D, 13 in 3D, a GEMM
-  each): the launches are what a device application waits for; the stacked tables
-  take all levels in one GEMM per chunk of leaves.
+  each): the launches are what a device application waits for; the tables take
+  all levels in one batched GEMM per chunk of leaves.
 - **All 235 tables in memory**, or the same-level stack on the host: the classes
   are 13 tables; the device expands 27 of them for its stack because a GEMM there
   is worth more than the memory, the host has no such reason.

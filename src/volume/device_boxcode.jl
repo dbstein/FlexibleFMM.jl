@@ -9,20 +9,31 @@
 #               docs/kifmm.md; then the plan's own passes
 #   far         per level: potentials = L2T · the leaves' partial locals, folded likewise
 #   near        the scaling law makes the unit tables serve all levels, so the
-#               leaves of all levels go through one stacked matrix
-#               [T̂₁ … T̂₉; ω … ω] in chunks of leaves, each a gather of the nine
-#               colleagues' densities (zero where a colleague is missing or refined)
-#               and one GEMM; the last row carries ωᵀf for the log term, and the
-#               result is added to the leaves' columns scaled by their own width.
-#               The children of refined colleagues: the pairs (leaf, refined
-#               colleague) through [T̂ₖ₁ … T̂ₖ₄; ω/4 …] of one slot k per class of
+#               leaves of all levels go through the same tables [T̂ₖ; ω], one per
+#               colleague slot k, in chunks of leaves: a gather of the nine
+#               colleagues' densities (zero where a colleague is missing or refined),
+#               one batched GEMM of the nine products, and a scatter that sums them;
+#               the last row carries ωᵀf for the log term, and the sum is added to
+#               the leaves' columns scaled by their own width. The children of
+#               refined colleagues: the pairs (leaf, refined colleague) through
+#               [T̂ₖⱼ; ω/4], j a child, of one slot k per class of
 #               slots under the symmetries of the tables (an edge and a corner in
 #               two dimensions; a face, an edge and a corner in three, in place of
 #               26 matrices), gathered through the signed permutation that takes
 #               the class's slot to the pair's: it orders the children and
 #               permutes the nodes. The products are added by a kernel over the
-#               target's nodes, which sums the target's pairs of the class through
-#               the inverse permutations, so no two work-items write one entry.
+#               target's nodes, which sums the children's products and the target's
+#               pairs of the class through the inverse permutations, so no two
+#               work-items write one entry.
+#
+# The products are batched, one per slot or child, rather than one GEMM over the
+# stacked slots: a device GEMM may sum its inner dimension in its own precision one
+# term after the other (Metal's does, in Float32, an error growing with that
+# dimension), and the stack's is 3^D·q^D (46,656 at order 12 in 3D, an error of
+# 2.5e-5 of the potential against the host's 1.3e-6). A batch keeps each sum to q^D
+# and adds the 3^D partial products in the scatter. `_batched_mul!` is a loop of
+# GEMMs; a backend with a batched GEMM supplies its own (Metal: the package
+# extension).
 #
 # A kernel of C components (the Stokeslet): the columns hold C·q^D values, component
 # major, the stacks end in one row of ω per component, and the permutations of the
@@ -49,7 +60,7 @@ about 4·10⁶ gathered values).
 
 `u` and `fv` are device matrices of `eltype`, `order^D × nleaves`, as on the host.
 """
-struct DeviceBoxCode{PL,M,VI,MI,V}
+struct DeviceBoxCode{PL,M,B,VI,MI,V}
     plan::PL
     nq::Int                               # values per leaf: its nodes, for each component
     ncomp::Int
@@ -62,9 +73,9 @@ struct DeviceBoxCode{PL,M,VI,MI,V}
     P::M; Gg::M; Rg::M                    # prolongation, its input and output
     S2M::Vector{M}; L2T::Vector{M}        # per level
     Fs::Vector{M}; Uf::Vector{M}          # per level: densities of the childless nodes, far potentials of the leaves
-    same::M                               # (nq + ncomp) × 3^D·nq: the colleague tables side by side, and ω
+    same::B                               # (nq + ncomp) × nq × 3^D: the colleague tables, and ω, by slot
     same_src::MI                          # 3^D × nleaves: the node whose density each slot takes, or 0
-    fine::Vector{M}                       # per class of slots with pairs: (nq + ncomp) × 2^D·nq
+    fine::Vector{B}                       # per class of slots with pairs: (nq + ncomp) × nq × 2^D, by child
     fine_tgt::Vector{VI}                  # per class: the leaf columns with pairs, increasing
     fine_first::Vector{VI}                # per class: the first pair of each of them, and the end
     fine_src::Vector{MI}                  # per class: 2^D × npairs, the children of the refined colleague, permuted
@@ -74,8 +85,8 @@ struct DeviceBoxCode{PL,M,VI,MI,V}
     sgn::M; invsgn::M                     # their signs
     α::V; β::V                            # per leaf: w^p and C·log(w)
     near_chunk::Int
-    X::Dict{Tuple{Int,Int},M}             # per (slots, chunk length): gathered densities
-    Y::Dict{Int,M}                        # per chunk length: products
+    X::Dict{Tuple{Int,Int},B}             # per (slots, chunk length): gathered densities, nq × length × slots
+    Y::Dict{Tuple{Int,Int},B}             # per (slots, chunk length): products, (nq + ncomp) × length × slots
 end
 
 function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_eltype(bc.fmm.method), chunk::Integer=32768,
@@ -97,7 +108,9 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     ncol = 3^D
     M = typeof(plan.multipoles)
     mk(r, c) = fill!(similar(plan.multipoles, r, c), zero(TO))
+    mk3(r, c, s) = fill!(similar(plan.multipoles, r, c, s), zero(TO))
     up(A) = to(Matrix{TO}(A))
+    up3(A, s) = to(reshape(Matrix{TO}(A), size(A, 1), :, s))     # the column blocks of A as slices
     gh = reduce(vcat, bc.ghosted)
     ng = length(gh)
     # the near lists: a colleague with a density of its own on the leaf's level (a leaf
@@ -130,7 +143,7 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     ωr = kron(Matrix{T}(I, nk, nk), reshape(bc.ω, 1, :))        # a row of ω per component
     same = vcat(reduce(hcat, [expand_table(nt, k) for k in 1:ncol]), repeat(ωr, 1, ncol))
     used = [cl for cl in 1:ncl if !isempty(ft[cl])]
-    fine = [up(vcat(reduce(hcat, [expand_table(nt, ncol + (j - 1) * ncol + sc.rep[cl]) for j in 1:nc]), repeat(ωr ./ nc, 1, nc)))
+    fine = [up3(vcat(reduce(hcat, [expand_table(nt, ncol + (j - 1) * ncol + sc.rep[cl]) for j in 1:nc]), repeat(ωr ./ nc, 1, nc)), nc)
             for cl in used]
     # the GEMMs of a class: whole targets, at most `pair_chunk` pairs (a target has fewer than 3^D)
     pair_chunk = max(Int(near_chunk), ncol)
@@ -148,24 +161,25 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     end
     w = [width(tree, tree.level[i]) for i in bc.leaves]
     # the buffers of the chunks of each list: full chunks, and its padded remainder
-    X = Dict{Tuple{Int,Int},M}()
-    Y = Dict{Int,M}()
+    B = typeof(mk3(1, 1, 1))
+    X = Dict{Tuple{Int,Int},B}()
+    Y = Dict{Tuple{Int,Int},B}()
     lens = [(ncol, _near_len(near_chunk, nleaves - a + 1)) for a in 1:near_chunk:nleaves]
     for ch in chunks, k in eachindex(ch)
         push!(lens, (nc, _fine_len(pair_chunk, ch, k)))
     end
     for (ns, len) in lens
-        get!(() -> mk(nq + nk, len), Y, len)
-        get!(() -> mk(ns * nq, len), X, (ns, len))
+        get!(() -> mk3(nq + nk, len, ns), Y, (ns, len))
+        get!(() -> mk3(nq, len, ns), X, (ns, len))
     end
     idx(v) = to(Int32.(v))
-    return DeviceBoxCode{typeof(plan),M,typeof(idx(Int[])),typeof(to(same_src)),typeof(to(T[]))}(
+    return DeviceBoxCode{typeof(plan),M,B,typeof(idx(Int[])),typeof(to(same_src)),typeof(to(T[]))}(
         plan, nq, nk, nleaves, bc.level_columns, mk(nq, nnodes(tree)), idx(bc.leaves), idx(gh), idx(tree.child_first[gh]),
         up(bc.P), mk(nq, _pad_cols(max(1, ng))), mk(nc * nq, _pad_cols(max(1, ng))),
         [l >= 3 ? up(bc.S2M[l]) : mk(1, 1) for l in 1:L],   # the pseudo-inverse folded in (`_fold_s2m`)
         [l >= 3 ? up(_fold_l2t(f.ops[l].extra, bc.L2T[l])) : mk(1, 1) for l in 1:L],
         [mk(nq, size(plan.pM[l], 2)) for l in 1:L], [mk(nq, size(plan.pLq[l], 2)) for l in 1:L],
-        up(same), to(same_src), fine, [idx(ft[cl]) for cl in used], [idx(ff[cl]) for cl in used],
+        up3(same, ncol), to(same_src), fine, [idx(ft[cl]) for cl in used], [idx(ff[cl]) for cl in used],
         [to(reshape(fs[cl], nc, :)) for cl in used], [idx(fp[cl]) for cl in used], chunks, to(Int32.(nt.nodes)), to(Int32.(nt.invnodes)),
         up(nt.sgn), up(nt.invsgn),
         to(T.(w .^ bc.wpow)), to(T.(bc.clog .* log.(w))), Int(near_chunk), X, Y)
@@ -216,16 +230,20 @@ _fine_len(chunk::Int, chunks::Vector{NTuple{4,Int}}, k::Int) = k < length(chunks
 Base.show(io::IO, dbc::DeviceBoxCode) = print(io, "DeviceBoxCode(", dbc.nq, " values × ", dbc.nleaves, " leaves, ",
                                               nameof(typeof(dbc.F)), "{", eltype(dbc.F), "})")
 
-# X[(k−1)·nq + j, c] = F[j, src[k, a+c−1]]: the densities of the sources of entry a+c−1,
-# stacked; zero for a missing source and for the padding columns c > n
-@kernel function _stack_gather!(X, @Const(F), @Const(src), a::Int32, n::Int32, nq::Int32)
-    g = @index(Global, Linear)
+# Y[:, :, k] = A[:, :, k]·X[:, :, k] for every k: a GEMM per slice, on whole-array views
+# (a backend whose GEMM on views is slow, or that has a batched one, supplies a method)
+function _batched_mul!(Y::AbstractArray{<:Any,3}, A::AbstractArray{<:Any,3}, X::AbstractArray{<:Any,3})
+    for k in axes(Y, 3)
+        mul!(view(Y, :, :, k), view(A, :, :, k), view(X, :, :, k))
+    end
+    return Y
+end
+
+# X[j, c, k] = F[j, src[k, a+c−1]]: the densities of the sources of entry a+c−1, by
+# slot k; zero for a missing source and for the padding columns c > n
+@kernel function _stack_gather!(X, @Const(F), @Const(src), a::Int32, n::Int32)
+    j, c, k = @index(Global, NTuple)
     @inbounds begin
-        r = size(X, 1)
-        c = (g - 1) ÷ r + 1
-        i = (g - 1) % r + 1
-        k = (i - 1) ÷ nq + 1
-        j = (i - 1) % nq + 1
         v = zero(eltype(X))
         if c <= n
             s = src[k, a+c-1]
@@ -233,60 +251,63 @@ Base.show(io::IO, dbc::DeviceBoxCode) = print(io, "DeviceBoxCode(", dbc.nq, " va
                 v = F[j, s]
             end
         end
-        X[i, c] = v
+        X[j, c, k] = v
     end
 end
-# X[(j−1)·nq + i, c] = sgn[i, perm[p]]·F[nodes[i, perm[p]], src[j, p]] for the pair p = a+c−1:
-# the densities of the refined colleague's children, in the order and through the signed
+# X[i, c, j] = sgn[i, perm[p]]·F[nodes[i, perm[p]], src[j, p]] for the pair p = a+c−1: the
+# densities of the refined colleague's children, in the order and through the signed
 # permutation of the pair; zero for the padding columns c > n
-@kernel function _pair_gather!(X, @Const(F), @Const(src), @Const(perm), @Const(nodes), @Const(sgn), a::Int32, n::Int32,
-                               nq::Int32)
-    g = @index(Global, Linear)
+@kernel function _pair_gather!(X, @Const(F), @Const(src), @Const(perm), @Const(nodes), @Const(sgn), a::Int32, n::Int32)
+    i, c, j = @index(Global, NTuple)
     @inbounds begin
-        r = size(X, 1)
-        c = (g - 1) ÷ r + 1
-        i = (g - 1) % r + 1
         v = zero(eltype(X))
         if c <= n
             p = Int(a) + c - 1
-            k = (i - 1) % nq + 1
-            v = sgn[k, perm[p]] * F[nodes[k, perm[p]], src[(i-1)÷nq+1, p]]
+            v = sgn[i, perm[p]] * F[nodes[i, perm[p]], src[j, p]]
         end
-        X[i, c] = v
+        X[i, c, j] = v
     end
 end
-# u[i, t] += α[t]·Σ_p s·(Y[k, p−pa+1] + β[t]·Y[nq+a, p−pa+1]), k = invnodes[i, perm[p]] of component
-# a and s = invsgn[i, perm[p]], over the pairs p of the leaf t = tgt[ta+c−1], which are
-# first[ta+c−1]:first[ta+c]−1. A work-item owns its entry of u. `nn`: the nodes of a leaf.
+# u[i, t] += α[t]·Σ_p s·Σ_j (Y[k, p−pa+1, j] + β[t]·Y[nq+a, p−pa+1, j]), k = invnodes[i, perm[p]] of
+# component a and s = invsgn[i, perm[p]], over the children j and the pairs p of the leaf
+# t = tgt[ta+c−1], which are first[ta+c−1]:first[ta+c]−1. A work-item owns its entry of u.
+# `nn`: the nodes of a leaf.
 @kernel function _pair_scatter!(u, @Const(Y), @Const(tgt), @Const(first), @Const(perm), @Const(invnodes), @Const(invsgn),
                                 @Const(α), @Const(β), ta::Int32, pa::Int32, nn::Int32)
-    g = @index(Global, Linear)
+    i, c0 = @index(Global, NTuple)
     @inbounds begin
         nq = size(u, 1)
-        c = Int(ta) + (g - 1) ÷ nq
-        i = (g - 1) % nq + 1
+        c = Int(ta) + c0 - 1
         t = Int(tgt[c])
         acc = zero(eltype(u))
         p = Int(first[c])
         while p < first[c+1]
             col = p - Int(pa) + 1
             k = Int(invnodes[i, perm[p]])
-            acc += invsgn[i, perm[p]] * (Y[k, col] + β[t] * Y[nq+(k-1)÷nn+1, col])
+            r = nq + (k - 1) ÷ nn + 1
+            y = zero(eltype(u))
+            for j in axes(Y, 3)
+                y += Y[k, col, j] + β[t] * Y[r, col, j]
+            end
+            acc += invsgn[i, perm[p]] * y
             p += 1
         end
         u[i, t] += α[t] * acc
     end
 end
-# u[i, t] += α[t]·(Y[i, c] + β[t]·Y[nq+a, c]) for the leaf t = a+c−1 of column c and the
-# component a of row i. `nn`: the nodes of a leaf.
+# u[i, t] += α[t]·Σ_k (Y[i, c, k] + β[t]·Y[nq+a, c, k]) for the leaf t = a+c−1 of column c and
+# the component a of row i, over the slots k. `nn`: the nodes of a leaf.
 @kernel function _near_scatter_range!(u, @Const(Y), @Const(α), @Const(β), a::Int32, nn::Int32)
-    g = @index(Global, Linear)
+    i, c = @index(Global, NTuple)
     @inbounds begin
         nq = size(u, 1)
-        c = (g - 1) ÷ nq + 1
-        i = (g - 1) % nq + 1
         t = Int(a) + c - 1
-        u[i, t] += α[t] * (Y[i, c] + β[t] * Y[nq+(i-1)÷nn+1, c])
+        r = nq + (i - 1) ÷ nn + 1
+        y = zero(eltype(u))
+        for k in axes(Y, 3)
+            y += Y[i, c, k] + β[t] * Y[r, c, k]
+        end
+        u[i, t] += α[t] * y
     end
 end
 # the stacked children's densities of the ghosted leaves into the children's columns
@@ -342,30 +363,34 @@ function _device_volume_far!(u, dbc::DeviceBoxCode, backend)
     end
     return u
 end
+# the workgroups of the near field's kernels, over (a leaf's values, columns[, slices]): a
+# leaf's values first (a group of 256 along them alone would leave the most idle at q^D < 256)
+_near_groups(nq::Int) = (m = min(nq, 256); (m, max(1, 256 ÷ m)))
+
 function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
     nq = dbc.nq
     nn = Int32(nq ÷ dbc.ncomp)
     ch = dbc.near_chunk
     ncol = size(dbc.same_src, 1)
+    wg = _near_groups(nq)
     for a in 1:ch:dbc.nleaves
         n = min(ch, dbc.nleaves - a + 1)
         len = _near_len(ch, dbc.nleaves - a + 1)
-        X, Y = dbc.X[(ncol, len)], dbc.Y[len]
-        _stack_gather!(backend, 256)(X, dbc.F, dbc.same_src, Int32(a), Int32(n), Int32(nq); ndrange=length(X))
-        mul!(Y, dbc.same, X)
-        _near_scatter_range!(backend, 256)(u, Y, dbc.α, dbc.β, Int32(a), nn; ndrange=nq * n)
+        X, Y = dbc.X[(ncol, len)], dbc.Y[(ncol, len)]
+        _stack_gather!(backend, (wg..., 1))(X, dbc.F, dbc.same_src, Int32(a), Int32(n); ndrange=size(X))
+        _batched_mul!(Y, dbc.same, X)
+        _near_scatter_range!(backend, wg)(u, Y, dbc.α, dbc.β, Int32(a), nn; ndrange=(nq, n))
     end
     pch = max(ch, ncol)
     for cl in eachindex(dbc.fine)
         src, perm, chunks = dbc.fine_src[cl], dbc.fine_perm[cl], dbc.fine_chunks[cl]
         for (k, (ta, ntg, pa, np)) in enumerate(chunks)
             len = _fine_len(pch, chunks, k)
-            X, Y = dbc.X[(size(src, 1), len)], dbc.Y[len]
-            _pair_gather!(backend, 256)(X, dbc.F, src, perm, dbc.nodes, dbc.sgn, Int32(pa), Int32(np), Int32(nq);
-                                        ndrange=length(X))
-            mul!(Y, dbc.fine[cl], X)
-            _pair_scatter!(backend, 256)(u, Y, dbc.fine_tgt[cl], dbc.fine_first[cl], perm, dbc.invnodes, dbc.invsgn, dbc.α,
-                                         dbc.β, Int32(ta), Int32(pa), nn; ndrange=nq * ntg)
+            X, Y = dbc.X[(size(src, 1), len)], dbc.Y[(size(src, 1), len)]
+            _pair_gather!(backend, (wg..., 1))(X, dbc.F, src, perm, dbc.nodes, dbc.sgn, Int32(pa), Int32(np); ndrange=size(X))
+            _batched_mul!(Y, dbc.fine[cl], X)
+            _pair_scatter!(backend, wg)(u, Y, dbc.fine_tgt[cl], dbc.fine_first[cl], perm, dbc.invnodes, dbc.invsgn, dbc.α,
+                                        dbc.β, Int32(ta), Int32(pa), nn; ndrange=(nq, ntg))
         end
     end
     return u
