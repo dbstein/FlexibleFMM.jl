@@ -3,11 +3,13 @@
 #
 #   T[i, j] = ∫_S K(y, x_i) ℓ_j(y) dy
 #
-# with x_i the q² first-kind Chebyshev tensor nodes of the unit target box centred
-# at the origin and ℓ_j the tensor Lagrange basis on the nodes of the source box S
-# (centre c, width ws). Each row is computed as Chebyshev moments of the kernel,
-# M[a, b] = ∫_S K(y, x_i) T_{a-1}(ŷ₁) T_{b-1}(ŷ₂) dy, and converted to the nodal basis
-# at the end (the 1D inverse Vandermonde has condition number √2).
+# with x_i the q² tensor nodes of the unit target box centred at the origin and ℓ_j
+# the tensor Lagrange basis on the nodes of the source box S (centre c, width ws).
+# The nodes are Gauss–Legendre or first-kind Chebyshev (`leaf_points`). Each row is
+# computed as Chebyshev moments of the kernel, M[a, b] = ∫_S K(y, x_i) T_{a-1}(ŷ₁)
+# T_{b-1}(ŷ₂) dy, and converted to the nodal basis at the end by the inverse of the
+# Chebyshev Vandermonde at the nodes (condition number √2 on Chebyshev nodes, 2.1 to
+# 2.7 on Gauss–Legendre ones from 4 to 16 points).
 #
 # Target inside S (the self table): S is cut into the four rectangles with x_i as a
 # corner, each into two triangles in Duffy coordinates y = x + u·d(v), Jacobian
@@ -43,7 +45,8 @@
 # its moments by one product per direction.
 #
 # Symmetry (docs/boxcode.md): a signed permutation g of the axes maps the nodes of a
-# box to its nodes (`node_permutations`, π_g), and for a kernel invariant under g
+# box (symmetric in each direction) to its nodes (`node_permutations`, π_g), and for
+# a kernel invariant under g
 #   T_{g·c}[π_g(i), π_g(j)] = T_c[i, j]
 # for the source box of centre c. So one table per class of centres is built
 # (`NearTables`), and of a table only the rows of one target per orbit of the
@@ -57,6 +60,43 @@
 # with the signs of g: Π_g takes (g.perm[a], i) to (a, π_g(i)) with the sign
 # g.sign[a], and T_{g·c}[Π(I), Π(J)] = s(I)·s(J)·T_c[I, J].
 
+# ---- the leaves' nodes ----
+
+_check_nodes(nodes::Symbol) =
+    nodes === :legendre || nodes === :chebyshev || throw(ArgumentError("nodes must be :legendre or :chebyshev, got :$nodes"))
+"""
+    leaf_points(q, T=Float64; nodes=:legendre) -> Vector{T}
+
+The `q` nodes of a leaf per direction on `[-1, 1]`, ascending and symmetric: the
+Gauss–Legendre points (`:legendre`) or the first-kind Chebyshev points (`:chebyshev`).
+"""
+function leaf_points(q::Integer, ::Type{T}=Float64; nodes::Symbol=:legendre) where {T}
+    _check_nodes(nodes)
+    nodes === :chebyshev && return chebyshev_points(q, T)
+    t = sort(_gauss_legendre(q)[1])
+    return T.((t .- reverse(t)) ./ 2)              # symmetric to the last bit, as the node permutations take them
+end
+"""
+    leaf_vandermonde_inverse(q, T=Float64; nodes=:legendre) -> Matrix{T}
+
+The values at `leaf_points` → the Chebyshev coefficients `T_0, …, T_{q-1}`: the inverse
+of `chebyshev_vandermonde` at those points (the closed form on Chebyshev points).
+"""
+function leaf_vandermonde_inverse(q::Integer, ::Type{T}=Float64; nodes::Symbol=:legendre) where {T}
+    _check_nodes(nodes)
+    nodes === :chebyshev && return Matrix(chebyshev_vandermonde_inverse(q, T))
+    return Matrix{T}(inv(chebyshev_vandermonde(leaf_points(q, Float64; nodes=nodes), q)))
+end
+"""
+    leaf_tensor_nodes(Val(D), q, T=Float64; nodes=:legendre) -> Vector{SVector{D,T}}
+
+The `q^D` tensor grid of `leaf_points` in `[-1, 1]^D`, coordinate 1 fastest.
+"""
+function leaf_tensor_nodes(::Val{D}, q::Integer, ::Type{T}=Float64; nodes::Symbol=:legendre) where {D,T}
+    x = leaf_points(q, T; nodes=nodes)
+    return vec([SVector{D,T}(ntuple(d -> x[I[d]], Val(D))) for I in CartesianIndices(ntuple(_ -> q, Val(D)))])
+end
+
 struct TableRules
     q::Int
     glu::Tuple{Vector{Float64},Vector{Float64}}   # u, regular part
@@ -64,33 +104,35 @@ struct TableRules
     glv::Tuple{Vector{Float64},Vector{Float64}}   # v, per panel
     glo::Tuple{Vector{Float64},Vector{Float64}}   # tensor rule of the outside case, per piece
     VI::Matrix{Float64}                           # nodal values → Chebyshev coefficients, 1D
+    x::Vector{Float64}                            # the nodes, 1D (`leaf_points`)
 end
 
 """
-    TableRules(q; extra_u=2, extra_v=14, extra_o=10)
+    TableRules(q; nodes=:legendre, extra_u=2, extra_v=14, extra_o=10)
 
 The quadrature rules of the order-`q` tables: `q + extra_u` points along `u` (`q`
 are exact), `q + extra_v` per panel along `v` and `q + extra_o` per direction on a
 piece of the outside case. The defaults leave the tables at rounding level (they do
-not change when every rule is enlarged, `test/test_volume_tables.jl`).
+not change when every rule is enlarged, `test/test_volume_tables.jl`). `nodes`: the
+leaves' nodes (`leaf_points`).
 """
-function TableRules(q::Int; extra_u::Int=2, extra_v::Int=14, extra_o::Int=10)
+function TableRules(q::Int; nodes::Symbol=:legendre, extra_u::Int=2, extra_v::Int=14, extra_o::Int=10)
     q >= 2 || throw(ArgumentError("the order must be at least 2"))
     return TableRules(q, _gauss_legendre01(q + extra_u), gauss_log01(q + extra_u), _gauss_legendre01(q + extra_v),
-                      _gauss_legendre01(q + extra_o), Matrix(chebyshev_vandermonde_inverse(q)))
+                      _gauss_legendre01(q + extra_o), leaf_vandermonde_inverse(q; nodes=nodes), leaf_points(q; nodes=nodes))
 end
 TableRules(q::Int, ::Val{2}; kwargs...) = TableRules(q; kwargs...)
 """
-    TableRules(q, Val(3); extra_u=2, extra_v=10, extra_o=10)
+    TableRules(q, Val(3); nodes=:legendre, extra_u=2, extra_v=10, extra_o=10)
 
 The rules of the three-dimensional tables: `⌈(3q-1)/2⌉ + extra_u` points along `u`
 (exact without the extra ones), `q + extra_v` per direction of a pyramid's base and
 `q + extra_o` per direction on a box away from the target. No log rule.
 """
-function TableRules(q::Int, ::Val{3}; extra_u::Int=2, extra_v::Int=10, extra_o::Int=10)
+function TableRules(q::Int, ::Val{3}; nodes::Symbol=:legendre, extra_u::Int=2, extra_v::Int=10, extra_o::Int=10)
     q >= 2 || throw(ArgumentError("the order must be at least 2"))
     return TableRules(q, _gauss_legendre01(cld(3q - 1, 2) + extra_u), (Float64[], Float64[]), _gauss_legendre01(q + extra_v),
-                      _gauss_legendre01(q + extra_o), Matrix(chebyshev_vandermonde_inverse(q)))
+                      _gauss_legendre01(q + extra_o), leaf_vandermonde_inverse(q; nodes=nodes), leaf_points(q; nodes=nodes))
 end
 
 @inline function _cheb_fill!(t::Vector{Float64}, x::Float64)
@@ -328,7 +370,7 @@ function near_table(K, clog::Float64, r::TableRules, c::SVector{D,Float64}, ws::
     n = q^D
     C = ncomp(K, Val(D))
     size(stab, 1) == C * n == size(sgn, 1) || throw(DimensionMismatch("the permutations are not of $C components of order $q"))
-    xs = chebyshev_tensor_nodes(Val(D), q) ./ 2
+    xs = vec([SVector{D,Float64}(ntuple(d -> r.x[I[d]] / 2, Val(D))) for I in CartesianIndices(ntuple(_ -> q, Val(D)))])
     T = Matrix{Float64}(undef, C * n, C * n)
     rows = Int[]
     seen = falses(n)
@@ -404,7 +446,7 @@ end
     node_permutations(Val(D), q, G) -> q^D × length(G) Matrix{Int}
 
 `π_g`, column `g`: the node of the order-`q` tensor grid at `g·x_i` is `π_g[i]`, for
-the signed permutations `G` of the axes (first-kind points are symmetric).
+the signed permutations `G` of the axes (the nodes of either kind are symmetric).
 """
 function node_permutations(::Val{D}, q::Int, G::Vector{SignedPermutation{D}}) where {D}
     lin = LinearIndices(ntuple(_ -> q, Val(D)))
@@ -487,16 +529,16 @@ function table_scaling(K, ::Val{D}) where {D}
 end
 
 """
-    near_tables(K, Val(D), q) -> NearTables
+    near_tables(K, Val(D), q; nodes=:legendre) -> NearTables
 
 The tables of the unit target box for a scalar or `D × D` kernel with a scaling
 law: in two dimensions `log_scaling`, in three `homogeneity(K) == -1`. With the
 symmetry classes 3 + 5 tables of the 9 + 32 are built in 2D and 4 + 9 of the
-27 + 208 in 3D.
+27 + 208 in 3D. `nodes`: the leaves' nodes (`leaf_points`).
 """
-function near_tables(K, ::Val{D}, q::Int) where {D}
+function near_tables(K, ::Val{D}, q::Int; nodes::Symbol=:legendre) where {D}
     _, clog = table_scaling(K, Val(D))
-    r = TableRules(q, Val(D))
+    r = TableRules(q, Val(D); nodes=nodes)
     G = hyperoctahedral_group(Val(D))
     C = ncomp(K, Val(D))
     nodes, sgn = row_permutations(Val(D), q, G, C)
@@ -570,7 +612,7 @@ end
 # the values at the nodes, every operator of the plan becomes A·(operator)·V on the
 # side it acts on (docs/boxcode.md). S is downward closed, so the restriction of a
 # polynomial in S to a child box is in S, and a signed permutation of the axes maps S
-# to itself: T_k(-x) = (-1)^k·T_k(x), the first-kind nodes are symmetric, and the
+# to itself: T_k(-x) = (-1)^k·T_k(x), the nodes are symmetric, and the
 # permutation of the values is one of the coefficients with the signs (-1)^k of the
 # reflected axes (`coefficient_tables`).
 
@@ -585,15 +627,16 @@ coefficient_set(::Val{D}, q::Int, n::Int) where {D} =
     [j for (j, I) in enumerate(CartesianIndices(ntuple(_ -> q, Val(D)))) if sum(Tuple(I)) - D <= n]
 
 """
-    coefficient_maps(Val(D), q, n) -> (A, V)
+    coefficient_maps(Val(D), q, n; nodes=:legendre) -> (A, V)
 
 `A` (|S| × q^D): the values at the tensor nodes → the coefficients in `S`
 (`coefficient_set`); `V` (q^D × |S|): the coefficients → the values. `A·V = I`,
-and `V·A` is the projection onto the polynomials of `S`.
+and `V·A` is the projection onto the polynomials of `S`. `nodes`: the leaves' nodes
+(`leaf_points`).
 """
-function coefficient_maps(::Val{D}, q::Int, n::Int) where {D}
-    VI = Matrix(chebyshev_vandermonde_inverse(q, Float64))
-    Vd = chebyshev_vandermonde(chebyshev_points(q, Float64), q)
+function coefficient_maps(::Val{D}, q::Int, n::Int; nodes::Symbol=:legendre) where {D}
+    VI = leaf_vandermonde_inverse(q, Float64; nodes=nodes)
+    Vd = chebyshev_vandermonde(leaf_points(q, Float64; nodes=nodes), q)
     S = coefficient_set(Val(D), q, n)
     CI = CartesianIndices(ntuple(_ -> q, Val(D)))
     A = Matrix{Float64}(undef, length(S), q^D)
@@ -643,27 +686,29 @@ function coefficient_tables(nt::NearTables{Float64}, A::Matrix{Float64}, V::Matr
 end
 
 """
-    prolongation(Val(D), q, k, T=Float64) -> q^D × q^D matrix
+    prolongation(Val(D), q, k, T=Float64; nodes=:legendre) -> q^D × q^D matrix
 
 Values at a box's nodes to the values of the same polynomial at the nodes of its
-child `k`: exact for the box's tensor polynomials of degree `< q`.
+child `k`: exact for the box's tensor polynomials of degree `< q`. `nodes`: the
+leaves' nodes (`leaf_points`).
 """
-function prolongation(::Val{D}, q::Int, k::Int, ::Type{T}=Float64) where {D,T}
-    VI = chebyshev_vandermonde_inverse(q, T)
+function prolongation(::Val{D}, q::Int, k::Int, ::Type{T}=Float64; nodes::Symbol=:legendre) where {D,T}
+    VI = leaf_vandermonde_inverse(q, T; nodes=nodes)
     δ = child_offsets(Val(D))[k]
-    x = chebyshev_points(q, T)
+    x = leaf_points(q, T; nodes=nodes)
     A = [chebyshev_vandermonde(x ./ 2 .+ (δ[d] - T(0.5)), q) * VI for d in 1:D]
     return reduce(kron, reverse(A))                 # coordinate 1 fastest
 end
 
 """
-    basis_integrals(Val(D), q, T=Float64) -> Vector
+    basis_integrals(Val(D), q, T=Float64; nodes=:legendre) -> Vector
 
-`ω[j] = ∫ ℓ_j` over the unit box (width 1): the weights of the Fejér rule on the
-tensor nodes, from `∫_{-1}^{1} T_a = 2/(1 - a²)` for even `a`.
+`ω[j] = ∫ ℓ_j` over the unit box (width 1): the weights of the interpolatory rule on
+the tensor nodes (Gauss–Legendre's, or Fejér's first rule on Chebyshev nodes), from
+`∫_{-1}^{1} T_a = 2/(1 - a²)` for even `a`.
 """
-function basis_integrals(::Val{D}, q::Int, ::Type{T}=Float64) where {D,T}
-    VI = chebyshev_vandermonde_inverse(q, T)
+function basis_integrals(::Val{D}, q::Int, ::Type{T}=Float64; nodes::Symbol=:legendre) where {D,T}
+    VI = leaf_vandermonde_inverse(q, T; nodes=nodes)
     i1 = [iseven(a) ? T(2) / (1 - a^2) : zero(T) for a in 0:q-1]
     ω1 = transpose(Matrix(VI)) * i1 ./ 2
     return reduce(kron, ntuple(_ -> ω1, Val(D)))

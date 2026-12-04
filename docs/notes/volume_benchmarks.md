@@ -36,7 +36,8 @@ codes (`README.md`):
   1.1 s per solve, almost independent of size (1k to 262k nodes). We take 0.4 to
   34 ms, 300 to 1000 times less at equal error. Its time is fixed overhead, not
   arithmetic. At equal nodes on equal trees, however, its Gauss–Legendre leaves
-  are 3 to 20 times more accurate than our Chebyshev ones.
+  are 3 to 20 times more accurate than our Chebyshev ones. With Gauss–Legendre
+  leaves, now our default, we reproduce its errors.
 - **BLAS.** Accelerate's DGEMM makes our 3D application 1.7 to 2.5 times faster
   than Julia's OpenBLAS. PVFMM with Homebrew's OpenBLAS collapses beyond 8
   threads, so its rows here use Accelerate, which is what its CMake picks on a
@@ -255,6 +256,58 @@ truncation. Both bases are now in the same position against PVFMM, whose tree at
 is what remains (ours 0.29 s on 11.8k leaves and 21.8k ghosts, PVFMM's V list 0.29
 s).
 
+## Gauss–Legendre leaf nodes, the default
+
+Item 4 below. `BoxCode(…; nodes = :legendre)`, the default, puts a leaf's nodes at
+the Gauss–Legendre points; `nodes = :chebyshev` keeps the first-kind Chebyshev
+points of everything above. The coefficients, the tables' construction and the
+refinement rule are the same (`boxcode.md`, The nodes), so the work on a given tree
+is the same and only the tree and the error can move. Measurements are in
+`bench/volume/compare/leaf_nodes`, each case run on both node families in turn,
+Accelerate, 12 threads, a machine loaded to about 9 by other work.
+
+On the same tolerance the trees are within a few percent (either way) and the error
+is lower with Gauss–Legendre nodes in nearly every case, the truncated bases
+included:
+
+| problem | case | leaves, Chebyshev → GL | error, Chebyshev | error, GL |
+|---|---|---|---|---|
+| sixty Gaussians | q8 p6, `1e-3` | 11,838 → 11,873 | 1.16e-5 | 7.67e-6 |
+| sixty Gaussians | q10 p6, `1e-3` | 7,883 → 8,310 | 4.97e-6 | 3.34e-6 |
+| sixty Gaussians | q8 p6 n10, `1e-3` | 12,783 → 12,622 | 9.93e-5 | 8.28e-5 |
+| `two3` | q8 p8, `1e-4` | 1,849 → 1,849 | 9.61e-8 | 4.11e-8 |
+| papers' Gaussian | q8 p8, `1e-3` | 568 → 568 | 1.08e-6 | 7.19e-8 |
+| papers' Gaussian | q8 p8, `1e-2` | 120 → 120 | 2.38e-5 | 1.58e-6 |
+
+At equal error, the tolerance swept:
+
+| problem | error | Chebyshev | Gauss–Legendre |
+|---|---|---|---|
+| sixty Gaussians | 3.1e-4 | 11,586 leaves, 0.184 s (q6 p4, `1e-2`) | 10,368 leaves, 0.168 s (`2e-2`) |
+| sixty Gaussians | 1.2e-5 | 11,838 leaves, 0.743 s (q8 p6, `1e-3`) | 10,907 leaves, 0.686 s (`2e-3`) |
+| sixty Gaussians | 1.9e-4 | 10,879 leaves, 0.449 s (q8 p6 n10, `3e-3`) | 10,417 leaves, 0.467 s (`3e-3`) |
+| papers' Gaussian | 1.1–1.6e-6 | 568 leaves, 0.039 s (q8 p8, `1e-3`) | 120 leaves, 0.016 s (`1e-2`) |
+
+4 to 10% fewer leaves on the sixty Gaussians, and 2.5 times less time on the single
+smooth one, where the coarse tree was already resolved in `f` and its error was
+the moments'. The times at equal work agree within the noise. The gain is in the
+error, not in the tree the tolerance asks for: it becomes time when the mapping from
+`tol` to the delivered error is recalibrated (item 1).
+
+The reason is the far field's view of a leaf: the error of `u` is `∫K·(f - p_f)`,
+and away from the leaf it is set by the low moments of `f - p_f`, which on
+Gauss–Legendre nodes are Gauss sums (exact for `f` of degree `2q - 1 - k`) and on
+Chebyshev nodes Fejér sums (degree `q - 1`). The interpolation error of `f`, which
+the refinement controls, is about the same on both. In 2D on uniform trees the
+effect is larger (below, volumential): at `q = 4` the error falls by about 64 per
+halving of the width, against 19.
+
+On Metal (`bench/gpu/metal_boxcode.jl`, Float32) the device agrees with the host
+as before on both node families, at the same times, and the errors against the exact
+solutions are equal or lower with Gauss–Legendre nodes, 9.5 times on the adaptive
+400 Gaussians in 2D; at order 12 on a uniform 2D tree they are 2.8e-5 against
+1.5e-5, near the precision of Float32 on both host and device.
+
 ## volumential against ours, 2D
 
 volumential's own benchmark (`scripts/benchmark_laplace_volume.py`, run as
@@ -285,9 +338,20 @@ at `q = 4` is its FMM order 12. Its graded trees behave alike: 0.61 to 1.13 s fo
 
 The accuracy column is a finding for us. At equal nodes and trees, volumential's
 leaves are 3 to 20 times more accurate. They converge by about 36 per halving of
-the width against our 19, one order more. A plausible reason, not verified: the
-interpolation error at Gauss points integrates to a higher order against a smooth
-kernel than at first-kind Chebyshev points.
+the width against our 19, one order more. The reason was the nodes: with
+Gauss–Legendre leaves (`nodes = :legendre`, now the default) the same runs give
+
+| tree, `q` | volumential | ours, Chebyshev | ours, Gauss–Legendre |
+|---|---|---|---|
+| uniform 4, 4 | 1.4e-3 | 4.4e-3 | 1.40e-3 |
+| uniform 5, 4 | 1.4e-5 | 1.4e-4 | 1.34e-5 |
+| uniform 6, 4 | 3.8e-7 | 7.7e-6 | 3.46e-7 |
+| uniform 7, 4 | 3.1e-7 | 4.6e-7 | 6.06e-9 |
+| uniform 8, 4 | 3.3e-7 | 2.8e-8 | 9.78e-11 |
+| uniform 5, 8 | 5.4e-9 | 8.8e-10 | 9.28e-11 |
+
+volumential's errors to two digits until its FMM's floor, then about 64 per halving
+(`logs/ours2d_legendre.log`; the Chebyshev column is `logs/ours2d.log`).
 
 ## What follows for us
 
@@ -309,7 +373,9 @@ kernel than at first-kind Chebyshev points.
 4. **Gauss–Legendre leaf nodes in 2D** (and 3D) deserve a check against
    Chebyshev, given volumential's accuracy at equal nodes. This reverses an item
    of `boxcode.md`'s Decided against ("Legendre nodes"), which was decided for
-   the nodes the package already had, not for accuracy.
+   the nodes the package already had, not for accuracy. Done: the default
+   (`nodes = :legendre`), Chebyshev an option; see "Gauss–Legendre leaf nodes, the
+   default".
 5. **Accelerate.** 1.7 to 2.5 times on 3D applications on this machine. Taking it
    needs only `BLAS.lbt_forward`, not AppleAccelerate.jl, which breaks the cube
    method's FFTs. Done: `use_accelerate()`.

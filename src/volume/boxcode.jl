@@ -2,7 +2,8 @@
 # square or a cube Ω, on the ghost-cell tree and with the package's translation passes. See
 # docs/boxcode.md.
 #
-# A real leaf carries the values of f at its q^D first-kind Chebyshev tensor nodes;
+# A real leaf carries the values of f at its q^D tensor nodes, Gauss–Legendre or
+# first-kind Chebyshev (`leaf_points`);
 # a ghost carries the exact restriction of its parent's polynomial. Every operation
 # on a leaf is then a fixed matrix applied to a column of q^D values (C·q^D for a
 # kernel of C components, the Stokeslet: component major, as the tables):
@@ -30,19 +31,21 @@ struct NearList
 end
 
 """
-    BoxCode(kernel, f; bbox, tol=1e-6, method=KernelIndependent, order, degree=nothing, min_level=3, max_level=20, threaded=false)
-    BoxCode(method::AbstractMethod, f; bbox, order, degree=nothing, tol, min_level=3, max_level=20, threaded=false)
+    BoxCode(kernel, f; bbox, tol=1e-6, method=KernelIndependent, order, nodes=:legendre, degree=nothing, min_level=3, max_level=20, threaded=false)
+    BoxCode(method::AbstractMethod, f; bbox, order, nodes=:legendre, degree=nothing, tol, min_level=3, max_level=20, threaded=false)
 
 A box code for the volume potential `u(x) = ∫_Ω K(y, x) f(y) dy` on the square or
 cube `Ω = bbox = (origin, width)`, of the callable density `f(x, y)` or
-`f(x, y, z)`. The tree is refined on `f`; a leaf holds `f` on a tensor Chebyshev
-grid of `order` points per direction. The kernel has a scaling law: `log_scaling`
-in two dimensions (`Laplace2D`, `Stokeslet2D`), homogeneous of degree -1 in three
-(`Laplace3D`, `Stokeslet3D`). For a Stokeslet `f` returns the `D` components of the
-force density (an `SVector` or a tuple) and `u` is the velocity; the densities and
-potentials of a leaf are then columns of `D·order^D` numbers, component major
-(rows `1:order^D` the first component at the leaf's nodes). `method` defaults to
-`KernelIndependent` in two dimensions and to `CubeKernelIndependent{3}` in three.
+`f(x, y, z)`. The tree is refined on `f`; a leaf holds `f` on a tensor grid of
+`order` points per direction, Gauss–Legendre points (`nodes = :legendre`, the
+default) or first-kind Chebyshev points (`:chebyshev`). The kernel has a scaling
+law: `log_scaling` in two dimensions (`Laplace2D`, `Stokeslet2D`), homogeneous of
+degree -1 in three (`Laplace3D`, `Stokeslet3D`). For a Stokeslet `f` returns the
+`D` components of the force density (an `SVector` or a tuple) and `u` is the
+velocity; the densities and potentials of a leaf are then columns of `D·order^D`
+numbers, component major (rows `1:order^D` the first component at the leaf's
+nodes). `method` defaults to `KernelIndependent` in two dimensions and to
+`CubeKernelIndependent{3}` in three.
 
 `tol` is the accuracy asked of `u`: the error is aimed at `tol·scale`, with `scale`
 (a field of the result) an a priori size of the potential, `ĝ·m`, `ĝ` the potential
@@ -57,6 +60,12 @@ children's nodes (so a narrow feature may be resolved less finely in `f` than a
 broad one of the same weight in `u`). Given a method instance instead, `tol`
 defaults to what that method delivers (`method_tolerance`), and `order` to the
 order for that `tol`.
+
+`nodes`: with Gauss–Legendre nodes the moments of a leaf's interpolant are Gauss sums
+of `f`, which the far field sees, so the potential is more accurate on the same tree
+(up to 2.3 times in 3D and 15 on a single smooth Gaussian, more on uniform 2D trees:
+`docs/notes/volume_benchmarks.md`) at the same cost; the tables, the refinement and the coefficients are the same Chebyshev ones
+either way.
 
 `degree`: with an integer `n`, the near field, the translations' leaf operators and
 the ghosts work on each leaf's Chebyshev coefficients of total degree ≤ `n` (and `<
@@ -84,6 +93,7 @@ struct BoxCode{D,T,Tf,O,FM<:FMM{D,T}}
     scale::T
     unresolved::Int
     fmm::FM
+    nodes::Symbol                         # the leaves' nodes, :legendre or :chebyshev (`leaf_points`)
     xhat::Vector{SVector{D,T}}            # the nodes of the reference box [-1, 1]^D
     VI::Matrix{T}                         # nodal values → Chebyshev coefficients, 1D
     leaves::Vector{Int}                   # the real leaves in node order (so by level)
@@ -104,7 +114,8 @@ struct BoxCode{D,T,Tf,O,FM<:FMM{D,T}}
     V::Matrix{T}                          # the coefficients → the values
 end
 
-Base.show(io::IO, bc::BoxCode) = print(io, "BoxCode(order ", bc.order, bc.degree === nothing ? "" : ", degree $(bc.degree)",
+Base.show(io::IO, bc::BoxCode) = print(io, "BoxCode(order ", bc.order, bc.nodes === :legendre ? "" : ", $(bc.nodes) nodes",
+                                       bc.degree === nothing ? "" : ", degree $(bc.degree)",
                                        ", tol ", bc.tol, ", ", length(bc.leaves), " leaves, ", bc.fmm, ")")
 
 # ---- what a tolerance asks of the order and of the method ----
@@ -266,9 +277,9 @@ end
 
 function DensityRule(f::Fn, ::Type{Tf}, origin::SVector{D,T}, W0::T, q::Int, a::Int, tol::Float64,
                      min_level::Int, max_level::Int, threaded::Bool, ncomp::Int=1;
-                     degree::Union{Nothing,Int}=nothing) where {Fn,Tf,D,T}
-    VI = Matrix(chebyshev_vandermonde_inverse(q, T))
-    x = chebyshev_points(q, T)
+                     degree::Union{Nothing,Int}=nothing, nodes::Symbol=:legendre) where {Fn,Tf,D,T}
+    VI = leaf_vandermonde_inverse(q, T; nodes=nodes)
+    x = leaf_points(q, T; nodes=nodes)
     H = [chebyshev_vandermonde(x ./ 2 .+ (b - T(0.5)), q) for b in 0:1]
     A = [h * VI for h in H]
     ks = [Tuple(I) .- 1 for I in vec(CartesianIndices(ntuple(_ -> q, Val(D))))]
@@ -281,7 +292,7 @@ function DensityRule(f::Fn, ::Type{Tf}, origin::SVector{D,T}, W0::T, q::Int, a::
     end
     K = Tuple{Int,SVector{D,Int}}
     return DensityRule{D,T,Tf,Fn}(f, origin, W0, q, ncomp, a, tol, min_level, max_level, threaded,
-                                  chebyshev_tensor_nodes(Val(D), q, T), VI, A, tail, basis_integrals(Val(D), q, T),
+                                  leaf_tensor_nodes(Val(D), q, T; nodes=nodes), VI, A, tail, basis_integrals(Val(D), q, T; nodes=nodes),
                                   Dict{K,Vector{Tf}}(), Dict{K,T}(), Tuple{Int,SVector{D,Int},T}[], false, zero(T), zero(T),
                                   zero(T), 0, inS, H)
 end
@@ -420,8 +431,8 @@ function BoxCode(K, f; bbox, tol::Real=1e-6, method=length(bbox[1]) == 3 ? CubeK
     return BoxCode(method_for_tolerance(method, K, tol), f; bbox=bbox, tol=tol, kwargs...)
 end
 function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
-                 order::Integer=default_order(tol, Val(dimension(m))), degree::Union{Nothing,Integer}=nothing,
-                 min_level::Integer=3, max_level::Integer=20, threaded::Bool=false)
+                 order::Integer=default_order(tol, Val(dimension(m))), nodes::Symbol=:legendre,
+                 degree::Union{Nothing,Integer}=nothing, min_level::Integer=3, max_level::Integer=20, threaded::Bool=false)
     D = dimension(m)
     K = near_kernel(m)
     T = floattype(K)
@@ -429,6 +440,7 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
     500 * eps(T) <= tol < 1 || throw(ArgumentError("tol must lie in [$(500 * eps(T)), 1) for $T kernels"))
     1 <= min_level <= max_level || throw(ArgumentError("expected 1 ≤ min_level ≤ max_level"))
     degree === nothing || degree >= 0 || throw(ArgumentError("degree must be nonnegative"))
+    _check_nodes(nodes)
     origin, W = SVector{D,T}(bbox[1]), T(bbox[2])
     W > 0 || throw(ArgumentError("box width must be positive"))
     C = ncomp(K, Val(D))
@@ -437,7 +449,7 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
     Tf = promote_type(T, eltype(f0))
     Tf <: Number || throw(ArgumentError("the density must be a number, or $C of them"))
     rule = DensityRule(f, Tf, origin, W, Int(order), wpow - D, Float64(tol), Int(min_level), Int(max_level), threaded, C;
-                       degree=degree === nothing ? nothing : Int(degree))
+                       degree=degree === nothing ? nothing : Int(degree), nodes=nodes)
     # first pass: the levels of the rule alone, for ∫|f|; second pass: the tree, against it
     cells = [zero(SVector{D,Int})]
     l = 1
@@ -466,12 +478,12 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
     rule.unresolved > 0 &&
         @warn "BoxCode: $(rule.unresolved) boxes at max_level = $max_level do not meet the tolerance"
     return _boxcode(m, tree, Int(order), density, Float64(tol), rule.mass, rule.unresolved;
-                    degree=degree === nothing ? nothing : Int(degree))
+                    degree=degree === nothing ? nothing : Int(degree), nodes=nodes)
 end
 
 # the plan of a given tree (built by `Tree(refine, origin, W0)`) and the densities of its leaves
 function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf}, tol::Float64, mass::Real,
-                  unresolved::Int; degree::Union{Nothing,Int}=nothing) where {D,T,Tf}
+                  unresolved::Int; degree::Union{Nothing,Int}=nothing, nodes::Symbol=:legendre) where {D,T,Tf}
     D == dimension(m) || throw(ArgumentError("a $(D)-dimensional tree with a $(dimension(m))-dimensional method"))
     all(tree.has_source) || throw(ArgumentError("the tree of a box code is built by `Tree(refine, origin, W0)`"))
     K = near_kernel(m)
@@ -492,11 +504,11 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
     leaf_column[leaves] .= 1:length(leaves)
     ends = cumsum(length.(leaf_nodes))
     level_columns = [ends[l]-length(leaf_nodes[l])+1:ends[l] for l in 1:L]
-    xhat = chebyshev_tensor_nodes(Val(D), q, T)
+    xhat = leaf_tensor_nodes(Val(D), q, T; nodes=nodes)
     O = operator_eltype(m)
     # the S2M of level 3 serves the finer levels where it scales with the width (_s2m_degree)
     a = _s2m_degree(m)
-    S2M = [l == 3 || (l > 3 && a === nothing) ? _volume_s2m(m, ops[l], q, width(tree, l), Val(D)) : Matrix{O}(undef, 0, 0) for l in 1:L]
+    S2M = [l == 3 || (l > 3 && a === nothing) ? _volume_s2m(m, ops[l], q, width(tree, l), Val(D); nodes=nodes) : Matrix{O}(undef, 0, 0) for l in 1:L]
     if a !== nothing
         for l in 4:L
             S2M[l] = (width(tree, l) / width(tree, 3))^(D + a) .* S2M[3]
@@ -506,18 +518,18 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
         S2M[l] = _fold_s2m(m, ops[l], S2M[l])
     end
     L2T = [l >= 3 ? _volume_l2t(m, ops[l], xhat, width(tree, l)) : Matrix{O}(undef, 0, 0) for l in 1:L]
-    P = reduce(vcat, [kron(Matrix{T}(I, nk, nk), prolongation(Val(D), q, k, T)) for k in 1:nc])
+    P = reduce(vcat, [kron(Matrix{T}(I, nk, nk), prolongation(Val(D), q, k, T; nodes=nodes)) for k in 1:nc])
     ghosted = [[i for i in leaf_nodes[l] if has_children(tree, i)] for l in 1:L]
     wpow, clog = table_scaling(K, Val(D))
-    nt = near_tables(K, Val(D), q)
+    nt = near_tables(K, Val(D), q; nodes=nodes)
     # the potential of the unit density on the unit box (of a component, in its own direction)
     Ts = nt.reps[nt.class[self_colleague_slot(Val(D))]]
     ghat = maximum(maximum(abs, sum(view(Ts, a+1:a+nq, a+1:a+nq); dims=2)) for a in 0:nq:(nk-1)*nq)
-    ω = basis_integrals(Val(D), q, T)
+    ω = basis_integrals(Val(D), q, T; nodes=nodes)
     A = V = Matrix{T}(undef, 0, 0)
     if degree !== nothing
         # every operator on the coefficients of total degree ≤ degree (the file header)
-        A1, V1 = coefficient_maps(Val(D), q, degree)
+        A1, V1 = coefficient_maps(Val(D), q, degree; nodes=nodes)
         nt = coefficient_tables(nt, A1, V1)
         Ik = Matrix(1.0I, nk, nk)
         A64, V64 = kron(Ik, A1), kron(Ik, V1)
@@ -551,8 +563,8 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
         end
         near[l] = lists
     end
-    return BoxCode{D,T,Tf,O,typeof(fmm)}(q, nk, tol, T(ghat * mass), unresolved, fmm, xhat,
-                                         Matrix(chebyshev_vandermonde_inverse(q, T)), leaves, leaf_column, level_columns,
+    return BoxCode{D,T,Tf,O,typeof(fmm)}(q, nk, tol, T(ghat * mass), unresolved, fmm, nodes, xhat,
+                                         leaf_vandermonde_inverse(q, T; nodes=nodes), leaves, leaf_column, level_columns,
                                          density, S2M, L2T, P, ghosted, NearTables{T}(nt), ω,
                                          wpow, T(clog), near, degree, A, V)
 end
@@ -588,11 +600,11 @@ _s2m_degree(m::AbstractMethod) = nothing
 # linear in the densities, so it is taken once per quadrature node with a unit
 # charge and multiplied by the weighted basis values, one direction at a time (for a
 # kernel of several components, a unit charge in each).
-function _volume_s2m(m::AbstractMethod, ops, q::Int, w::T, ::Val{D}) where {T,D}
+function _volume_s2m(m::AbstractMethod, ops, q::Int, w::T, ::Val{D}; nodes::Symbol=:legendre) where {T,D}
     ng = q + 24
     gx, gw = _gauss_legendre01(ng)
     t = T.(2 .* gx .- 1)
-    Lb = Diagonal(T.(gw)) * (chebyshev_vandermonde(t, q) * chebyshev_vandermonde_inverse(q, T))   # weight·ℓ_j(t_g)
+    Lb = Diagonal(T.(gw)) * (chebyshev_vandermonde(t, q) * leaf_vandermonde_inverse(q, T; nodes=nodes))   # weight·ℓ_j(t_g)
     ys = vec([SVector{D,T}(ntuple(d -> w / 2 * t[I[d]], Val(D))) for I in CartesianIndices(ntuple(_ -> ng, Val(D)))])
     C = ncomp(near_kernel(m), Val(D))
     Lb = Matrix{operator_eltype(m)}(Lb)
@@ -1019,7 +1031,7 @@ end
     evaluate(bc::BoxCode, u, targets)
 
 The values at `targets` (anywhere in the box) of the piecewise polynomial with the
-nodal values `u` (as `volume_potential` returns): the tensor Chebyshev interpolant
+nodal values `u` (as `volume_potential` returns): the tensor interpolant on the nodes
 of the leaf holding each target, an `SVector` per target for a kernel of several
 components. For a potential this is accurate to the order of the leaves, not to
 rounding.

@@ -5,8 +5,9 @@
 # in three dimensions, and for the Stokeslets.
 using FlexibleFMM: gauss_log01, _gauss_legendre01, graded_panels, TableRules, TableWork3, near_table, near_tables,
     expand_table, expand_tables, node_permutations, row_permutations, hyperoctahedral_group, prolongation, basis_integrals, _moments_inside!, _mode_apply!,
-    _tensor_apply!, chebyshev_tensor_nodes, chebyshev_points, chebyshev_values_derivatives2, chebyshev_vandermonde,
-    chebyshev_vandermonde_inverse, colleague_offsets, child_offsets, AbstractKernel
+    _tensor_apply!, chebyshev_points, chebyshev_values_derivatives2, chebyshev_vandermonde,
+    chebyshev_vandermonde_inverse, colleague_offsets, child_offsets, AbstractKernel, leaf_points, leaf_tensor_nodes,
+    leaf_vandermonde_inverse, _gauss_legendre
 
 # ∫∫ ½·log(s² + t²) ds dt has this antiderivative, C¹ across the axes
 function _log_antiderivative(s, t)
@@ -241,29 +242,50 @@ end
         @test v == v0
         @test out ≈ reduce(kron, reverse(As)) * v rtol = 1e-13
     end
-    for q in (4, 9)
+    for q in (4, 9), nodes in (:legendre, :chebyshev)
         # prolongation reproduces polynomials of degree < q at the children's nodes
-        x = chebyshev_tensor_nodes(Val(2), q)
+        x = leaf_tensor_nodes(Val(2), q; nodes=nodes)
         p(z) = (0.3 + z[1] - 0.5z[1]^(q - 1)) * (1 - 0.7z[2]^(q - 1) + z[2]^2)
         for (k, δ) in enumerate(child_offsets(Val(2)))
             xc = [z ./ 2 .+ (P2(δ) .- 0.5) for z in x]
-            @test prolongation(Val(2), q, k) * p.(x) ≈ p.(xc) rtol = 1e-12
+            @test prolongation(Val(2), q, k; nodes=nodes) * p.(x) ≈ p.(xc) rtol = 1e-12
         end
-        ω = basis_integrals(Val(2), q)
+        ω = basis_integrals(Val(2), q; nodes=nodes)
         @test sum(ω) ≈ 1 rtol = 1e-14
-        # ∫ over [-½, ½]² of (2x)^a (2y)^b = 1/((a+1)(b+1)) for even a, b
-        for a in 0:2:q-1, b in 0:2:q-1
+        # ∫ over [-½, ½]² of (2x)^a (2y)^b = 1/((a+1)(b+1)) for even a, b: up to degree q - 1 on
+        # Chebyshev nodes (Fejér), 2q - 1 on Gauss–Legendre ones
+        for a in 0:2:(nodes === :legendre ? 2q - 1 : q - 1), b in 0:2:q-1
             @test dot(ω, [z[1]^a * z[2]^b for z in x]) ≈ 1 / ((a + 1) * (b + 1)) rtol = 1e-12
         end
     end
 end
 
-@testset "near tables, order $q" for q in (4, 8, 12)
+@testset "the leaves' nodes" begin
+    for q in (2, 5, 8, 16)
+        t, w = _gauss_legendre(q)
+        p = sortperm(t)
+        x = leaf_points(q)
+        @test x == -reverse(x) && issorted(x)
+        @test x ≈ t[p] atol = 4e-15
+        @test basis_integrals(Val(1), q) ≈ w[p] ./ 2 atol = 4e-15         # the Gauss weights
+        @test leaf_points(q; nodes=:chebyshev) == chebyshev_points(q)
+        @test leaf_vandermonde_inverse(q; nodes=:chebyshev) == chebyshev_vandermonde_inverse(q)
+        for nodes in (:legendre, :chebyshev)
+            @test maximum(abs, leaf_vandermonde_inverse(q; nodes=nodes) * chebyshev_vandermonde(leaf_points(q; nodes=nodes), q) - I) < 1e-14
+        end
+        @test leaf_points(q, Float32) == Float32.(x)
+    end
+    @test leaf_tensor_nodes(Val(2), 3)[4] == P2(leaf_points(3)[1], leaf_points(3)[2])
+    @test_throws ArgumentError leaf_points(4; nodes=:lobatto)
+    @test_throws ArgumentError near_tables(Laplace2D(), Val(2), 4; nodes=:gauss)
+end
+
+@testset "near tables, order $q, $nodes nodes" for q in (4, 8, 12), nodes in (:legendre, :chebyshev)
     K = Laplace2D()
-    xs = chebyshev_tensor_nodes(Val(2), q) ./ 2
+    xs = leaf_tensor_nodes(Val(2), q; nodes=nodes) ./ 2
     cols = colleague_offsets(Val(2))
     chs = child_offsets(Val(2))
-    nt = near_tables(K, Val(2), q)
+    nt = near_tables(K, Val(2), q; nodes=nodes)
     # 3 classes of colleagues (the box, an edge, a corner) and 5 of their children; none for the box's own children
     @test length(nt.reps) == 8 && count(nt.fine) == 5 && all(iszero, nt.class[9 .+ 9 .* (0:3) .+ 5])
     same = [expand_table(nt, k) for k in 1:9]
@@ -298,30 +320,30 @@ end
     @test e < 2e-14
     # a colleague's table is the sum of its children's after restriction: the same integral
     for k in (1, 2, 3, 4, 6, 7, 8, 9)
-        @test maximum(abs, sum(fine[k, j] * prolongation(Val(2), q, j) for j in 1:4) - same[k]) < 2e-15
+        @test maximum(abs, sum(fine[k, j] * prolongation(Val(2), q, j; nodes=nodes) for j in 1:4) - same[k]) < 2e-15
     end
     # the tables do not move when every rule is enlarged
-    r = TableRules(q; extra_u=6, extra_v=24, extra_o=20)
+    r = TableRules(q; nodes=nodes, extra_u=6, extra_v=24, extra_o=20)
     clog = log_scaling(K)
     @test maximum(abs, near_table(K, clog, r, P2(0, 0), 1.0) - same[5]) < 2e-15
     @test maximum(abs, near_table(K, clog, r, P2(1, 0), 1.0) - same[6]) < 2e-15
     @test maximum(abs, near_table(K, clog, r, fc(6, 1), 0.5) - fine[6, 1]) < 2e-15
     # every table from its class is the table computed on its own, with no symmetry used
-    r0 = TableRules(q)
+    r0 = TableRules(q; nodes=nodes)
     @test maximum(maximum(abs, near_table(K, clog, r0, P2(cols[k]), 1.0) - same[k]) for k in 1:9) < 2e-15
     @test maximum(maximum(abs, near_table(K, clog, r0, fc(k, j), 0.5) - fine[k, j]) for k in 1:9, j in 1:4 if k != 5) < 2e-15
 end
 
 @testset "node permutations" begin
-    for D in (2, 3), q in (3, 4)
+    for D in (2, 3), q in (3, 4), nodes in (:legendre, :chebyshev)
         G = hyperoctahedral_group(Val(D))
         P = node_permutations(Val(D), q, G)
-        x = chebyshev_tensor_nodes(Val(D), q)
+        x = leaf_tensor_nodes(Val(D), q; nodes=nodes)
         @test size(P) == (q^D, length(G))
         @test all(sort(P[:, g]) == 1:q^D for g in eachindex(G))
         @test all(norm(x[P[i, g]] - G[g](x[i])) < 1e-15 for g in eachindex(G), i in 1:q^D)
         # the integrals of the basis functions do not see them
-        ω = basis_integrals(Val(D), q)
+        ω = basis_integrals(Val(D), q; nodes=nodes)
         @test all(ω[P[:, g]] ≈ ω for g in eachindex(G))
     end
 end
@@ -336,7 +358,7 @@ end
     @test r1 == node_permutations(Val(D), q, G) && all(s1 .== 1)
     @test_throws ArgumentError row_permutations(Val(D), q, G, D + 1)
     # the values of x ↦ g·v(g⁻¹x) at the nodes are those of v, permuted with the signs
-    x = chebyshev_tensor_nodes(Val(D), q)
+    x = leaf_tensor_nodes(Val(D), q)
     v(z) = SVector{D}(ntuple(a -> sin(a + z[1]) + a * z[D]^2 - z[1] * z[D], D))
     V = [v(x[i])[a] for a in 1:D for i in 1:n]
     P = node_permutations(Val(D), q, G)
@@ -355,7 +377,7 @@ end
     exact = D == 2 ? stokeslet_box_potential : stokeslet_cube_potential
     P = SVector{D,Float64}
     n = q^D; ncol = 3^D; nc = 2^D
-    xs = chebyshev_tensor_nodes(Val(D), q) ./ 2
+    xs = leaf_tensor_nodes(Val(D), q) ./ 2
     cols = colleague_offsets(Val(D)); chs = child_offsets(Val(D))
     nt = near_tables(K, Val(D), q)
     ntL = near_tables(KL, Val(D), q)
@@ -409,7 +431,7 @@ end
     nt = near_tables(K, Val(2), q)
     @test length(nt.reps) == 41 && all(==(nt.perm[1]), nt.perm) && nt.nodes[:, nt.perm[1]] == 1:q^2
     @test !nt.permuted && expand_tables(nt) === nt
-    xs = chebyshev_tensor_nodes(Val(2), q) ./ 2
+    xs = leaf_tensor_nodes(Val(2), q) ./ 2
     cols = colleague_offsets(Val(2)); chs = child_offsets(Val(2))
     e = 0.0
     for t in 1:45
@@ -436,7 +458,7 @@ end
 
 @testset "3D near tables, order $q" for q in (4, 6, 8)
     K = Laplace3D()
-    xs = chebyshev_tensor_nodes(Val(3), q) ./ 2
+    xs = leaf_tensor_nodes(Val(3), q) ./ 2
     cols = colleague_offsets(Val(3)); chs = child_offsets(Val(3))
     nt = near_tables(K, Val(3), q)
     # 4 classes of colleagues (the box, a face, an edge, a corner) and 9 of their children

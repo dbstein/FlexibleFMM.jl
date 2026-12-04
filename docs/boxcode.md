@@ -28,9 +28,9 @@ vs = evaluate(bs, us, targets)        # an SVector{3} per target
 A point FMM applied to a quadrature of `f`, with the singular near interactions
 subtracted and corrected afterwards, pays the point near field (a kernel evaluation
 per pair of nodes) to throw most of it away. Here nothing is ever a point at run
-time. A real leaf carries the values of `f` at its `q^D` first-kind Chebyshev
-tensor nodes, that is, a polynomial of degree `q - 1` per variable, and every
-operation on a leaf is a fixed matrix applied to that column:
+time. A real leaf carries the values of `f` at its `q^D` tensor nodes, Gauss–Legendre
+by default (see The nodes), that is, a polynomial of degree `q - 1` per variable,
+and every operation on a leaf is a fixed matrix applied to that column:
 
 | stage | matrix | built from |
 |---|---|---|
@@ -63,6 +63,31 @@ box (`rescale`), so the S2M of width `w` is `w^(D+a)` times that of width 1: lev
 3 is computed and the finer levels are multiples of it. `Laplace3D` and
 `Stokeslet3D` qualify. No 2D kernel does (the log), and the black-box method's
 moments scale otherwise: those are computed per width.
+
+### The nodes
+
+A leaf's nodes are the Gauss–Legendre points per direction (`nodes = :legendre`, the
+default) or the first-kind Chebyshev points (`:chebyshev`, the default until the
+measurements below). The choice enters through the 1D points and `VI`, the inverse
+of the Chebyshev Vandermonde at them (condition number √2 on Chebyshev points, 2.1
+to 2.7 on Gauss–Legendre ones from 4 to 16): the tables, the prolongation, `ω`, the
+S2M and L2T, the refinement rule and `evaluate` follow from those two. The
+coefficients stay Chebyshev's, so the refinement's tail and `degree` mean the same
+thing on either; the work of an application is the same on the same tree.
+
+Gauss–Legendre is the default because the potential is more accurate. The error of
+`u` at a target is `∫K·(f - p_f)`, `p_f` the leaves' interpolant; away from a leaf,
+where `K` is smooth, it is set by the low moments of `f - p_f` on the leaf, and on
+Gauss–Legendre nodes the moments `∫p_f·x^k` are Gauss sums of `f·x^k`, exact for
+`f` of degree `2q - 1 - k`, against `q - 1` for Fejér's rule on Chebyshev nodes. The
+interpolation error of `f` itself, what the refinement controls, is about the same
+on both. On volumential's 2D problem on uniform trees at `q = 4`, Gauss–Legendre
+leaves converge by about 64 per halving of the width against 19 for Chebyshev ones,
+and reproduce volumential's own errors (whose leaves are Gauss–Legendre) to two
+digits; on the 3D benchmarks the error is 1 to 2.3 times lower on the same tree, 15
+times on the papers' Gaussian at `1e-3`, and reaching a given error takes 4 to 10%
+fewer leaves on the sixty Gaussians (`docs/notes/volume_benchmarks.md`). Only the
+mapping from `tol` to the delivered error turns that into time.
 
 ### What the ghosts do
 
@@ -102,7 +127,7 @@ for a kernel of homogeneity `a` (0 with a logarithm; `table_scaling`).
 ## The tables
 
 `T[i, j] = ∫_S K(y, xᵢ) ℓⱼ(y) dy`, computed as Chebyshev moments of the kernel and
-converted to the nodal basis.
+converted to the nodal basis by `VI` (The nodes).
 
 *Target inside the source box (the self table).* The box is cut into the four
 rectangles with the target as a corner, each into two triangles in Duffy
@@ -678,8 +703,6 @@ and the classes of the slots against the tables).
   one product per ghosted leaf.
 - **A shared `OperatorCache` between box codes**: the cache snaps a root box to its
   widths, which would evaluate `f` outside the box asked for.
-- **Legendre nodes**: the first-kind Chebyshev grid is the one `chebyshev.jl` and
-  the black-box method already have.
 
 ## Next
 

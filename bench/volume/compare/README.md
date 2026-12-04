@@ -33,6 +33,9 @@ The log `ours2d.log` came from:
     ours2d.jl <blas> 1e-9:4:4 1e-9:4:5 1e-9:4:6 1e-9:4:7 1e-9:4:8 1e-9:6:5 1e-9:6:6 \
         1e-9:8:5 1e-9:8:6 1e-3 1e-5 1e-7 1e-9
 
+on Chebyshev leaf nodes, the default then; `ours2d_legendre.log` from the same cases with
+`accelerate` on Gauss–Legendre ones, the default since.
+
 ## PVFMM
 
 `vol_bench.cpp` is a driver built as one of PVFMM's examples:

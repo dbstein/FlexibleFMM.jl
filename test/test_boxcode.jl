@@ -6,7 +6,7 @@
 using FlexibleFMM: BoxWorkspace, VolumeS2M, default_order, method_for_tolerance, method_tolerance, near_tables, expand_table,
     _near_gather!, _near_add!, basis_integrals, _s2m_degree, _volume_s2m, _fold_s2m, _target_columns, l2t, local_length, operator_eltype,
     TableRules, TableWork3, KernelEntry, DensityRule, _potential_mass, _moments_inside!, _tensor_apply!, _boxcode, _set_densities!,
-    _far!, _near!, upward_pass!, downward_pass!, chebyshev_points, chebyshev_tensor_nodes, chebyshev_vandermonde_inverse,
+    _far!, _near!, upward_pass!, downward_pass!, leaf_points, leaf_tensor_nodes,
     nlevels, nnodes, has_children, center, width, level_width, coefficient_set, coefficient_maps, coefficient_tables
 
 # u = Σ a·exp(-|x - c|²/σ²) and f = -Δu; in free space u is the volume potential of f
@@ -122,9 +122,10 @@ end
     @test [_target_columns(collect(1:6), 3, t) for t in 1:3] == [1:2, 3:4, 5:6]
 end
 
-@testset "a polynomial density on an adaptive tree is integrated exactly: $(nameof(typeof(m))), order $q" for (q, m, rtol) in
+@testset "a polynomial density on an adaptive tree is integrated exactly: $(nameof(typeof(m))), order $q, $nodes nodes" for (q, m, rtol) in
         ((8, KernelIndependent(Laplace2D(); nequiv=64), 2e-14), (12, KernelIndependent(Laplace2D(); nequiv=64), 2e-14),
-         (8, SquareKernelIndependent(Laplace2D(); p=16), 2e-14), (8, BlackBox(Laplace2D(); p=14), 2e-13))
+         (8, SquareKernelIndependent(Laplace2D(); p=16), 2e-14), (8, BlackBox(Laplace2D(); p=14), 2e-13)),
+    nodes in (:legendre, :chebyshev)
     # One polynomial of degree < q on the whole box: every leaf and every ghost represents
     # it exactly, so the answer does not depend on the tree, and the reference is the root
     # box integrated directly at the target, with neither tree nor translations.
@@ -133,14 +134,14 @@ end
     f(x, y) = (0.3 - 0.2 * (2x - 1) + 0.5 * (2x - 1)^3 - 0.4 * (2x - 1)^(q - 1)) * (1 + 0.7 * (2y - 1)^(q - 1)) +
               (2x - 1)^(q - 1) * (2y - 1)^2
     leaves = findall(tree.leaf)
-    xh = chebyshev_points(q)
+    xh = leaf_points(q; nodes=nodes)
     dens = Matrix{Float64}(undef, q^2, length(leaves))
     for (c, i) in enumerate(leaves), b in 1:q, a in 1:q
         x = center(tree, i) + width(tree, tree.level[i]) / 2 * P2(xh[a], xh[b])
         dens[a + (b - 1) * q, c] = f(x[1], x[2])
     end
-    bc = _boxcode(m, tree, q, dens, 1e-12, 1.0, 0)
-    @test bc.leaves == leaves
+    bc = _boxcode(m, tree, q, dens, 1e-12, 1.0, 0; nodes=nodes)
+    @test bc.leaves == leaves && bc.nodes === nodes
     # the log: every width has its own S2M; the L2T is the method's `l2t` of the unit vectors
     @test _s2m_degree(m) === nothing
     @test bc.L2T[6] == l2t_by_unit_vectors(m, bc.fmm.ops[6], bc.xhat, width(tree, 6))
@@ -149,7 +150,7 @@ end
     @test all(any(!isempty(lists[cl].tgt) for lists in bc.near) for cl in eachindex(bc.tables.reps))
     u = volume_potential(bc)
     X = box_nodes(bc)
-    r = TableRules(q)
+    r = TableRules(q; nodes=nodes)
     C = r.VI * [f(0.5 + 0.5 * xh[a], 0.5 + 0.5 * xh[b]) for a in 1:q, b in 1:q] * transpose(r.VI)
     M = zeros(q, q)
     err = 0.0; umax = 0.0
@@ -227,6 +228,26 @@ end
     @test_throws ArgumentError BoxCode(Helmholtz2D(1.0), box_f; bbox=UNIT_BOX, tol=1e-6)
     @test_throws ArgumentError BoxCode(K, (x, y) -> P2(x, y); bbox=UNIT_BOX, tol=1e-6)
     @test_throws ArgumentError BoxCode(K, box_f; bbox=UNIT_BOX, tol=1e-6, method=SphericalHarmonics)
+    @test_throws ArgumentError BoxCode(K, box_f; bbox=UNIT_BOX, tol=1e-6, nodes=:lobatto)
+end
+
+@testset "the leaves' nodes, Gauss–Legendre or Chebyshev" begin
+    K = Laplace2D()
+    bg = BoxCode(K, box_f; bbox=UNIT_BOX, tol=1e-6, min_level=6)
+    bch = BoxCode(K, box_f; bbox=UNIT_BOX, tol=1e-6, min_level=6, nodes=:chebyshev)
+    @test bg.nodes === :legendre && bch.nodes === :chebyshev
+    @test occursin("chebyshev nodes", sprint(show, bch)) && !occursin("chebyshev", sprint(show, bg))
+    # each on its own nodes, each to the tolerance
+    for b in (bg, bch)
+        x1 = leaf_points(b.order; nodes=b.nodes)
+        @test b.xhat == leaf_tensor_nodes(Val(2), b.order; nodes=b.nodes) && b.xhat[2] == P2(x1[2], x1[1])
+        X = box_nodes(b); u = volume_potential(b)
+        @test b.density == [box_f(x[1], x[2]) for x in X]
+        @test maximum(abs(u[k] - box_u(X[k]...)) for k in eachindex(u)) < 1e-6 * b.scale
+        # the interpolant of the potential between the nodes
+        ts = [P2(0.1 + 0.8 * rand(MersenneTwister(k)), 0.1 + 0.8 * rand(MersenneTwister(k + 100))) for k in 1:50]
+        @test maximum(abs.(evaluate(b, u, ts) .- [box_u(t...) for t in ts])) < 1e-5 * b.scale
+    end
 end
 
 # allocations of the stages the box code adds to the passes, measured inside a function
@@ -363,7 +384,7 @@ const UNIT_CUBE = (P3(0, 0, 0), 1.0)
     g(t) = 2t - 1
     f(x, y, z) = (0.3 - 0.2g(x) + 0.5g(x)^3 - 0.4g(x)^(q - 1)) * (1 + 0.7g(y)^(q - 1)) * (0.6 - g(z)^2) + g(x)^(q - 1) * g(y)^2 * g(z)^(q - 1)
     leaves = findall(tree.leaf)
-    xh = chebyshev_tensor_nodes(Val(3), q)
+    xh = leaf_tensor_nodes(Val(3), q)
     dens = Matrix{Float64}(undef, q^3, length(leaves))
     for (c, i) in enumerate(leaves), j in 1:q^3
         dens[j, c] = f((center(tree, i) + width(tree, tree.level[i]) / 2 * xh[j])...)
@@ -615,13 +636,13 @@ end
     g(t) = 2t - 1
     f(x, y) = P2((0.3 - 0.2g(x) + 0.5g(x)^3) * (1 + 0.7g(y)^(q - 1)), g(x)^(q - 1) * g(y)^2 - 0.4g(x) * g(y))
     leaves = findall(tree.leaf)
-    X = [center(tree, i) + width(tree, tree.level[i]) / 2 * z for z in chebyshev_tensor_nodes(Val(2), q), i in leaves]
+    X = [center(tree, i) + width(tree, tree.level[i]) / 2 * z for z in leaf_tensor_nodes(Val(2), q), i in leaves]
     bc = _boxcode(m, tree, q, nodal(f, X), 1e-12, 1.0, 0)
     @test bc.L2T[6] == l2t_by_unit_vectors(m, bc.fmm.ops[6], bc.xhat, width(tree, 6))
     @test bc.ncomp == 2 && box_nodes(bc) == X
     u = volume_potential(bc)
     r = TableRules(q)
-    xh = chebyshev_points(q)
+    xh = leaf_points(q)
     Cf = [r.VI * [f(0.5 + 0.5 * xh[a], 0.5 + 0.5 * xh[b])[k] for a in 1:q, b in 1:q] * transpose(r.VI) for k in 1:2]
     M = zeros(q, q)
     err = 0.0; umax = 0.0

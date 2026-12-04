@@ -1,0 +1,13 @@
+ours2d accelerate tol 1e-09 order  4 nequiv 44 | leaves     64 nodes     1024 | build 0.006 first 0.0004 run 0.00024 | nodes/s 4.18e+06 | relmax 1.399e-03 rel_l2 2.435e-03
+ours2d accelerate tol 1e-09 order  4 nequiv 44 | leaves    256 nodes     4096 | build 0.027 first 0.0241 run 0.00121 | nodes/s 3.39e+06 | relmax 1.335e-05 rel_l2 1.049e-05
+ours2d accelerate tol 1e-09 order  4 nequiv 44 | leaves   1024 nodes    16384 | build 0.015 first 0.0033 run 0.00294 | nodes/s 5.58e+06 | relmax 3.464e-07 rel_l2 1.798e-07
+ours2d accelerate tol 1e-09 order  4 nequiv 44 | leaves   4096 nodes    65536 | build 0.033 first 0.0096 run 0.00850 | nodes/s 7.71e+06 | relmax 6.059e-09 rel_l2 2.792e-09
+ours2d accelerate tol 1e-09 order  4 nequiv 44 | leaves  16384 nodes   262144 | build 0.077 first 0.0345 run 0.03242 | nodes/s 8.09e+06 | relmax 9.777e-11 rel_l2 4.619e-11
+ours2d accelerate tol 1e-09 order  6 nequiv 44 | leaves    256 nodes     9216 | build 0.008 first 0.0015 run 0.00129 | nodes/s 7.16e+06 | relmax 3.230e-08 rel_l2 2.816e-08
+ours2d accelerate tol 1e-09 order  6 nequiv 44 | leaves   1024 nodes    36864 | build 0.018 first 0.0035 run 0.00310 | nodes/s 1.19e+07 | relmax 3.001e-10 rel_l2 1.799e-10
+ours2d accelerate tol 1e-09 order  8 nequiv 44 | leaves    256 nodes    16384 | build 0.014 first 0.0020 run 0.00127 | nodes/s 1.29e+07 | relmax 9.280e-11 rel_l2 6.055e-11
+ours2d accelerate tol 1e-09 order  8 nequiv 44 | leaves   1024 nodes    65536 | build 0.020 first 0.0036 run 0.00319 | nodes/s 2.06e+07 | relmax 2.839e-11 rel_l2 1.649e-11
+ours2d accelerate tol 1e-03 order  4 nequiv 16 | leaves    172 nodes     2752 | build 0.006 first 0.0002 run 0.00019 | nodes/s 1.41e+07 | relmax 1.701e-05 rel_l2 9.214e-06
+ours2d accelerate tol 1e-05 order  8 nequiv 24 | leaves    100 nodes     6400 | build 0.013 first 0.0003 run 0.00019 | nodes/s 3.34e+07 | relmax 5.848e-07 rel_l2 1.972e-07
+ours2d accelerate tol 1e-07 order 10 nequiv 32 | leaves    112 nodes    11200 | build 0.018 first 0.0007 run 0.00046 | nodes/s 2.41e+07 | relmax 9.584e-09 rel_l2 2.616e-09
+ours2d accelerate tol 1e-09 order 12 nequiv 44 | leaves    136 nodes    19584 | build 0.025 first 0.0032 run 0.00109 | nodes/s 1.79e+07 | relmax 2.850e-11 rel_l2 1.798e-11
