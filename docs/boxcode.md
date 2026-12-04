@@ -331,19 +331,24 @@ everything accepted on that level.
 refining. It is a cost. For a smooth density the leaf count goes as `tol^(-D/q)`
 and the near field as `q^(2D)` per leaf, least near `q = ½·ln(1/tol)`; the far
 field costs per leaf whatever the order, which moves the least total work up, to
-about where the unknowns are fewest. `default_order` takes
-`2·⌈(2/3)·log₁₀(1/tol)⌉` within 4:16. Unknowns (thousands) and time of one
-application for Gaussians of widths 0.05 and 0.01, `min_level = 5`:
+about where the unknowns are fewest, and measured, past it. `default_order` takes
+`s + 4` within 8:16 in two dimensions, `s = 2·⌈(2/3)·log₁₀(1/tol)⌉` (near the fewest
+unknowns, which was the rule), over six densities and the circle and square methods
+(`docs/notes/volume_benchmarks.md`, "The refinement constant and the order in 2D").
+Unknowns (thousands), time of one application and error over `tol·scale` for
+Gaussians of widths 0.05 and 0.01, `min_level = 5`, `KernelIndependent`, the
+refinement at `√10·tol`:
 
-| `tol` | `q = 4` | 6 | 8 | 10 | 12 | 16 |
-|---|---|---|---|---|---|---|
-| `1e-3` | **10.7, 1.4 ms** | 14.6, 1.1 ms | 19.5, 1.1 ms | 28.9, 1.5 ms | 37.7, 1.6 ms | 67.1, 3.6 ms |
-| `1e-6` | 156.5, 18.7 ms | 47.7, 5.6 ms | **38.5, 3.5 ms** | 41.2, 3.1 ms | 48.5, 3.5 ms | 74.0, 5.9 ms |
-| `1e-9` | | 314.0, 29.0 ms | 121.4, 12.4 ms | 81.7, 8.1 ms | **75.3, 6.8 ms** | 85.5, 8.8 ms |
-| `1e-12` | | | 524.6, 43.8 ms | 235.0, 21.1 ms | 148.3, 14.7 ms | **128.5, 15.3 ms** |
+| `tol` | `q = 4` | 6 | 8 | 10 | 12 | 14 | 16 |
+|---|---|---|---|---|---|---|---|
+| `1e-3` | 9.0, 3.3 ms, 0.03 | 12.8, 1.2 ms, 0.03 | **20.2, 1.2 ms, 0.03** | 29.8, 1.3 ms, 0.03 | 38.6, 1.3 ms, 0.03 | 52.5, 1.8 ms, 0.03 | 67.8, 2.4 ms, 0.03 |
+| `1e-6` | 81.7, 14.9 ms, 0.17 | 35.9, 6.4 ms, 0.20 | 30.2, 2.6 ms, 0.19 | 37.9, 1.9 ms, 0.21 | **45.9, 1.8 ms, 0.22** | 61.9, 2.4 ms, 0.22 | 79.4, 3.4 ms, 0.23 |
+| `1e-9` | 2635, 388 ms, 0.23 | 221.8, 21.2 ms, 0.33 | 92.0, 8.6 ms, 0.37 | 69.4, 5.8 ms, 0.40 | 68.8, 4.2 ms, 0.37 | 74.3, 3.2 ms, 0.39 | **84.0, 3.7 ms, 0.41** |
+| `1e-12` | | 2125, 204 ms, 0.47 | 416.5, 26.4 ms, 0.57 | 187.6, 12.9 ms, 0.63 | 134.1, 8.7 ms, 0.66 | 106.6, 6.5 ms, 0.62 | **120.1, 7.0 ms, 0.65** |
 
-The default, in bold, has the fewest unknowns in every row and is the fastest or
-within 30% of it (`1e-3`, where the times are a millisecond).
+The default, in bold, is the fastest or within 16% of it; the fewest unknowns are
+2 to 4 orders lower, up to 2.8 times slower (`1e-3`, order 4). The error does not
+depend on the order.
 
 A user who fixes a low order with a tight tolerance gets the left of this table,
 correctly and expensively. A density of limited smoothness (a kink) gains nothing
@@ -374,10 +379,17 @@ seen, and the applications are 1.2 to 3.3 times faster (1.8 in geometric mean) a
 the same error (`docs/notes/volume_benchmarks.md`, "The refinement constant in 3D").
 The order rule and `p` were rechecked against the same data: the fastest `p` is the
 calibrated one at every tolerance, and the best smooth order rule gains 10% over
-`default_order`, within the noise of the measurements. Two dimensions are not
-recalibrated (factor 1).
+`default_order`, within the noise of the measurements.
 
-The order in three dimensions is the same rule within 6:12. The floor: a leaf of
+In two dimensions the refinement takes `√10·tol`. The bound is close to tight there:
+over the same kind of problems (`tol` from `1e-2` to `1e-12`, orders 4 to 16, the
+circle and square methods) no plan went over `tol` at `√10`, and at 10 the sixty
+Gaussians went over by up to 1.5 at `1e-2` to `1e-3`, an error of the tree that a
+larger `p` does not lower. With the order four higher, the applications are 1.6 to
+1.9 times faster in geometric mean (2 to 6 from `1e-2` to `1e-6`, 1.0 to 1.5
+beyond) at the same worst error.
+
+The order in three dimensions is `s` within 6:12. The floor: a leaf of
 order 4 has 64 nodes, and the translations of the cube method cost per leaf many
 times what those do, so fewer and larger leaves pay. Unknowns (thousands) and
 time of one application, `Laplace3D`, two Gaussians of widths 0.06 and 0.03:

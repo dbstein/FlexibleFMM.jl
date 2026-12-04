@@ -41,11 +41,12 @@ Each was made without a discussion beforehand and can be reversed on its own.
    is. For a kernel of homogeneity `a` the quantity is `max_B w_B^a ∫_B|f|`,
    which at `a = 0` is the 2D scale: the 2D trees and scales are unchanged.
 
-5. **The order from the tolerance in 3D is `clamp(default_order(tol), 6, 12)`**,
-   one rule for both kernels. The floor is there because the cube method's
+5. **The order from the tolerance in 3D is `clamp(s, 6, 12)`**, `s =
+   2·⌈(2/3)·log₁₀(1/tol)⌉` (the 2D rule until 2D took `s + 4`), one rule for both
+   kernels. The floor is there because the cube method's
    translations cost per leaf many times what `4³` nodes do; the cap because the
    13 tables of order 16 are 1.7 GB for the same near-field work as order 12.
-   "Two orders more than the 2D rule" was rejected when builds were long. The
+   "Two orders more than `s`" was rejected when builds were long. The
    builds are short now (choice 6) and the case is weaker: `Laplace3D` gains 5 to
    15% per application at two orders more; `Stokeslet3D` applies a third faster
    at order 8 than at 6 for `1e-3` and a fifth faster for `1e-4`, for a build of

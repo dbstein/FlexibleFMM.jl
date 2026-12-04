@@ -57,8 +57,8 @@ a `method` given as a type (`method_for_tolerance`: `KernelIndependent`,
 refinement: a box of width `w` is split while `δ·w² > c·tol·m`, `δ` the larger of
 the tail of its Chebyshev coefficients and the error of its interpolant at its
 children's nodes (so a narrow feature may be resolved less finely in `f` than a
-broad one of the same weight in `u`); `c = 1` in two dimensions and 10 in three,
-where the tree's error is far below that bound (`_refinement_slack`). Given a
+broad one of the same weight in `u`); `c = √10` in two dimensions and 10 in three,
+the room the tree's error leaves below that bound (`_refinement_slack`). Given a
 method instance instead, `tol` defaults to what that method delivers
 (`method_tolerance`), and `order` to the order for that `tol`.
 
@@ -125,27 +125,33 @@ Base.show(io::IO, bc::BoxCode) = print(io, "BoxCode(order ", bc.order, bc.nodes 
     default_order(tol)
     default_order(tol, Val(D))
 
-The leaf order for a tolerance: `2·⌈(2/3)·log₁₀(1/tol)⌉` within 4:16 (4, 8, 12, 16
-at `1e-3`, `1e-6`, `1e-9`, `1e-12`). Any order reaches any tolerance by refining;
-this is the one that does it with the least work for smooth densities (near
-`½·ln(1/tol)`, where the near field's `q^{2D}` per leaf balances the `tol^{-D/q}`
-leaves), rounded towards fewer unknowns (`docs/boxcode.md`). In three dimensions
-at least 6, where the translations cost so much more per leaf than 4³ nodes that
-fewer leaves pay (twice to three times faster at `1e-2` and `1e-3`), and at most
-12: the 13 tables of order 16 are 1.7 GB, and by that count the near field at
-`1e-12` is the same work at 12 and at 16.
-"""
-default_order(tol::Real) = clamp(2 * ceil(Int, 2 * log10(1 / tol) / 3 - 1e-9), 4, 16)
-default_order(tol::Real, ::Val{D}) where {D} = D == 3 ? clamp(default_order(tol), 6, 12) : default_order(tol)
+The leaf order for a tolerance. Any order reaches any tolerance by refining; this is
+the one that does it with the least work, measured (`docs/boxcode.md`,
+`docs/notes/volume_benchmarks.md`). With `s = 2·⌈(2/3)·log₁₀(1/tol)⌉`:
 
-# The refinement's tolerance is c·tol. In three dimensions the potential's error from
-# the tree is far below the criterion's bound: over the calibration problems (six
-# densities, Laplace and Stokeslet, tol 1e-2 … 1e-8, orders 5 … 12) the largest error
-# from the tree alone was 0.1 of the rule's tolerance, so the far field's floor at the
-# calibrated p sets the error, and no plan went over tol with c up to 31.6 (some did
-# at 100). c = 10 keeps the tree's share at most tol in the worst case seen
-# (`docs/notes/volume_benchmarks.md`). Two dimensions are not calibrated: c = 1.
-_refinement_slack(::Val{D}) where {D} = D == 3 ? 10.0 : 1.0
+- two dimensions (`default_order(tol)`): `s + 4` within 8:16 (8, 12, 16, 16 at `1e-3`,
+  `1e-6`, `1e-9`, `1e-12`), above the fewest unknowns (near `s`): twice as fast as
+  `s` from `1e-2` to `1e-6`, the same to 1.3 times beyond.
+- three dimensions: `s` within 6:12. At least 6, where the translations cost so much
+  more per leaf than 4³ nodes that fewer leaves pay (twice to three times faster at
+  `1e-2` and `1e-3`), and at most 12: the 13 tables of order 16 are 1.7 GB, and by
+  that count the near field at `1e-12` is the same work at 12 and at 16.
+"""
+default_order(tol::Real) = default_order(tol, Val(2))
+default_order(tol::Real, ::Val{D}) where {D} = D == 3 ? clamp(_order_steps(tol), 6, 12) : clamp(_order_steps(tol) + 4, 8, 16)
+_order_steps(tol::Real) = 2 * ceil(Int, 2 * log10(1 / tol) / 3 - 1e-9)
+
+# The refinement's tolerance is c·tol, c the room the tree's error leaves below the
+# criterion's bound (`docs/notes/volume_benchmarks.md`). In three dimensions it is
+# wide: over the calibration problems (six densities, Laplace and Stokeslet, tol 1e-2
+# … 1e-8, orders 5 … 12) the largest error from the tree alone was 0.1 of the rule's
+# tolerance, so the far field's floor at the calibrated p sets the error, and no plan
+# went over tol with c up to 31.6 (some did at 100); c = 10 keeps the tree's share at
+# most tol in the worst case seen. In two dimensions it is narrow: over the same kind
+# of problems (tol 1e-2 … 1e-12, orders 4 … 16, both circle and square methods) no
+# plan went over tol at c = √10, and the sixty Gaussians did at 10 (by 1.5, at 1e-2
+# to 1e-3, the tree's error: a larger p does not lower it).
+_refinement_slack(::Val{D}) where {D} = D == 3 ? 10.0 : sqrt(10.0)
 
 """
     method_for_tolerance(M, kernel, tol) -> method

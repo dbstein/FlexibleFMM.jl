@@ -311,7 +311,7 @@ solutions are equal or lower with Gauss–Legendre nodes, 9.5 times on the adapt
 ## The refinement constant in 3D
 
 The refinement splits a box while `δ·w² > c·tol·m`. In three dimensions `c` is now
-10, where it was 1; two dimensions keep 1. The order rule and the cube method's `p`
+10, where it was 1 (two dimensions: the next section). The order rule and the cube method's `p`
 are unchanged. Scripts and logs: `bench/volume/compare/calibration/`.
 
 **The sweep.** Six densities on the unit cube, `Laplace3D` unless said:
@@ -381,6 +381,100 @@ than the rule (geometric mean). Closing that gap needs a sharper estimate of a
 leaf's error in `u` than `δ·w²`. When the tree is given (a PDE solver's), none of
 this applies: `tol` then sets only `p` and the order.
 
+## The refinement constant and the order in 2D
+
+Two dimensions now take `c = √10` and the order `s + 4` within 8:16, where
+`s = 2·⌈(2/3)·log₁₀(1/tol)⌉` was the rule (within 4:16). The methods' parameters are
+unchanged. Scripts and logs: `bench/volume/compare/calibration/2d/`.
+
+**The sweep.** Six densities on the unit square, the 2D versions of the 3D set, all
+with negligible tails at the edges:
+
+- the papers' Gaussian, `exp(-120|x-c|²)`;
+- two Gaussians, widths 0.06 and 0.03;
+- a Gaussian of width 0.09 with one of width 0.008 beside it (`multi`);
+- a wave packet, width 0.09, `k = (25, 10)` (`packet`);
+- the two-Gaussian Stokes flow of the tests (`Stokeslet2D`);
+- sixty Gaussians, widths 0.005 to 0.04, signs mixed.
+
+Both `KernelIndependent` (the default) and `SquareKernelIndependent`, each at its
+calibrated parameter for `tol` and one step either side, orders 4 to 16, and the
+refinement's tolerance `c·tol` for `c` from 1 to 1000 on half-decades, `tol` from
+`1e-2` to `1e-12`. One application is the best of at least 3 and 0.2 s. A first run
+logged the time to 0.1 ms, which is most of a 2D application at loose tolerances,
+and was discarded.
+
+**What sets the error.** Unlike 3D, the tree. The criterion's bound is close to
+tight in 2D: at the old order rule, `c = 3.16` left every case within `tol` (worst
+0.76 of it with the circle method, 0.86 with the square), and at `c = 10` the sixty
+Gaussians went over at `1e-2` to `1e-3`, by up to 1.54. A larger parameter does not
+lower that error, so it is the tree's. The calibrated parameters hold: one step
+down goes over `tol` at most tolerances, one step up costs 5 to 20%.
+
+**Rules with a constant `c`, the old order rule** (geometric mean over the six
+problems and 21 tolerances):
+
+| `c` | over `tol` | circle: speedup over `c = 1` | square: speedup over `c = 1` |
+|---|---|---|---|
+| 1 | none | 1 | 1 |
+| 3.16 | none | 1.39 | 1.29 |
+| 10 | the sixty Gaussians at `1e-2` … `1e-3` | | |
+| 31.6 | 4 problems | | |
+
+**The order.** The fastest orders are well above the old rule's: 8 to 13 at loose
+tolerances and 12 to 16 at tight ones, where the rule gave 4 to 8 and 12 to 16. The
+fewest unknowns no longer mark the fastest order. Order rules at `c = 3.16`, speedup
+over the old plan (old rule, `c = 1`), geometric mean:
+
+| rule | circle | square | circle, `tol ≤ 1e-7` | square, `tol ≤ 1e-7` |
+|---|---|---|---|---|
+| `s` within 4:16 (old) | 1.39 | 1.29 | 1.24 | 1.19 |
+| `s + 4` within 8:16 | 1.93 | 1.93 | 1.22 | 1.58 |
+| `s + 4` within 8:14 | 1.95 | 1.83 | 1.24 | 1.42 |
+| `s + 2` within 8:16 | 1.96 | 1.78 | 1.30 | 1.48 |
+| best smooth rule, circle (`5 + log₁₀(1/tol)` within 8:16) | 2.03 | 1.78 | | |
+| best smooth rule, square (`13 + ¼·log₁₀(1/tol)` within 4:16) | 1.68 | 2.26 | | |
+
+One rule serves every method, and `s + 4` is within 5% of the circle's best and 15%
+of the square's. No rule went over `tol`. Orders above 16 were not tried.
+
+**Verification**, alternating the old plan and the new one per case, best of 5
+applications; speedup of the new over the old, by `tol`, and the worst error over
+`tol` of the new (the old's worst: 0.76 circle, 0.86 square).
+
+`KernelIndependent`:
+
+| problem | `1e-2` | `1e-3` | `1e-4` | `1e-5` | `1e-6` | `1e-7` | `1e-8` | `1e-9` | `1e-10` | `1e-11` | `1e-12` | worst error / `tol` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| papers' Gaussian | 4.68 | 2.67 | 2.44 | 1.22 | 7.60 | 1.60 | 0.63 | 1.72 | 0.99 | 1.25 | 1.64 | 0.72 |
+| two Gaussians | 13.41 | 14.76 | 4.45 | 5.60 | 4.71 | 2.26 | 1.25 | 1.39 | 1.15 | 1.05 | 1.33 | 0.17 |
+| `multi` | 0.80 | 6.65 | 2.87 | 1.43 | 1.92 | 0.98 | 0.72 | 1.06 | 0.78 | 1.16 | 1.29 | 0.71 |
+| `packet` | 2.29 | 17.61 | 6.96 | 2.03 | 5.45 | 2.88 | 1.89 | 2.08 | 1.32 | 1.26 | 1.05 | 0.30 |
+| Stokes flow | 4.36 | 7.63 | 3.17 | 1.68 | 1.90 | 1.04 | 0.78 | 0.99 | 0.86 | 1.03 | 1.00 | 0.78 |
+| sixty Gaussians | 1.59 | 2.31 | 1.96 | 1.46 | 1.76 | 1.37 | 1.01 | 1.22 | 1.34 | 1.07 | 1.07 | 0.09 |
+
+`SquareKernelIndependent`:
+
+| problem | `1e-2` | `1e-3` | `1e-4` | `1e-5` | `1e-6` | `1e-7` | `1e-8` | `1e-9` | `1e-10` | `1e-11` | `1e-12` | worst error / `tol` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| papers' Gaussian | 2.86 | 2.84 | 2.03 | 1.44 | 3.40 | 1.60 | 1.13 | 2.25 | 1.36 | 1.22 | 1.47 | 0.86 |
+| two Gaussians | 3.20 | 4.71 | 2.54 | 3.21 | 2.95 | 1.84 | 1.47 | 1.66 | 1.15 | 1.00 | 1.25 | 0.21 |
+| `multi` | 1.18 | 3.33 | 1.82 | 1.28 | 1.46 | 1.09 | 0.85 | 1.15 | 0.94 | 1.12 | 1.26 | 0.40 |
+| `packet` | 1.78 | 4.95 | 2.95 | 1.88 | 2.76 | 2.01 | 2.31 | 2.09 | 1.54 | 1.06 | 0.98 | 0.19 |
+| Stokes flow | 2.83 | 4.30 | 2.36 | 1.48 | 1.87 | 1.13 | 0.69 | 0.92 | 0.89 | 1.00 | 1.01 | 0.79 |
+| sixty Gaussians | 1.55 | 2.27 | 1.92 | 1.33 | 1.64 | 1.27 | 1.13 | 1.22 | 1.18 | 1.05 | 1.09 | 0.04 |
+
+1.91 (circle) and 1.64 (square) in geometric mean, 2 to 6 times from `1e-2` to
+`1e-6` and 1.0 to 1.5 beyond. The slower cases (0.63 to 0.85) are at `1e-8`, where
+the new order is 16 against 12, on applications of 0.4 to 10 ms. Most 2D
+applications here are well under a millisecond, so single cases are noisy.
+
+**The sweep found a bug**, now fixed: with the check-to-multipole map folded into
+the S2M, the leaves' product writes multipoles, one row longer than the check data
+for a Stokeslet (the point source), and the workspace was sized for the check data.
+Order 4 with 64 circle points overran it (`test_boxcode.jl`, "a multipole longer
+than a parent's children's data").
+
 ## volumential against ours, 2D
 
 volumential's own benchmark (`scripts/benchmark_laplace_volume.py`, run as
@@ -436,6 +530,8 @@ volumential's errors to two digits until its FMM's floor, then about 64 per halv
    most, so the rule should be recalibrated on a wider set of densities before it
    changes. Done for the refinement: in 3D it takes `10·tol`, 1.8 times faster at the
    same error, and the order rule and `p` stand. See "The refinement constant in 3D".
+   In 2D the refinement takes `√10·tol` and the order is four higher, 1.6 to 1.9 times
+   faster; see "The refinement constant and the order in 2D".
 2. **The leaf basis in 3D.** Revisit total and Euclidean degree with both sides
    truncated, which the report of §1 left as an option for 3D. It is now the
    largest measured difference from PVFMM. Order 9, our odd step, was the cheap

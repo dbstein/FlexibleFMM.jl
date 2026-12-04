@@ -58,8 +58,8 @@ end
 end
 
 @testset "tolerance to order and method" begin
-    @test default_order.((1e-2, 1e-3, 1e-4, 1e-6, 1e-9, 1e-12, 1e-13)) == (4, 4, 6, 8, 12, 16, 16)
-    @test default_order.((1e-3, 1e-6, 1e-9, 1e-12), Val(2)) == (4, 8, 12, 16)
+    @test default_order.((1e-2, 1e-3, 1e-4, 1e-6, 1e-9, 1e-12, 1e-13)) == (8, 8, 10, 12, 16, 16, 16)
+    @test default_order.((1e-3, 1e-6, 1e-9, 1e-12), Val(2)) == (8, 12, 16, 16)
     @test default_order.((1e-2, 1e-3, 1e-4, 1e-6, 1e-9, 1e-12), Val(3)) == (6, 6, 6, 8, 12, 12)
     for tol in (1e-2, 1e-3, 1e-6, 1e-9, 1e-12)
         m = method_for_tolerance(CubeKernelIndependent{3}, Laplace3D(), tol)
@@ -188,7 +188,9 @@ end
 
 @testset "the refinement" begin
     K = Laplace2D()
-    bc = BoxCode(K, box_f; bbox=UNIT_BOX, tol=1e-6, min_level=6)
+    # order 8 and 1e-7: at the default order, or with the refinement at √10·1e-6, the
+    # floor's boxes already resolve the broad Gaussian
+    bc = BoxCode(K, box_f; bbox=UNIT_BOX, tol=1e-7, order=8, min_level=6)
     tree = bc.fmm.tree
     # refined at both Gaussians, and deeper at the narrow one, which is nevertheless
     # resolved less finely relative to its own width (its weight in u is the same)
@@ -198,7 +200,7 @@ end
     wb = width(tree, lev(P2(0.4, 0.45))) / 0.05
     @test wn > wb
     # f evaluated on threads gives the same tree and the same samples
-    bt = BoxCode(K, box_f; bbox=UNIT_BOX, tol=1e-6, min_level=6, threaded=true)
+    bt = BoxCode(K, box_f; bbox=UNIT_BOX, tol=1e-7, order=8, min_level=6, threaded=true)
     @test bt.fmm.tree.cell == tree.cell && bt.density == bc.density && bt.scale == bc.scale
     # a method instance: the tolerance is what the method delivers
     m = KernelIndependent(K; nequiv=32)
