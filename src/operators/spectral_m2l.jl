@@ -406,13 +406,16 @@ function _to_blocked!(Sb::Array{R,3}, Z::AbstractMatrix{Complex{R}}, B::Int) whe
     end
     return Sb
 end
-function _from_blocked!(Z::AbstractMatrix{Complex{R}}, Ub::Array{R,3}, B::Int) where {R}
+# back for the columns of the level's targets only (box torder[g] - off, ncp columns each)
+function _from_blocked!(Z::AbstractMatrix{Complex{R}}, Ub::Array{R,3}, B::Int, torder::Vector{Int}, off::Int, ncp::Int) where {R}
     nb = size(Ub, 3)
-    ncols = size(Z, 2)
     Threads.@threads :dynamic for blk in 1:nb
         q0 = (blk - 1) * B
-        @inbounds for c in 1:ncols, q in 1:B
-            Z[q0 + q, c] = Complex(Ub[q, c, blk], Ub[B + q, c, blk])
+        @inbounds for g in eachindex(torder), k in 1:ncp
+            c = (torder[g] - off - 1) * ncp + k
+            for q in 1:B
+                Z[q0 + q, c] = Complex(Ub[q, c, blk], Ub[B + q, c, blk])
+            end
         end
     end
     return Z
@@ -480,7 +483,7 @@ function _spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::Abstr
     Sb, Ub = ws.Sb, ws.Ub
     _to_blocked!(Sb, reshape(Σ̂, nfreq, ncp * nl), B)
     _hadamard_level!(Ub, Sb, il, ops.M2L, off, B, np, NC, SYM, Val(min(_hadamard_width(nc), B)), Val(RP))
-    _from_blocked!(reshape(Û, nfreq, ncp * nl), Ub, B)
+    _from_blocked!(reshape(Û, nfreq, ncp * nl), Ub, B, il.torder, off, ncp)
     # dense corrections per pair: the pinned pressure and the point-source column,
     # over the level's by-target view in one thread region (the tasks own targets;
     # a region per offset, 316 per level, cost 48 s on a 96-core node)
@@ -508,25 +511,30 @@ function _spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::Abstr
             end
         end
     end
-    # 3. transform back and extract (unnormalised backward transforms: divide by the lattice size)
+    # 3. transform back and extract (unnormalised backward transforms: divide by the lattice size),
+    #    for the level's targets only: any other box's spectrum is zero (ghosts are never targets)
     β = α / n^D
+    tord = il.torder
     if RP
         Y = ws.Y
         Yr, Ûh = reshape(Y, ldims), reshape(Û, hdims)
-        _transform_boxes!(nl) do b
+        _transform_boxes!(length(tord)) do g
+            b = tord[g] - off
             mul!(_slab(Yr, b), ws.bwd, _slab(Ûh, b))
         end
-        Threads.@threads :dynamic for j in 1:nl
+        Threads.@threads :dynamic for g in eachindex(tord)
+            j = tord[g] - off
             @inbounds for a in 1:nc, i in 1:N
                 pL[(a - 1) * N + i, j] += β * _cassemble(S, ntuple(k -> Y[embed[i], (a - 1) * np + k, j], np))
             end
         end
     else
         Ûr = reshape(Û, ldims)
-        _transform_boxes!(nl) do b
-            ws.bwd * _slab(Ûr, b)
+        _transform_boxes!(length(tord)) do g
+            ws.bwd * _slab(Ûr, tord[g] - off)
         end
-        Threads.@threads :dynamic for j in 1:nl
+        Threads.@threads :dynamic for g in eachindex(tord)
+            j = tord[g] - off
             @inbounds for a in 1:nc, i in 1:N
                 pL[(a - 1) * N + i, j] += β * _cassemble(S, ntuple(k -> Û[embed[i], (a - 1) * np + k, j], np))
             end
