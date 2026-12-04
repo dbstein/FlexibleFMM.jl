@@ -54,12 +54,13 @@ of a unit density on the unit box and `m = ∫_Ω |f|` in two dimensions, the la
 its own distance). From `tol` follow the order (`default_order`), the parameters of
 a `method` given as a type (`method_for_tolerance`: `KernelIndependent`,
 `SquareKernelIndependent` or `BlackBox`, `CubeKernelIndependent{3}`), and the
-refinement: a box of width `w` is split while `δ·w² > tol·m`, `δ` the larger of the
-tail of its Chebyshev coefficients and the error of its interpolant at its
+refinement: a box of width `w` is split while `δ·w² > c·tol·m`, `δ` the larger of
+the tail of its Chebyshev coefficients and the error of its interpolant at its
 children's nodes (so a narrow feature may be resolved less finely in `f` than a
-broad one of the same weight in `u`). Given a method instance instead, `tol`
-defaults to what that method delivers (`method_tolerance`), and `order` to the
-order for that `tol`.
+broad one of the same weight in `u`); `c = 1` in two dimensions and 10 in three,
+where the tree's error is far below that bound (`_refinement_slack`). Given a
+method instance instead, `tol` defaults to what that method delivers
+(`method_tolerance`), and `order` to the order for that `tol`.
 
 `nodes`: with Gauss–Legendre nodes the moments of a leaf's interpolant are Gauss sums
 of `f`, which the far field sees, so the potential is more accurate on the same tree
@@ -136,6 +137,15 @@ fewer leaves pay (twice to three times faster at `1e-2` and `1e-3`), and at most
 """
 default_order(tol::Real) = clamp(2 * ceil(Int, 2 * log10(1 / tol) / 3 - 1e-9), 4, 16)
 default_order(tol::Real, ::Val{D}) where {D} = D == 3 ? clamp(default_order(tol), 6, 12) : default_order(tol)
+
+# The refinement's tolerance is c·tol. In three dimensions the potential's error from
+# the tree is far below the criterion's bound: over the calibration problems (six
+# densities, Laplace and Stokeslet, tol 1e-2 … 1e-8, orders 5 … 12) the largest error
+# from the tree alone was 0.1 of the rule's tolerance, so the far field's floor at the
+# calibrated p sets the error, and no plan went over tol with c up to 31.6 (some did
+# at 100). c = 10 keeps the tree's share at most tol in the worst case seen
+# (`docs/notes/volume_benchmarks.md`). Two dimensions are not calibrated: c = 1.
+_refinement_slack(::Val{D}) where {D} = D == 3 ? 10.0 : 1.0
 
 """
     method_for_tolerance(M, kernel, tol) -> method
@@ -448,7 +458,7 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
     length(f0) == C || throw(ArgumentError("the density must have $C component" * (C == 1 ? "" : "s")))
     Tf = promote_type(T, eltype(f0))
     Tf <: Number || throw(ArgumentError("the density must be a number, or $C of them"))
-    rule = DensityRule(f, Tf, origin, W, Int(order), wpow - D, Float64(tol), Int(min_level), Int(max_level), threaded, C;
+    rule = DensityRule(f, Tf, origin, W, Int(order), wpow - D, _refinement_slack(Val(D)) * Float64(tol), Int(min_level), Int(max_level), threaded, C;
                        degree=degree === nothing ? nothing : Int(degree), nodes=nodes)
     # first pass: the levels of the rule alone, for ∫|f|; second pass: the tree, against it
     cells = [zero(SVector{D,Int})]

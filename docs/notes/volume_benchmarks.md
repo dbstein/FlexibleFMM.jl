@@ -308,6 +308,79 @@ solutions are equal or lower with Gauss–Legendre nodes, 9.5 times on the adapt
 400 Gaussians in 2D; at order 12 on a uniform 2D tree they are 2.8e-5 against
 1.5e-5, near the precision of Float32 on both host and device.
 
+## The refinement constant in 3D
+
+The refinement splits a box while `δ·w² > c·tol·m`. In three dimensions `c` is now
+10, where it was 1; two dimensions keep 1. The order rule and the cube method's `p`
+are unchanged. Scripts and logs: `bench/volume/compare/calibration/`.
+
+**The sweep.** Six densities on the unit cube, `Laplace3D` unless said:
+
+- the papers' Gaussian;
+- our two Gaussians;
+- a Gaussian of width 0.09 with one of width 0.008 beside it (`multi`);
+- a Gaussian wave packet, `exp(-|x-c|²/0.09²)·cos(k·x)`, `k = (25, 10, 5)` (`packet`);
+- the two-Gaussian Stokes flow (`Stokeslet3D`);
+- the sixty Gaussians.
+
+Each was run at orders 5 to 12, `p` 4 to 12, and the refinement's tolerance on
+half-decades from `1e-1` to `1e-9`. Every run records the error over all nodes
+(of `scale`), the leaves and one application (best of 3). Any rule, `q(tol)`,
+`p(tol)` and `c`, is then scored offline against the same runs at each `tol` on
+half-decades from `1e-2` to `1e-8`.
+
+A first version of `multi` and `packet` had width 0.15 centred in the cube. At the
+faces the potential is still 1.5e-5 of its peak there, so the box cuts off density
+that the closed form counts. Every run sat at 1e-4 whatever the parameters, so the
+width is now 0.09 (4e-14 at the faces).
+
+**What sets the error.** The far field does, at the calibrated `p`: the fastest `p`
+is the calibrated one at every tolerance. The error over `tol` cycles with the
+steps of `p`, between 0.02 and 0.67, almost independent of `c` and `q`. The tree's
+own error, in the runs where the far field is not the floor, is at most 0.1 of the
+refinement's tolerance (`many3`), and typically 1e-3. The tree is quantized: one
+more split cuts a leaf's `δ·w²` by about `2^(q+2)`, so leaves are accepted anywhere
+below the bound. Each problem's fastest run within `tol` is at `c` from 100 to
+30,000.
+
+**Rules with a constant `c`, `p` the calibrated one** (over all problems and
+tolerances):
+
+| rule | over `tol` | worst error / `tol` | speedup over `c = 1` (geometric mean, 71 cases) |
+|---|---|---|---|
+| `c = 1`, `default_order` | none | 0.62 | 1 |
+| `c = 3.16` | none | 0.61 | 1.37 |
+| `c = 10` | none | 0.60 | 1.83 |
+| `c = 31.6` | none | 0.67 | 2.40 |
+| `c = 100` | `many3` and the Stokes flow, at some orders | | |
+| `c = 316` | every problem, at some tolerance | | |
+
+The best smooth order rule, `q = round(a + b·log₁₀(1/tol))`, gains about 10% over
+`default_order` at each `c`, which is within the noise; the order rule stays.
+`c = 10` is chosen over 31.6 for the margin: at the worst tree seen it keeps the
+tree's share at most `tol`.
+
+**Verification**, alternating the two rules per case, same `p` and order, best of
+5 applications. Speedup of `c = 10` over `c = 1`, by `tol`:
+
+| problem | `1e-2` | `1e-3` | `1e-4` | `1e-5` | `1e-6` | `1e-7` | `1e-8` | worst error / `tol` (`c = 10`) |
+|---|---|---|---|---|---|---|---|---|
+| papers' Gaussian | 2.30 | 2.54 | 2.19 | 1.25 | 2.87 | 2.21 | 1.28 | 0.57 |
+| two Gaussians | 1.33 | 2.47 | 1.70 | 1.54 | 1.60 | 1.56 | 1.68 | 0.31 |
+| `multi` | 1.58 | 1.50 | 1.53 | 1.38 | 1.68 | 1.55 | 1.19 | 0.60 |
+| `packet` | 2.31 | 1.63 | 2.45 | 1.96 | 1.63 | 2.20 | 1.86 | 0.46 |
+| Stokes flow | 1.90 | 3.28 | 2.00 | 1.54 | 1.88 | 1.64 | 1.61 | 0.60 |
+| sixty Gaussians | 1.60 | 1.87 | 1.97 | 1.71 | 1.63 | 1.56 | 1.49 | 0.21 |
+
+1.78 in geometric mean. The errors are within 0.07 of `tol` of those at `c = 1` in
+every case: the far field's floor, as above. The tree at `c = 10` is the tree of
+`c = 1` at `10·tol`.
+
+What remains is not a constant: each problem's optimum is still 2 to 3 times faster
+than the rule (geometric mean). Closing that gap needs a sharper estimate of a
+leaf's error in `u` than `δ·w²`. When the tree is given (a PDE solver's), none of
+this applies: `tol` then sets only `p` and the order.
+
 ## volumential against ours, 2D
 
 volumential's own benchmark (`scripts/benchmark_laplace_volume.py`, run as
@@ -361,7 +434,8 @@ volumential's errors to two digits until its FMM's floor, then about 64 per halv
    delivers `1.6e-4` of `max|u|` on the papers' Gaussian. This is 2 to 5 times of
    application time on these problems. Single smooth features favour high orders
    most, so the rule should be recalibrated on a wider set of densities before it
-   changes.
+   changes. Done for the refinement: in 3D it takes `10·tol`, 1.8 times faster at the
+   same error, and the order rule and `p` stand. See "The refinement constant in 3D".
 2. **The leaf basis in 3D.** Revisit total and Euclidean degree with both sides
    truncated, which the report of §1 left as an option for 3D. It is now the
    largest measured difference from PVFMM. Order 9, our odd step, was the cheap

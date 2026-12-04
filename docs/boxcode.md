@@ -362,6 +362,21 @@ first pass gives it from the integrals of the accepted boxes, summed into their
 ancestors. For two Gaussians of widths 0.06 and 0.03 and `max|u| = 1`, `scale` is
 0.63 to 0.68 from `tol = 1e-2` to `1e-6` (the errors are in Performance).
 
+The refinement in three dimensions takes `10·tol` (`_refinement_slack`). The
+criterion bounds a leaf's share of `u` by `δ·w²`, and the error the tree actually
+leaves is far below it. Over six densities (one, two and sixty Gaussians, a
+Gaussian with a narrow one beside it, a wave packet, a Stokes flow), `tol` from
+`1e-2` to `1e-8` and orders 5 to 12, the largest error from the tree alone was 0.1
+of the rule's tolerance, and the error of the result was the far field's floor at
+the calibrated `p` (up to 0.67 of `tol`). No plan went over `tol` with the factor up
+to 31.6; some did at 100. 10 keeps the tree's share at most `tol` in the worst case
+seen, and the applications are 1.2 to 3.3 times faster (1.8 in geometric mean) at
+the same error (`docs/notes/volume_benchmarks.md`, "The refinement constant in 3D").
+The order rule and `p` were rechecked against the same data: the fastest `p` is the
+calibrated one at every tolerance, and the best smooth order rule gains 10% over
+`default_order`, within the noise of the measurements. Two dimensions are not
+recalibrated (factor 1).
+
 The order in three dimensions is the same rule within 6:12. The floor: a leaf of
 order 4 has 64 nodes, and the translations of the cube method cost per leaf many
 times what those do, so fewer and larger leaves pay. Unknowns (thousands) and

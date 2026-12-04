@@ -172,9 +172,9 @@ end
     g = randn(rng, size(bc.density))
     v0 = volume_potential(bc, g)
     @test mrd(volume_potential!(u, dbc, g), v0) < 1e-13
-    # every list in several chunks
+    # every list in several chunks: a full one and the padded remainder (the 3D tree is too coarse for more)
     dch = DeviceBoxCode(bc; chunk=64, near_chunk=16)
-    @test all(length(c) > 2 for c in dch.fine_chunks)
+    @test all(length(c) > 1 for c in dch.fine_chunks)
     @test mrd(volume_potential!(u, dch, g), v0) < 1e-13
     volume_potential!(u, dbc, bc.density)
     @test maximum(abs, u - nodal(uex, box_nodes(bc))) < bc.tol * bc.scale

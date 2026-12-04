@@ -1,0 +1,6 @@
+many3  q  5 p  4 tref 3.2e-01 | leaves    6224 N    778000 | err/scale 4.65e-03 err/umax 7.18e-03 scale 3.988e+00 | apply 0.0872 build 7.04
+many3  q  5 p  4 tref 1.0e-03 | leaves   35463 N   4432875 | err/scale 1.90e-04 err/umax 2.87e-04 scale 3.987e+00 | apply 0.4415 build 0.70
+many3  q  5 p  6 tref 1.0e-05 | leaves  235621 N  29452625 | err/scale 1.85e-06 err/umax 2.78e-06 scale 3.987e+00 | apply 6.9576 build 6.25
+many3  q  5 p  8 tref 3.2e-04 | leaves   53593 N   6699125 | err/scale 1.34e-06 err/umax 2.01e-06 scale 3.987e+00 | apply 3.0690 build 0.99
+many3  q  5 p  8 tref 1.0e-04 | leaves   86017 N  10752125 | err/scale 2.15e-07 err/umax 3.24e-07 scale 3.987e+00 | apply 4.8138 build 1.76
+many3  q  5 p  8 tref 3.2e-05 | leaves  134961 N  16870125 | err/scale 1.03e-07 err/umax 1.54e-07 scale 3.987e+00 | apply 7.5420 build 3.48

@@ -1,0 +1,10 @@
+flow3  q  5 p  4 tref 3.2e-01 | leaves     267 N    100125 | err/scale 4.33e-03 err/umax 5.08e-03 scale 1.717e+01 | apply 0.0189 build 7.44
+flow3  q  5 p  4 tref 3.2e-03 | leaves    2598 N    974250 | err/scale 1.25e-03 err/umax 1.46e-03 scale 1.718e+01 | apply 0.1782 build 0.78
+flow3  q  5 p  6 tref 3.2e-04 | leaves    6784 N   2544000 | err/scale 2.60e-05 err/umax 3.04e-05 scale 1.718e+01 | apply 1.9102 build 1.31
+flow3  q  5 p  6 tref 1.0e-04 | leaves   10851 N   4069125 | err/scale 2.73e-05 err/umax 3.19e-05 scale 1.718e+01 | apply 3.0647 build 1.51
+flow3  q  5 p  8 tref 3.2e-03 | leaves    2598 N    974250 | err/scale 8.04e-06 err/umax 9.40e-06 scale 1.718e+01 | apply 1.4169 build 2.04
+flow3  q  5 p  8 tref 1.0e-03 | leaves    3991 N   1496625 | err/scale 2.64e-06 err/umax 3.09e-06 scale 1.718e+01 | apply 2.2934 build 2.05
+flow3  q  5 p  8 tref 3.2e-04 | leaves    6784 N   2544000 | err/scale 8.87e-07 err/umax 1.04e-06 scale 1.718e+01 | apply 3.7555 build 2.08
+flow3  q  5 p  8 tref 1.0e-04 | leaves   10851 N   4069125 | err/scale 5.71e-07 err/umax 6.67e-07 scale 1.718e+01 | apply 5.7405 build 2.34
+flow3  q  5 p  8 tref 3.2e-05 | leaves   17032 N   6387000 | err/scale 5.71e-07 err/umax 6.67e-07 scale 1.718e+01 | apply 9.5206 build 2.71
+flow3  q  5 p 10 tref 3.2e-05 | leaves   17032 N   6387000 | err/scale 4.35e-08 err/umax 5.08e-08 scale 1.718e+01 | apply 19.8534 build 5.35
