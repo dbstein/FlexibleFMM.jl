@@ -72,6 +72,19 @@ end
     @test mrd(u32, volume_potential(b32)) < 1e-4
     X = box_nodes(b32)
     @test maximum(abs(u32[k] - box_u(Float64.(X[k])...)) for k in eachindex(u32)) < 1e-4 * b32.scale
+    # a Float64 plan in single precision on the device (Metal has no Float64): its
+    # operators and tables in Float32, the host's potential to their rounding, and a
+    # tolerance below what a Float32 plan takes (5.96e-5)
+    d6 = DeviceBoxCode(bc; eltype=Float32)
+    u6 = volume_potential!(Matrix{Float32}(undef, size(bc.density)), d6, Float32.(bc.density))
+    @test eltype(u6) == Float32 && mrd(u6, volume_potential(bc)) < 1e-5
+    X6 = box_nodes(bc)
+    @test maximum(abs(u6[k] - box_u(X6[k]...)) for k in eachindex(u6)) < 1e-5 * bc.scale
+    @test FlexibleFMM._device_real(Float32, Float64) == Float32
+    @test FlexibleFMM._device_real(ComplexF32, Float64) == Float32
+    @test FlexibleFMM._device_real(ComplexF64, Float64) == Float64
+    @test FlexibleFMM._device_real(eltype(gd), Float64) == Float64
+    @test FlexibleFMM._device_real(Float64, Float32) == Float32
 end
 
 @testset "device box code: robustness and errors" begin
@@ -149,6 +162,10 @@ end
     u32 = volume_potential!(similar(b32.density), d32, b32.density)
     @test eltype(u32) == Float32
     @test mrd(u32, volume_potential(b32)) < 1e-4
+    # a Float64 plan in single precision on the device
+    d6 = DeviceBoxCode(bc; eltype=Float32)
+    u6 = volume_potential!(Matrix{Float32}(undef, size(bc.density)), d6, Float32.(bc.density))
+    @test eltype(u6) == Float32 && mrd(u6, volume_potential(bc)) < 1e-5
     # after a non-finite density the next application is the clean one, bitwise
     clean = volume_potential!(similar(bc.density), dbc, bc.density)
     bad = copy(bc.density)
@@ -187,4 +204,9 @@ end
     u32 = volume_potential!(similar(b32.density), d32, b32.density)
     @test eltype(u32) == Float32
     @test mrd(u32, volume_potential(b32)) < 1e-4
+    # a Float64 plan in single precision on the device
+    b64 = BoxCode(Stokeslet2D(), stokes2_f; bbox=UNIT_BOX, tol=1e-6)
+    d6 = DeviceBoxCode(b64; eltype=Float32)
+    u6 = volume_potential!(Matrix{Float32}(undef, size(b64.density)), d6, Float32.(b64.density))
+    @test eltype(u6) == Float32 && mrd(u6, volume_potential(b64)) < 1e-5
 end

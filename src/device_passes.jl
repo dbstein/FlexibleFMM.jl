@@ -69,14 +69,15 @@ end
 
 """
     DeviceEvaluator(fmm, to=identity; fast=false)
-    DeviceEvaluator(dt::DeviceTree, method, ops, to; fast=false)
+    DeviceEvaluator(dt::DeviceTree, method, ops, to; fast=false, real=nothing)
 
 The evaluation data from a host FMM (uploaded) or from a device tree and the
-levels' operators.
+levels' operators; `real`, a kernel-independent method's surfaces in that type
+(the box code's lower precision, where the device evaluates no kernel).
 """
-function DeviceEvaluator(dt::DeviceTree{D,T}, m, ops::Vector, to; fast::Bool=false) where {D,T}
+function DeviceEvaluator(dt::DeviceTree{D,T}, m, ops::Vector, to; fast::Bool=false, real::Union{Nothing,Type}=nothing) where {D,T}
     n = nnodes(dt)
-    far = _device_far(ops, m, nlevels(dt), to, Val(D))
+    far = real === nothing ? _device_far(ops, m, nlevels(dt), to, Val(D)) : _device_far(ops, m, nlevels(dt), to, Val(D), real)
     K = fast ? fastmath(near_kernel(m)) : near_kernel(m)
     centers = similar(dt.sources, SVector{D,T}, n)
     _centers!(get_backend(dt.level), 256)(centers, dt.cell, dt.level, dt.origin, dt.W0; ndrange=n)
@@ -157,7 +158,7 @@ _pad_cols(n::Integer) = n <= 16 ? 16 : (s = 1 << (60 - leading_zeros(Int64(n)));
 function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, leaf_nodes::Vector, to;
                       cache::Union{Nothing,OperatorCache}=nothing, tol::Real=0, fast::Bool=false,
                       eltype::Type=operator_eltype(m), verbose::Bool=false, chunk::Integer=4096,
-                      merge_levels::Bool=true) where {D,T}
+                      merge_levels::Bool=true, real::Type=floattype(m.kernel)) where {D,T}
     t_start = time()
     m isa AbstractKernelIndependent || m isa HarmonicMethod ||
         throw(ArgumentError("the device passes are written for the kernel-independent and harmonic methods"))
@@ -166,15 +167,16 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     nc = 1 << D
     nc_kernel = ncomp(K, Val(D))
     Nm, pml, pll, Nl = multipole_length(m), partial_multipole_length(m), partial_local_length(m), local_length(m)
-    R = floattype(K)
+    R = real                             # the real numbers on the device: the kernel's, or a lower precision
+    lower = R != floattype(K)            # (`DeviceBoxCode` only: its device evaluates no kernel)
     TO = eltype                          # the operators' and expansions' eltype: the kernel's, or complex for
                                          # complex densities (the operators promote; no complex GEMM on Metal)
-    TO <: Number && promote_type(TO, operator_eltype(m)) == TO ||
+    TO <: Number && (promote_type(TO, operator_eltype(m)) == TO || lower && Base.real(TO) == R) ||
         throw(ArgumentError("eltype must hold the operators' element type " * string(operator_eltype(m))))
     pinv = m isa AbstractKernelIndependent      # the harmonic methods have no partial-to-expansion transforms
     nb = pinv ? 1 : _nblocks(m)                 # scalar expansions per box, translated as columns of one pair
     Ns = Nm ÷ nb                                # rows of the scalar operators and permutations
-    t_dev = @elapsed dev = DeviceEvaluator(dt, m, ops, to; fast=fast)
+    t_dev = @elapsed dev = DeviceEvaluator(dt, m, ops, to; fast=fast, real=lower ? R : nothing)
     lo = [first(dt.level_range[l]) for l in 1:L]
     nl = [length(dt.level_range[l]) for l in 1:L]
     # the dense translation operators: one per symmetry class for the cube method

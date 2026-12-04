@@ -13,8 +13,8 @@ ws = BoxWorkspace(bc)
 volume_potential!(u, bc, g, ws)       # another density on the same tree, in place
 v  = evaluate(bc, u, targets)         # the leaf interpolant of u anywhere in the box
 
-dbc = DeviceBoxCode(bc, MtlArray)     # the same plan on a device (Metal: a Float32 kernel)
-fd  = MtlArray(bc.density); ud = similar(fd)
+dbc = DeviceBoxCode(bc, MtlArray; eltype=Float32)   # the same plan on a device, in Float32 (Metal has no Float64)
+fd  = MtlArray(Float32.(bc.density)); ud = similar(fd)
 volume_potential!(ud, dbc, fd)
 
 b3 = BoxCode(Laplace3D(), f3; bbox=(SVector(0.0, 0.0, 0.0), 1.0), tol=1e-4)   # method=CubeKernelIndependent{3}
@@ -429,7 +429,8 @@ What a tolerance cannot do:
   estimate computed from samples can know what the samples do not show;
   `min_level` is the guard, and it is the user's knowledge of the density.
 - **Go below the arithmetic.** `tol ≥ 500·eps`: `1.1e-13` in Float64, `6e-5` in
-  Float32 (where the kernel-independent check maps truncate at `50·eps`).
+  Float32 (where the kernel-independent check maps truncate at `50·eps`). A device
+  in Float32 under a Float64 plan rounds at about `1e-6` of `scale`.
 - **Give relative accuracy in a cancelling `u`.** The error is relative to `scale`.
 
 ## Checks
@@ -692,7 +693,14 @@ level (the merged list's log law is the scalar one), which the squares bear with
 their 7 operators per level and the circles, with 40, do not: 17 ms for a tree the
 host does in 2.5 ms. In 3D the device is 10 to 12 times the host.
 
-Metal has no Float64, so `tol ≥ 6e-5` there. The suite runs the device code on
+Metal has no Float64. A plan in Float64 goes to it with `eltype=Float32`: the
+tree's coordinates, the operators and the tables are rounded to Float32 on the way,
+and the plan's tolerance, order and tree are the host's. The error of `Laplace2D`
+against the exact potential is then that of the host down to `tol = 1e-5`, and
+`4.5e-7` and `4.2e-7` of `scale` at `1e-6` and `1e-7` (host `1.6e-7`, `1.1e-8`);
+for `Laplace3D` it is `9.5e-7` at `1e-6` (host `6.0e-8`). At `1e-3` and `1e-4`,
+where a Float32 kernel can build the plan, the two give the same tree and order and
+times within 4%. The suite runs the device code on
 KernelAbstractions' CPU backend in Float64, where it reproduces the host's
 potentials to `1e-13` (`test/test_device_boxcode.jl`: adaptive and uniform trees in
 two and three dimensions, the Stokeslets in both, every list cut into several

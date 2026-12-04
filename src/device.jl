@@ -46,9 +46,9 @@ end
 Adapt.@adapt_structure DeviceSurface
 Adapt.@adapt_structure DeviceHarmonic
 
-function _device_far(ops::Vector, ::AbstractKernelIndependent, L::Int, to, ::Val{D}) where {D}
+function _device_far(ops::Vector, ::AbstractKernelIndependent, L::Int, to, ::Val{D}, R::Type=eltype(ops[1].extra.ysoa)) where {D}
     ys = ops[1].extra.ysoa
-    ysoa = Array{eltype(ys),3}(undef, size(ys, 1), D, L)
+    ysoa = Array{R,3}(undef, size(ys, 1), D, L)
     for l in 1:L
         ysoa[:, :, l] = ops[l].extra.ysoa
     end

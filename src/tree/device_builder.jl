@@ -16,7 +16,8 @@
 The flat tree on the device: the fields of `Tree` as `Int32`/`UInt8` device arrays
 (`points` as `plo`/`phi`), plus the sorted points. Built by `device_tree` from
 points on the device, or uploaded from a host `Tree` with `DeviceTree(tree, to)`
-(without the points). `Tree(dt)` downloads one (and builds the interaction lists).
+(without the points; `DeviceTree(tree, to, Tc)` with the coordinates in `Tc`).
+`Tree(dt)` downloads one (and builds the interaction lists).
 """
 struct DeviceTree{D,T,VP,VC,VI,VB,AI}
     origin::SVector{D,T}
@@ -51,17 +52,17 @@ nlevels(dt::DeviceTree) = length(dt.level_range)
 npoints(dt::DeviceTree) = length(dt.perm)
 ngroups(dt::DeviceTree) = length(dt.group_sizes)
 
-function DeviceTree(tree::Tree{D,T}, to) where {D,T}
+function DeviceTree(tree::Tree{D,T}, to, ::Type{Tc}=T) where {D,T,Tc}
     plo = to(Int32[first(r) for r in tree.points])
     G = ngroups(tree)
     gplo = to(Int32[first(tree.gpoints[g][i]) for g in 1:G, i in eachindex(tree.points)])
     gphi = to(Int32[last(tree.gpoints[g][i]) for g in 1:G, i in eachindex(tree.points)])
-    return DeviceTree{D,T,typeof(to(SVector{D,T}[])),typeof(to(SVector{D,Int32}[])),typeof(plo),typeof(to(UInt8[])),typeof(gplo)}(
-        tree.origin, tree.W0, tree.level_range, to(SVector{D,Int32}.(tree.cell)), to(Int32.(tree.level)),
+    return DeviceTree{D,Tc,typeof(to(SVector{D,Tc}[])),typeof(to(SVector{D,Int32}[])),typeof(plo),typeof(to(UInt8[])),typeof(gplo)}(
+        SVector{D,Tc}(tree.origin), Tc(tree.W0), tree.level_range, to(SVector{D,Int32}.(tree.cell)), to(Int32.(tree.level)),
         to(Int32.(tree.parent)), to(Int32.(tree.child_first)), plo, to(Int32[last(r) for r in tree.points]),
         to(UInt8.(tree.leaf)), to(UInt8.(tree.ghost)), to(UInt8.(tree.xlist)), to(UInt8.(tree.has_source)),
         to(Int32.(tree.colleagues)), [to(Int32.(gp)) for gp in tree.group_parent], to(Int32.(tree.perm)),
-        to(Int32.(tree.point_node)), to(SVector{D,T}[]),
+        to(Int32.(tree.point_node)), to(SVector{D,Tc}[]),
         copy(tree.group_sizes), gplo, gphi, [to(Int32.(gp)) for gp in tree.gperm], [to(Int32.(gn)) for gn in tree.gpoint_node])
 end
 

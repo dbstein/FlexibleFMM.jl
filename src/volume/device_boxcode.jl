@@ -51,7 +51,10 @@ runs on KernelAbstractions' CPU backend): a `DevicePlan` of its tree and method 
 kernel-independent one), the leaf operators, the near tables and their lists, and
 the buffers of one application, so one per concurrent application. `eltype` is the
 element type of the densities and potentials (the operators' by default; complex
-needs the device's GEMM to be, as for `DevicePlan`), `chunk` and `merge_levels`
+needs the device's GEMM to be, as for `DevicePlan`; a lower float precision than the
+plan's, as `Float32` for a `Float64` plan on Metal, which has no `Float64`, puts the
+operators and tables in it, and its rounding then bounds the accuracy: about `1e-6`
+of `scale` in `Float32`), `chunk` and `merge_levels`
 the plan's (the default chunk is the fastest measured for the short expansions of
 two dimensions), and `near_chunk` the leaves per GEMM of the near field (by default
 about 4·10⁶ gathered values).
@@ -98,7 +101,10 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     f = bc.fmm
     tree = f.tree
     TO = eltype
-    plan = DevicePlan(f, to; eltype=TO, chunk=chunk, merge_levels=merge_levels)
+    R = _device_real(TO, floattype(f.method.kernel))
+    plan = _device_plan(DeviceTree(tree, to, R), f.method, f.ops, [to(Int32.(f.s2m_nodes[l])) for l in 1:nlevels(tree)],
+                        [to(Int32.(f.leaf_nodes[l])) for l in 1:nlevels(tree)], to; cache=f.cache, eltype=TO, real=R,
+                        chunk=chunk, merge_levels=merge_levels)
     plan.pinv || throw(ArgumentError("the device box code is written for the kernel-independent methods"))
     L = nlevels(tree)
     nk = bc.ncomp
@@ -173,7 +179,7 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         get!(() -> mk3(nq, len, ns), X, (ns, len))
     end
     idx(v) = to(Int32.(v))
-    return DeviceBoxCode{typeof(plan),M,B,typeof(idx(Int[])),typeof(to(same_src)),typeof(to(T[]))}(
+    return DeviceBoxCode{typeof(plan),M,B,typeof(idx(Int[])),typeof(to(same_src)),typeof(to(R[]))}(
         plan, nq, nk, nleaves, bc.level_columns, mk(nq, nnodes(tree)), idx(bc.leaves), idx(gh), idx(tree.child_first[gh]),
         up(bc.P), mk(nq, _pad_cols(max(1, ng))), mk(nc * nq, _pad_cols(max(1, ng))),
         [l >= 3 ? up(bc.S2M[l]) : mk(1, 1) for l in 1:L],   # the pseudo-inverse folded in (`_fold_s2m`)
@@ -182,8 +188,11 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         up3(same, ncol), to(same_src), fine, [idx(ft[cl]) for cl in used], [idx(ff[cl]) for cl in used],
         [to(reshape(fs[cl], nc, :)) for cl in used], [idx(fp[cl]) for cl in used], chunks, to(Int32.(nt.nodes)), to(Int32.(nt.invnodes)),
         up(nt.sgn), up(nt.invsgn),
-        to(T.(w .^ bc.wpow)), to(T.(bc.clog .* log.(w))), Int(near_chunk), X, Y)
+        to(R.(w .^ bc.wpow)), to(R.(bc.clog .* log.(w))), Int(near_chunk), X, Y)
 end
+# the real numbers on the device: the plan's (`Tp`), or a lower float precision asked for by
+# the element type (a dual or a complex of the plan's precision keeps it)
+_device_real(::Type{TO}, ::Type{Tp}) where {TO,Tp} = (R = real(TO); R <: AbstractFloat && promote_type(R, Tp) == Tp ? R : Tp)
 
 # The classes of the colleague slots for the pairs with a refined colleague: for a
 # kernel with the symmetries of the tables (`covariant`) the slots of one class are
