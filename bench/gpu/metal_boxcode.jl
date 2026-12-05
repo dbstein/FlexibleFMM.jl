@@ -2,7 +2,8 @@
 # the threaded host box code: uniform trees and an adaptive one in two dimensions,
 # adaptive trees in three, the Stokeslets of both, the error against an exact solution, and the
 # recovery from a non-finite density (Metal's matrix multiply reads its output at
-# β = 0; the suite's CPU backend cannot show it).
+# β = 0; the suite's CPU backend cannot show it), and the device's memory given back by
+# box codes that were applied and dropped.
 #     julia --project=bench/gpu -t auto bench/gpu/metal_boxcode.jl
 using FlexibleFMM, Metal, StaticArrays, Random, Printf, LinearAlgebra
 import Logging
@@ -129,3 +130,16 @@ volume_potential!(u, dbc, MtlArray(bad))
 println("   non-finite outputs with the bad density: ", count(!isfinite, Array(u)), " of ", length(u))
 volume_potential!(u, dbc, fv)
 println("   the next application equals the clean one bitwise: ", Array(u) == clean)
+println("the device's memory, three box codes built, applied and dropped:")
+bc = dbc = fv = u = nothing
+GC.gc(true)
+allocated() = Metal.device().currentAllocatedSize / 2^20
+a0 = allocated()
+held = 0.0
+for _ in 1:3
+    r = run(CubeKernelIndependent{3}(Laplace3D(Float32); p=6), two3, bbox3; tol=1f-4, order=8)
+    global held = max(held, allocated() - a0)
+    r = nothing
+    GC.gc(true)
+end
+@printf("   %.0f MB held by one, %.0f MB left after the three are dropped\n", held, allocated() - a0)
