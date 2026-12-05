@@ -116,7 +116,17 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     mk(r, c) = fill!(similar(plan.multipoles, r, c), zero(TO))
     mk3(r, c, s) = fill!(similar(plan.multipoles, r, c, s), zero(TO))
     up(A) = to(Matrix{TO}(A))
-    up3(A, s) = to(reshape(Matrix{TO}(A), size(A, 1), :, s))     # the column blocks of A as slices
+    # a device array of s slices, each filled by f(S, k) on the host and uploaded in turn: the
+    # tables stacked whole in the kernel's precision were several times the device's copy
+    function up3(f, r, c, s)
+        A = similar(plan.multipoles, r, c, s)
+        S = Matrix{TO}(undef, r, c)
+        for k in 1:s
+            f(S, k)
+            copyto!(A, (k - 1) * length(S) + 1, S, 1, length(S))
+        end
+        return A
+    end
     gh = reduce(vcat, bc.ghosted)
     ng = length(gh)
     # the near lists: a colleague with a density of its own on the leaf's level (a leaf
@@ -147,10 +157,11 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         end
     end
     ωr = kron(Matrix{T}(I, nk, nk), reshape(bc.ω, 1, :))        # a row of ω per component
-    same = vcat(reduce(hcat, [expand_table(nt, k) for k in 1:ncol]), repeat(ωr, 1, ncol))
+    table!(S, t, ω) = (S[1:nq, :] .= expand_table(nt, t); S[nq+1:end, :] .= ω; S)     # [T̂ₜ; ω]
+    same = up3((S, k) -> table!(S, k, ωr), nq + nk, nq, ncol)
     used = [cl for cl in 1:ncl if !isempty(ft[cl])]
-    fine = [up3(vcat(reduce(hcat, [expand_table(nt, ncol + (j - 1) * ncol + sc.rep[cl]) for j in 1:nc]), repeat(ωr ./ nc, 1, nc)), nc)
-            for cl in used]
+    ωf = ωr ./ nc
+    fine = [up3((S, j) -> table!(S, ncol + (j - 1) * ncol + sc.rep[cl], ωf), nq + nk, nq, nc) for cl in used]
     # the GEMMs of a class: whole targets, at most `pair_chunk` pairs (a target has fewer than 3^D)
     pair_chunk = max(Int(near_chunk), ncol)
     chunks = [NTuple{4,Int}[] for _ in used]
@@ -185,7 +196,7 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         [l >= 3 ? up(bc.S2M[l]) : mk(1, 1) for l in 1:L],   # the pseudo-inverse folded in (`_fold_s2m`)
         [l >= 3 ? up(_fold_l2t(f.ops[l].extra, bc.L2T[l])) : mk(1, 1) for l in 1:L],
         [mk(nq, size(plan.pM[l], 2)) for l in 1:L], [mk(nq, size(plan.pLq[l], 2)) for l in 1:L],
-        up3(same, ncol), to(same_src), fine, [idx(ft[cl]) for cl in used], [idx(ff[cl]) for cl in used],
+        same, to(same_src), fine, [idx(ft[cl]) for cl in used], [idx(ff[cl]) for cl in used],
         [to(reshape(fs[cl], nc, :)) for cl in used], [idx(fp[cl]) for cl in used], chunks, to(Int32.(nt.nodes)), to(Int32.(nt.invnodes)),
         up(nt.sgn), up(nt.invsgn),
         to(R.(w .^ bc.wpow)), to(R.(bc.clog .* log.(w))), Int(near_chunk), X, Y)
