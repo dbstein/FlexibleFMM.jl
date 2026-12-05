@@ -480,9 +480,11 @@ end
     NearTables
 
 The near-field tables of the unit target box by class. Table `t` is that of the
-source at colleague slot `k` (`t = k`, the box itself included) or of child `j` of
-the colleague at slot `k` (`t = 3^D + (j-1)·3^D + k`; none for the box's own slot,
-`class[t] = 0`). With `π = nodes[:, perm[t]]` and its signs `s = sgn[:, perm[t]]`
+source at colleague slot `k` (`t = k`, the box itself included), of child `j` of
+the colleague at slot `k` (`t = 3^D + (j-1)·3^D + k`, a source of half the width),
+or, for a target that is child `j` of its parent, of the colleague at slot `k` of
+that parent (`t = 3^D·(1 + 2^D) + (j-1)·3^D + k`, a source of twice the width);
+none for the box's or the parent's own slot (`class[t] = 0`). With `π = nodes[:, perm[t]]` and its signs `s = sgn[:, perm[t]]`
 (all 1 for a scalar kernel), `table[π[i], π[j]] = s[i]·s[j]·reps[class[t]][i, j]`
 (`expand_table`): in an application the source's density is gathered through `π`
 with the signs and the product added through `π` with the signs (read through its
@@ -495,6 +497,7 @@ struct NearTables{T}
     ncomp::Int
     reps::Vector{Matrix{T}}
     fine::Vector{Bool}            # per class: a source of half the width
+    coarse::Vector{Bool}          # per class: a source of twice the width
     class::Vector{Int}            # per table
     perm::Vector{Int}             # per table: a column of `nodes`
     nodes::Matrix{Int}            # ncomp·q^D × |G|
@@ -505,7 +508,7 @@ struct NearTables{T}
 end
 NearTables{T}(nt::NearTables{T}) where {T} = nt
 NearTables{T}(nt::NearTables) where {T} =
-    NearTables{T}(nt.q, nt.ncomp, [Matrix{T}(A) for A in nt.reps], nt.fine, nt.class, nt.perm, nt.nodes, nt.sgn,
+    NearTables{T}(nt.q, nt.ncomp, [Matrix{T}(A) for A in nt.reps], nt.fine, nt.coarse, nt.class, nt.perm, nt.nodes, nt.sgn,
                   nt.invnodes, nt.invsgn, nt.permuted)
 
 # The scaling law of the tables: that of width w is w^p·(T̂ + C·log(w)·1ωᵀ) for the
@@ -533,8 +536,11 @@ end
 
 The tables of the unit target box for a scalar or `D × D` kernel with a scaling
 law: in two dimensions `log_scaling`, in three `homogeneity(K) == -1`. With the
-symmetry classes 3 + 5 tables of the 9 + 32 are built in 2D and 4 + 9 of the
-27 + 208 in 3D. `nodes`: the leaves' nodes (`leaf_points`).
+symmetry classes 3 + 5 + 5 tables of the 9 + 32 + 32 (the same width, half, twice)
+are built in 2D and 4 + 9 + 9 of the 27 + 208 + 208 in 3D: a coarse source is at
+`-2` times the position of the fine source of the reversed pair, so the classes and
+the stabilisers are those of the fine sources. `nodes`: the leaves' nodes
+(`leaf_points`).
 """
 function near_tables(K, ::Val{D}, q::Int; nodes::Symbol=:legendre) where {D}
     _, clog = table_scaling(K, Val(D))
@@ -548,23 +554,27 @@ function near_tables(K, ::Val{D}, q::Int; nodes::Symbol=:legendre) where {D}
     self = self_colleague_slot(Val(D))
     ncol = 3^D
     sym = covariant(K)
-    keys = Tuple{Bool,SVector{D,Int}}[]            # per class: fine, and the centre in quarters of the target's width
-    class = zeros(Int, ncol * (1 + length(chs)))
+    nc = length(chs)
+    # per class: the source's width (0 the same, 1 half, 2 twice), and its centre in quarters of the target's width
+    keys = Tuple{Int,SVector{D,Int}}[]
+    class = zeros(Int, ncol * (1 + 2nc))
     perm = fill(id, length(class))
     for t in eachindex(class)
         k = (t - 1) % ncol + 1
-        j = (t - 1) ÷ ncol
-        (j > 0 && k == self) && continue
-        c4 = j == 0 ? 4 * SVector{D,Int}(cols[k]) : 4 * SVector{D,Int}(cols[k]) + 2 * SVector{D,Int}(chs[j]) .- 1
-        key = (j > 0, sym ? canonical_offset(c4) : c4)
+        m = (t - 1) ÷ ncol
+        (m > 0 && k == self) && continue
+        kind = m == 0 ? 0 : m <= nc ? 1 : 2
+        o = SVector{D,Int}(cols[k])
+        c4 = kind == 0 ? 4o : kind == 1 ? 4o + 2 * SVector{D,Int}(chs[m]) .- 1 : 8o - 4 * SVector{D,Int}(chs[m-nc]) .+ 2
+        key = (kind, sym ? canonical_offset(c4) : c4)
         cl = findfirst(==(key), keys)
         cl === nothing && (push!(keys, key); cl = length(keys))
         class[t] = cl
         sym && (perm[t] = findfirst(g -> g(key[2]) == c4, G))
     end
-    reps = map(keys) do (fine, c4)
+    reps = map(keys) do (kind, c4)
         stab = sym ? [g for g in eachindex(G) if G[g](c4) == c4] : [id]
-        near_table(K, clog, r, SVector{D,Float64}(c4) ./ 4, fine ? 0.5 : 1.0, nodes[:, stab], sgn[:, stab])
+        near_table(K, clog, r, SVector{D,Float64}(c4) ./ 4, (1.0, 0.5, 2.0)[kind+1], nodes[:, stab], sgn[:, stab])
     end
     invnodes = similar(nodes)
     invsgn = similar(sgn)
@@ -572,7 +582,7 @@ function near_tables(K, ::Val{D}, q::Int; nodes::Symbol=:legendre) where {D}
         invnodes[view(nodes, :, g), g] = 1:C*q^D
         invsgn[view(nodes, :, g), g] = view(sgn, :, g)
     end
-    return NearTables{Float64}(q, C, reps, first.(keys), class, perm, nodes, sgn, invnodes, invsgn, sym)
+    return NearTables{Float64}(q, C, reps, first.(keys) .== 1, first.(keys) .== 2, class, perm, nodes, sgn, invnodes, invsgn, sym)
 end
 
 """
@@ -600,8 +610,9 @@ function expand_tables(nt::NearTables{T}) where {T}
     class = zeros(Int, length(nt.class))
     class[ts] = 1:length(ts)
     id = findfirst(g -> view(nt.nodes, :, g) == axes(nt.nodes, 1) && all(==(1), view(nt.sgn, :, g)), axes(nt.nodes, 2))
-    return NearTables{T}(nt.q, nt.ncomp, [expand_table(nt, t) for t in ts], [nt.fine[nt.class[t]] for t in ts], class,
-                         fill(id, length(class)), nt.nodes, nt.sgn, nt.invnodes, nt.invsgn, false)
+    return NearTables{T}(nt.q, nt.ncomp, [expand_table(nt, t) for t in ts], [nt.fine[nt.class[t]] for t in ts],
+                         [nt.coarse[nt.class[t]] for t in ts], class, fill(id, length(class)), nt.nodes, nt.sgn, nt.invnodes,
+                         nt.invsgn, false)
 end
 
 # ---- a truncated basis: the Chebyshev coefficients of total degree ≤ n ----
@@ -681,7 +692,7 @@ function coefficient_tables(nt::NearTables{Float64}, A::Matrix{Float64}, V::Matr
         invnodes[view(nodes, :, g), g] = 1:m
         invsgn[view(nodes, :, g), g] = view(sgn, :, g)
     end
-    return NearTables{Float64}(nt.q, C, [AC * R * VC for R in nt.reps], nt.fine, nt.class, nt.perm, nodes, sgn,
+    return NearTables{Float64}(nt.q, C, [AC * R * VC for R in nt.reps], nt.fine, nt.coarse, nt.class, nt.perm, nodes, sgn,
                                invnodes, invsgn, nt.permuted)
 end
 

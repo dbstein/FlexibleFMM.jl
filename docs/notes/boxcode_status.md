@@ -1,7 +1,8 @@
 # The box code after 3D and Stokes: choices, deferrals, open questions
 
 As of 2026-12-03, after the commits that added `Laplace3D` and then the two
-Stokeslets to the box code, on the host and on a device. `docs/boxcode.md` says
+Stokeslets to the box code, on the host and on a device; the table counts and
+sizes as of 2026-12-04, when the coarse tables replaced the ghosts. `docs/boxcode.md` says
 what the code does and gives the measurements in full; this note says which
 decisions of those two stages were judgement calls and what would reverse them,
 what was put off, and what is not understood. Everything measured is on an M3 Max
@@ -11,14 +12,14 @@ with 12 threads, Metal in Float32.
 
 Each was made without a discussion beforehand and can be reversed on its own.
 
-1. **Near tables by symmetry class in 3D, in full on the 2D host.** The 235
-   positions of the cube are 13 classes and the 41 of the square are 8; a class's
+1. **Near tables by symmetry class in 3D, in full on the 2D host.** The 443
+   positions of the cube are 22 classes and the 73 of the square are 13; a class's
    table serves its positions through a permuted gather and add. In 3D there is
-   no alternative: 235 tables are 0.5 GB at order 8 and 5.6 GB at order 12. In 2D
+   no alternative: 443 tables are 0.9 GB at order 8 and 10.6 GB at order 12. In 2D
    the classes were tried on the host and undone: the permuted loops are indexed,
    do not vectorise, and are a third to a half of a 2D near field, which came out
    up to 40% slower for `Laplace2D` and 50 to 100% slower for `Stokeslet2D`.
-   The 41 tables in full cost 22 MB at order 16 (88 MB for the Stokeslet) and
+   The 73 tables in full cost 38 MB at order 16 (153 MB for the Stokeslet) and
    leave the 2D host at the speed it had. *Reverse if* that memory matters, or if
    the permuted loops are made to vectorise.
 
@@ -45,13 +46,13 @@ Each was made without a discussion beforehand and can be reversed on its own.
    2·⌈(2/3)·log₁₀(1/tol)⌉` (the 2D rule until 2D took `s + 4`), one rule for both
    kernels. The floor is there because the cube method's
    translations cost per leaf many times what `4³` nodes do; the cap because the
-   13 tables of order 16 are 1.7 GB for the same near-field work as order 12.
+   22 tables of order 16 are 3.0 GB for the same near-field work as order 12.
    "Two orders more than `s`" was rejected when builds were long. The
    builds are short now (choice 6) and the case is weaker: `Laplace3D` gains 5 to
    15% per application at two orders more; `Stokeslet3D` applies a third faster
    at order 8 than at 6 for `1e-3` and a fifth faster for `1e-4`, for a build of
-   4.7 s against 2.0 and 2.4 s and 245 MB of tables against 44 MB, and gains
-   nothing at `1e-6`. *Reverse if* an application is repeated often enough for
+   4.7 s against 2.0 and 2.4 s and 245 MB of tables against 44 MB (with the
+   ghosts; 415 and 74 MB with the coarse tables), and gains nothing at `1e-6`. *Reverse if* an application is repeated often enough for
    the build and the memory not to count: a floor of 8 for `Stokeslet3D` is the
    candidate. `order = 8` asks for it today.
 
@@ -103,12 +104,17 @@ Each was made without a discussion beforehand and can be reversed on its own.
   (`docs/notes/volume_codes_report.md`, §1): half the unknowns of a leaf for 5 to
   20% in width, measured on the density and on the potential, not built.
 - **The unit tables on disk** (the same note, §3). The question was left to the
-  3D build time, which is now in: the 13 tables take 0.23 s at order 8 and 1.8 s
+  3D build time, which is now in: the 13 tables took 0.23 s at order 8 and 1.8 s
   at order 12 for `Laplace3D`, and 3.1 s of a 6.9 s build at order 8 for
-  `Stokeslet3D`. Worth it for 3D Stokes, not otherwise.
+  `Stokeslet3D`. Worth it for 3D Stokes, not otherwise. With the coarse tables
+  (22) they take 0.58, 3.6 and 6.7 s: worth it for every 3D build. Building a
+  coarse table as the sum of same-width tables after the prolongation (as the
+  tests check it), most of them of separated boxes and cheap, is the other way to
+  take that back; not tried.
 - **A W list in 3D.** 152 of the 208 tables of a refined colleague's children
   are of separated children, which the earlier note called worth one
-  measurement in 3D. It was not made; the tables are summed as in 2D.
+  measurement in 3D. It was not made; the tables are summed as in 2D. The same
+  holds for the coarse tables that replaced the ghosts (an X list): 152 of 208.
 - **A table build that checks its own convergence**, as a guard for a kernel
   added later. The rules are fixed and tested against closed forms.
 - **Kernels outside the two scaling laws.** The tables are built for a 2D kernel

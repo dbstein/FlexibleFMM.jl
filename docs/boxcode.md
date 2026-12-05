@@ -89,33 +89,45 @@ times on the papers' Gaussian at `1e-3`, and reaching a given error takes 4 to 1
 fewer leaves on the sixty Gaussians (`docs/notes/volume_benchmarks.md`). Only the
 mapping from `tol` to the delivered error turns that into time.
 
-### What the ghosts do
+### The near field, without ghosts
 
-The tree is the ghost-cell tree (`docs/tree.md`) built by `Tree(refine, origin, W0)`
-from a refinement rule instead of a point count, with every box counted as having
-sources. A ghost's density is the restriction of its parent's polynomial to the
-quadrant (octant), which is again a polynomial of the same degree: exact, one
-`2^D·q^D × q^D` product per leaf with ghosts. After that a ghost is an ordinary box
-with a density of its own, and the near field of a real leaf `B` over a colleague
-`C` is
+The tree is the colleague tree of `docs/tree.md`, built by `Tree(refine, origin, W0;
+ghosts=false)` from a refinement rule instead of a point count, with every box
+counted as having sources, and without the ghosts: 2:1 balance on colleagues holds
+as before. The near field of a leaf `B` is
 
-- `C` a leaf (ghosted or not) or a ghost: the colleague table of its slot, on `C`'s
-  own density (9 tables in 2D and 27 in 3D, the box itself included);
-- `C` refined: its children are leaves (2:1 balance on colleagues), each with the
-  table of its position relative to `B` (8 slots × 4 children = 32 tables; 26 × 8 =
-  208 in 3D).
+- over a colleague `C` that is a leaf: the colleague table of its slot, on `C`'s
+  density (9 tables in 2D and 27 in 3D, the box itself included);
+- over a colleague `C` that is refined: its children are leaves (2:1 balance on
+  colleagues), each with the table of its position relative to `B` (8 slots × 4
+  children = 32 tables; 26 × 8 = 208 in 3D);
+- over a leaf `P` among the colleagues of `B`'s parent: the table of a source of
+  twice `B`'s width at its position (8 slots × the 4 positions of `B` in its parent =
+  32 tables; 208 in 3D).
 
-So the direction that classical box codes need separate tables for, a coarse source
-next to a fine target (12 positions in 2D, 56 in 3D, plus the X list for the
-separated part), does not exist: the fine target sees ghosts on its own level, near
-ones through the colleague tables and far ones through the ordinary M2L. The other
-direction costs more tables than the classical 12 (56): all the children of a
-refined colleague are summed directly, including the separated ones a W list would
-take from their multipoles. In the point code that was the price of the ghosts (the
-whole source range of a refined colleague, directly); here each is one more product
-of the same size as any other. In three dimensions it is 27 + 208 positions, 0.5 GB
-of tables at order 8 in Float64 and 5.6 GB at order 12; they are 13 tables up to the
-symmetries of the cube (below).
+The third kind is the second reversed: `B` is a child of a refined colleague of
+`P`, and by 2:1 balance those pairs are exactly the leaves among the colleagues of
+`B`'s parent. A classical box code splits them into coarse-neighbour tables (12
+positions in 2D, 56 in 3D) and an X list for the separated ones, the coarse box's
+density to the fine target's local expansion. Here all of them are direct, each
+one product of the same size as any other, as the separated children of a refined
+colleague (a classical W list) are in the second kind. Everything else reaches `B`
+through the translations: every pair of leaves is covered exactly once, by the near
+field, a coarse table or one M2L (`check_coverage`, `test/test_coverage.jl`). In
+three dimensions it is 27 + 208 + 208 positions, 0.9 GB of tables at order 8 in
+Float64 and 10.6 GB at order 12; they are 22 tables up to the symmetries of the cube
+(below).
+
+The tree used to be the ghost-cell tree of the point code: a leaf with a refined
+colleague got `2^D` ghost children carrying its polynomial restricted to them
+(exact, one `2^D·q^D × q^D` product per such leaf), which the fine leaves saw as
+colleagues of their own level, and whose multipoles went through the M2L. The
+ghosts multiplied the nodes of a 3D tree by 1.7 to 2.8, and by ablation on the benchmark
+problems their prolongation, S2M, near pairs and translations were 9 to 32% of a 3D
+application on the host and 17 to 28% on Metal (10 to 25% of a 2D one on the host).
+A coarse table does in one product per pair what a ghost did in `2^D` near products,
+its S2M and its share of the M2L. (The coarse tables were once decided against as 32
+more tables to save the prolongation alone, the smallest of those costs.)
 
 `Laplace2D` is not homogeneous but obeys `K(λs, λt) = K(s, t) + C·log λ`
 (`log_scaling`), so the table of width `w` is `w²·(T̂ + C·log(w)·1ωᵀ)` with `T̂` the
@@ -177,11 +189,13 @@ invariant under it (`covariant`)
 
 with `c` the centre of the source box. So one table is kept per class of centres
 (`NearTables`): the box itself and one colleague per number of axes it is displaced
-along (3 classes in 2D, 4 in 3D), and the children of refined colleagues by their
+along (3 classes in 2D, 4 in 3D), the children of refined colleagues by their
 offsets in quarters of the width, sorted (`(3,1)`, `(5,1)`, `(3,3)`, `(5,3)`,
-`(5,5)` in 2D; 9 in 3D). That is 8 tables for the 41 positions of the square and 13
-for the 235 of the cube, 0.3 GB at order 12, with for every position its class and
-the permutation that takes the class's table to it. Of a table only the rows of one
+`(5,5)` in 2D; 9 in 3D), and the coarse sources, whose centre is `-2` times that of
+the fine source of the reversed pair, so that their classes and stabilisers are the
+fine sources' (5 and 9). That is 13 tables for the 73 positions of the square and
+22 for the 443 of the cube, 0.5 GB at order 12, with for every position its class
+and the permutation that takes the class's table to it. Of a table only the rows of one
 target node per orbit of the stabiliser of its centre are computed (for the self
 table, a node in 8 or in 48), and the rest are copies.
 
@@ -191,8 +205,8 @@ target takes `u[i] += Y[π_g⁻¹(i)]`. A kernel without the symmetries (none in
 package; `test/test_volume_tables.jl` has one) gets every position as its own
 class.
 
-The host applies the classes in 3D only. In 2D it expands them to the 41 tables
-(`expand_tables`, 22 MB at order 16, four times that for the Stokeslet) and moves
+The host applies the classes in 3D only. In 2D it expands them to the 73 tables
+(`expand_tables`, 38 MB at order 16, four times that for the Stokeslet) and moves
 whole columns: a permuted gather or add is an indexed loop that does not vectorise
 and takes twice the time of the plain one, and in 2D those two loops are a third
 to a half of the near field (a pair costs `q⁴` in the product against `q²` to move).
@@ -218,8 +232,8 @@ table is
 each block the table of the scalar kernel `K_ab` by the quadratures above
 (`KernelEntry`), which ask a scaling law of the kernel and nothing else. The
 logarithm of `Stokeslet2D` multiplies the identity (`log_scaling`), so the term
-`C·log(w)·ωᵀf_a` is added per component. The prolongation to the ghosts and the
-L2T act per component; the S2M matrix is the method's own on unit charges along
+`C·log(w)·ωᵀf_a` is added per component. The L2T acts per component; the S2M
+matrix is the method's own on unit charges along
 each axis.
 
 The symmetry is `K(g·s, g·t) = g·K(s, t)·gᵀ`, so `g` acts on the components as
@@ -228,7 +242,7 @@ with the sign `g.sign[a]`, and
 
     T_{g·c}[Π_g(I), Π_g(J)] = s_g(I)·s_g(J)·T_c[I, J].
 
-The classes are the same 8 and 13, the gather is `X[J] = s(J)·f[Π(J)]` and the
+The classes are the same 13 and 22, the gather is `X[J] = s(J)·f[Π(J)]` and the
 target takes `u[I] += s(I′)·Y[I′]`, `I′ = Π⁻¹(I)`. A sign belongs to a component,
 so the loops go a component at a time with the sign outside. The scalar code is
 this one with a single component and a sign of one.
@@ -237,21 +251,24 @@ For the refinement `δ` is the largest of the components', `|f|` the Euclidean
 norm, and `ĝ` the largest row sum of the diagonal blocks of the self table.
 
 Checked in `test/test_volume_tables.jl`, all at rounding level. In 2D at orders 4,
-8, 12: a constant density against the closed form at all 41 positions (`2e-15`),
+8, 12: a constant density against the closed form at all 73 positions (`2e-15`),
 polynomial densities `-Δ(T_a T_b)` against Green's third identity (`1e-15`), a
-colleague's table against the sum of its children's after restriction (`8e-17`),
-and no change when every rule is enlarged (`1e-16`). In 3D at orders 4, 6, 8, the
-same four (the closed form, the potential of a uniform cube, at all 235 positions;
-Green's identity on a table of every class; `7e-15` the largest), and at seven
-positions the table expanded from its class against the one computed with no
-symmetry. The 13 tables build in 0.02, 0.08, 0.23 and 1.8 s at orders 4, 6, 8 and
-12. The Stokeslet tables (2D at orders 4 and 8, 3D at 3 and 4): a
+colleague's table against the sum of its children's after restriction (`8e-17`), a
+coarse table against the sum of the tables of the coarse box's children, of the
+target's width (colleagues of the target or separated from it), after restriction
+(`5e-16`), and no change when every rule is enlarged (`1e-16`). In 3D at orders 4,
+6, 8, the same five (the closed form, the potential of a uniform cube, at all 443
+positions; Green's identity on a table of every class; the coarse sums on a table
+of every coarse class; `7e-15` the largest), and at ten positions the table
+expanded from its class against the one computed with no symmetry. The 22 tables
+build in 0.04, 0.19, 0.58 and 3.6 s at orders 4, 6, 8 and 12 (the 13 without the
+coarse sources in 0.02, 0.07, 0.21 and 1.6 s). The Stokeslet tables (2D at orders 4 and 8, 3D at 3 and 4): a
 constant density against the closed form for every entry of the kernel at every
 position (the potential of a uniform box, and its second moments `∫ rₐr_b/r^D`),
 the trace against the Laplace tables (`Σ_a T^{aa} = T_Lap + w²/(4π)·1ωᵀ` in 2D for
 a source of width `w`, with the package's constant; `2·T_Lap` in 3D), the
-children's sum, the classes against the tables computed directly, and the rules
-enlarged; `1e-15` throughout.
+children's sum, the coarse sums, the classes against the tables computed directly,
+and the rules enlarged; `1e-15` throughout.
 
 ## Tolerances
 
@@ -437,13 +454,15 @@ What a tolerance cannot do:
 ## Checks
 
 `test/test_boxcode.jl`: the coverage invariant of `docs/tree.md` on a rule-built
-tree; a polynomial density of degree `< q` on a tree forced to be adaptive (65
-ghosted leaves), where every leaf and ghost represents it exactly, against the root
+tree, with the ghosts and without, and the tree without them as the tree with them
+less its ghosts; a polynomial density of degree `< q` on a tree forced to be
+adaptive (564 pairs with a coarse source, from 65 leaves), where every leaf
+represents it exactly, against the root
 box integrated directly at the target, `6e-16` for the circle and square methods
 and `8e-15` for the black-box method; Gaussians with `f = -Δu` at `1e-3`, `1e-6`,
 `1e-9` for the three methods, all within `tol·scale` (0.01 to 0.3 of it); other
 densities on the same tree, complex and dual; the interpolant; Float32. In 3D: a
-polynomial density on a tree forced to be adaptive, with every one of the 13
+polynomial density on a tree forced to be adaptive, with every one of the 22
 classes in use, against the root box integrated directly, to five times the cube
 method's tolerance at `p = 10`; the permuted loops against the table in full, the
 log term with them (which no box code takes: 2D has its tables in full and 3D no
@@ -561,21 +580,24 @@ stage of it is a gather, a GEMM and a scatter:
 
 | stage | on the device |
 |---|---|
-| densities | the leaves' into their nodes' columns; the ghosts' by one GEMM with the prolongation, the ghosted leaves of all levels together |
+| densities | the leaves' into their nodes' columns |
 | upward | per level, multipoles = S2M · densities of the childless nodes, then the device plan's own M2M, translations and L2L |
 | far | per level, L2T · the leaves' partial locals |
 | near, same level | the leaves of all levels through the tables `[T̂ₖ; ω]`, `(q^D + 1) × q^D`, one per colleague slot `k`, in chunks of leaves: the colleagues' densities gathered, a slot to a slice (zero where a colleague is missing or refined), one batched GEMM of the `3^D` products, and their sum added to the leaf's column times its `w²`, the last row times `C·log w` |
 | near, refined colleagues | per class of colleague slots (an edge and a corner in 2D; a face, an edge and a corner in 3D), the pairs (leaf, refined colleague) through `[T̂ₖⱼ; ω/2^D]` of the class's slot `k`, one per child `j`: the children's densities gathered through the pair's permutation, one batched GEMM, and a kernel over the targets' entries that sums the children's products and the target's pairs through the inverse permutations |
+| near, coarse sources | per class of colleague slots, the same pairs reversed and grouped by refined colleague: the leaf's density gathered through the pair's permutation, one GEMM with the stacked tables `[T̂ⱼ; 2^D·ω]` of the `2^D` children, `2^D·(q^D + 1) × q^D`, and a kernel over the children's entries that sums their parent's pairs through the inverse permutations |
 
 The scaling law is what lets one set of tables serve every level: the width enters
 as two numbers per leaf in the last kernel. A leaf occurs once in the same-level
 list. In a class of slots it occurs once per refined colleague of the class, so
 there the addition is owned by the target: a work-item is an entry of `u` and
 reads the columns of its leaf's pairs, which are contiguous, and a chunk holds
-whole targets. The host code's lists per level and class (8, or 13 in 3D) would
-be as many GEMMs per level here; the batch is one per 4·10⁶ gathered values. In 3D
-the tables are `27·q⁶` and `3·8·q⁶` numbers, expanded from the classes at build
-time (53 MB together at order 8 in Float32, 0.6 GB at order 12).
+whole targets; so in the coarse stage, where a work-item is an entry of a child
+of the refined colleague. The host code's lists per level and class (13, or 22 in
+3D) would be as many GEMMs per level here; the batch is one per 4·10⁶ gathered
+values. In 3D the tables are `27·q⁶`, `3·8·q⁶` and `3·8·q⁶` numbers, expanded from
+the classes at build time (79 MB together at order 8 in Float32, 0.9 GB at order
+12).
 
 The products are batched, one per slot or child, rather than one GEMM over the
 slots stacked side by side (`[T̂₁ … T̂₉; ω … ω]`, the first version): Metal's GEMM
@@ -728,11 +750,11 @@ and the classes of the slots against the tables).
 
 ## Decided against
 
-- **The host's lists on the device** (41 per level in 2D, 13 in 3D, a GEMM
+- **The host's lists on the device** (73 per level in 2D, 22 in 3D, a GEMM
   each): the launches are what a device application waits for; the tables take
   all levels in one batched GEMM per chunk of leaves.
-- **All 235 tables in memory**, or the same-level stack on the host: the classes
-  are 13 tables; the device expands 27 of them for its stack because a GEMM there
+- **All 443 tables in memory**, or the same-level stack on the host: the classes
+  are 22 tables; the device expands 27 of them for its stack because a GEMM there
   is worth more than the memory, the host has no such reason.
 - **Order 16 by default in 3D**: see The order. It can be asked for.
 - **The classes on the 2D host**: they made the 2D near field up to 40% slower
@@ -762,10 +784,9 @@ and the classes of the slots against the tables).
   is mostly zeros, and the whole stage is 0.35 to 0.65 ms. The classes of the
   slots take the launches without the zeros, and are what the device does now.
 - **A W list** (the separated children of a refined colleague through their
-  multipoles): a second mechanism to save products that cost what every other near
+  multipoles), or an X list (the separated coarse sources to the fine target's local
+  expansion): a second mechanism to save products that cost what every other near
   interaction costs.
-- **Folding the restriction into coarse-to-fine tables**: 32 more tables to save
-  one product per ghosted leaf.
 - **A shared `OperatorCache` between box codes**: the cache snaps a root box to its
   widths, which would evaluate `f` outside the box asked for.
 - **An order rule or refinement constant of the device's own**: on the six 3D

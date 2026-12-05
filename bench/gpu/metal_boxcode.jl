@@ -87,9 +87,9 @@ function run(K, f, box; tol=1f-4, kw...)
     err = maximum(abs, ud .- ue)
     tr = bc.fmm.tree
     m = bc.fmm.method
-    @printf("%-11s %-7s order %2d  %2d levels %6d leaves %5d ghosts  N = %8d | host %.4f s = %5.1f M/s | Metal %.4f s = %6.1f M/s (%.1fx), plan %.2f s | against the host %.1e scale | error %.1e (host %.1e) = %.2g tol·scale\n",
+    @printf("%-11s %-7s order %2d  %2d levels %6d leaves %6d nodes  N = %8d | host %.4f s = %5.1f M/s | Metal %.4f s = %6.1f M/s (%.1fx), plan %.2f s | against the host %.1e scale | error %.1e (host %.1e) = %.2g tol·scale\n",
             nameof(typeof(FlexibleFMM.near_kernel(m))), m isa KernelIndependent ? "circles" : length(box[1]) == 2 ? "squares" : "cubes",
-            bc.order, FlexibleFMM.nlevels(tr), length(bc.leaves), count(tr.ghost), N, t_cpu, N / t_cpu / 1e6, t_dev, N / t_dev / 1e6,
+            bc.order, FlexibleFMM.nlevels(tr), length(bc.leaves), length(tr.cell), N, t_cpu, N / t_cpu / 1e6, t_dev, N / t_dev / 1e6,
             t_cpu / t_dev, t_plan, maximum(abs, ud .- u0) / bc.scale, err, maximum(abs, u0 .- ue), err / (tol * bc.scale))
     return bc, dbc, fv, u
 end

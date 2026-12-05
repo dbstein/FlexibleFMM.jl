@@ -169,6 +169,14 @@ first level at which the ancestors of `T` and `B` stop being colleagues is the o
 and only level where they interact; a childless `T` coarser than `B` is never a
 colleague of `B`'s ancestor at that level because that ancestor has children.
 
+Without step 4 (`Tree(refine, origin, W0; ghosts=false)`, the tree of the box code)
+a third case completes the statement: `T` a leaf among the colleagues of `B`'s
+parent, twice `B`'s width, next to `B` or one of `B`'s widths away. Those are the
+pairs the ghosts serve. The box code applies them directly, by tables of a source
+of twice the target's width (`docs/boxcode.md`); a point FMM has no such operator,
+and keeps the ghosts. `check_coverage` checks the three cases on trees with and
+without the ghosts.
+
 ## The price
 
 - A target in a coarse leaf sums directly over the *whole* source range of each

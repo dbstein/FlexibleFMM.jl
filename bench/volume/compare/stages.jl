@@ -17,6 +17,6 @@ for (tol, q, p) in ((1e-2, 10, 6), (1e-3, 12, 8), (1e-5, 12, 10))
     t3 = best(() -> downward_pass!(ws.state, bc.fmm))
     t4 = best(() -> _far!(u, bc, ws))
     t5 = best(() -> _near!(u, bc, ws))
-    @printf("order %2d p %2d leaves %4d ghosts %4d | apply %.4f = dens %.4f up %.4f down %.4f L2T %.4f near %.4f\n",
-            q, p, length(bc.leaves), count(bc.fmm.tree.ghost), tt, t1, t2, t3, t4, t5)
+    @printf("order %2d p %2d leaves %4d nodes %4d | apply %.4f = dens %.4f up %.4f down %.4f L2T %.4f near %.4f\n",
+            q, p, length(bc.leaves), length(bc.fmm.tree.cell), tt, t1, t2, t3, t4, t5)
 end

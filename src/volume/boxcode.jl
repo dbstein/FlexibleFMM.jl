@@ -1,10 +1,9 @@
 # The box code: the volume potential u(x) = ∫_Ω K(y, x) f(y) dy of a density on a
-# square or a cube Ω, on the ghost-cell tree and with the package's translation passes. See
-# docs/boxcode.md.
+# square or a cube Ω, on the tree of a refinement rule without ghosts and with the
+# package's translation passes. See docs/boxcode.md.
 #
-# A real leaf carries the values of f at its q^D tensor nodes, Gauss–Legendre or
-# first-kind Chebyshev (`leaf_points`);
-# a ghost carries the exact restriction of its parent's polynomial. Every operation
+# A leaf carries the values of f at its q^D tensor nodes, Gauss–Legendre or
+# first-kind Chebyshev (`leaf_points`). Every operation
 # on a leaf is then a fixed matrix applied to a column of q^D values (C·q^D for a
 # kernel of C components, the Stokeslet: component major, as the tables):
 #   S2M      the method's own point `s2m_accumulate!` integrated against the basis
@@ -12,10 +11,11 @@
 #            the level's check-to-multipole map folded in: nodal values → multipole
 #   L2T      the method's own `l2t` at the nodes, once per width
 #   near     a table per relative position of the source box (tables.jl): the 3^D
-#            colleague slots for a source with a density on the target's level (a
-#            leaf or a ghost), and the 2^D children of each refined colleague; in
-#            three dimensions one table per symmetry class of positions, applied
-#            through the node permutation of each pair
+#            colleague slots for a leaf on the target's level, the 2^D children of
+#            each refined colleague, and the leaves among the colleagues of the
+#            target's parent (twice its width); in three dimensions one table per
+#            symmetry class of positions, applied through the node permutation of
+#            each pair
 # and M2M, M2L and L2L are the passes of fmm.jl, unchanged.
 #
 # With `degree = n` a box's density and its potential are instead its Chebyshev
@@ -68,8 +68,8 @@ of `f`, which the far field sees, so the potential is more accurate on the same 
 `docs/notes/volume_benchmarks.md`) at the same cost; the tables, the refinement and the coefficients are the same Chebyshev ones
 either way.
 
-`degree`: with an integer `n`, the near field, the translations' leaf operators and
-the ghosts work on each leaf's Chebyshev coefficients of total degree ≤ `n` (and `<
+`degree`: with an integer `n`, the near field and the translations' leaf operators
+work on each leaf's Chebyshev coefficients of total degree ≤ `n` (and `<
 order` in each variable) instead of its `order^D` values: the density is projected
 onto those polynomials on the way in and the potential on the way out, so the
 result is that projection of the tensor box code's on the projected density. The
@@ -103,8 +103,6 @@ struct BoxCode{D,T,Tf,O,FM<:FMM{D,T}}
     density::Matrix{Tf}                   # f at the leaves' nodes, as sampled by the refinement
     S2M::Vector{Matrix{O}}                # per level: nodal density → multipole
     L2T::Vector{Matrix{O}}                # per level: local expansion → nodal potential
-    P::Matrix{T}                          # a leaf's values → its 2^D ghosts' values, stacked
-    ghosted::Vector{Vector{Int}}          # per level: the leaves with ghost children
     tables::NearTables{T}                 # unit width: in full in two dimensions, by class in three
     ω::Vector{T}                          # ∫ ℓ_j over the unit box
     wpow::Int                             # the table of width w: w^wpow·(T̂ + clog·log(w)·1ωᵀ) (`table_scaling`)
@@ -478,7 +476,7 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
     rule.mass = _potential_mass(rule)
     rule.fixed = true
     rule.unresolved = 0
-    tree = Tree(rule, origin, W; max_levels=max_level)
+    tree = Tree(rule, origin, W; max_levels=max_level, ghosts=false)
     # the leaves the rule did not sample are the children of restriction splits
     lv = [i for i in 1:nnodes(tree) if tree.leaf[i]]
     density = Matrix{Tf}(undef, C * length(rule.xhat), length(lv))
@@ -497,11 +495,12 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
                     degree=degree === nothing ? nothing : Int(degree), nodes=nodes)
 end
 
-# the plan of a given tree (built by `Tree(refine, origin, W0)`) and the densities of its leaves
+# the plan of a given tree (built by `Tree(refine, origin, W0; ghosts=false)`) and the densities of its leaves
 function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf}, tol::Float64, mass::Real,
                   unresolved::Int; degree::Union{Nothing,Int}=nothing, nodes::Symbol=:legendre) where {D,T,Tf}
     D == dimension(m) || throw(ArgumentError("a $(D)-dimensional tree with a $(dimension(m))-dimensional method"))
-    all(tree.has_source) || throw(ArgumentError("the tree of a box code is built by `Tree(refine, origin, W0)`"))
+    (all(tree.has_source) && !any(tree.ghost)) ||
+        throw(ArgumentError("the tree of a box code is built by `Tree(refine, origin, W0; ghosts=false)`"))
     K = near_kernel(m)
     L = nlevels(tree)
     nc = 1 << D
@@ -534,8 +533,6 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
         S2M[l] = _fold_s2m(m, ops[l], S2M[l])
     end
     L2T = [l >= 3 ? _volume_l2t(m, ops[l], xhat, width(tree, l)) : Matrix{O}(undef, 0, 0) for l in 1:L]
-    P = reduce(vcat, [kron(Matrix{T}(I, nk, nk), prolongation(Val(D), q, k, T; nodes=nodes)) for k in 1:nc])
-    ghosted = [[i for i in leaf_nodes[l] if has_children(tree, i)] for l in 1:L]
     wpow, clog = table_scaling(K, Val(D))
     nt = near_tables(K, Val(D), q; nodes=nodes)
     # the potential of the unit density on the unit box (of a component, in its own direction)
@@ -551,37 +548,52 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
         A64, V64 = kron(Ik, A1), kron(Ik, V1)
         S2M = [isempty(M) ? M : Matrix{O}(M * V64) for M in S2M]
         L2T = [isempty(M) ? M : Matrix{O}(A64 * M) for M in L2T]
-        P = Matrix{T}(kron(Matrix(1.0I, nc, nc), A64) * P * V64)
         ω = T.(transpose(V1) * Float64.(ω))
         A, V = Matrix{T}(A64), Matrix{T}(V64)
     end
     # In two dimensions every table in full: the gather and the add are then loops over
     # whole columns, half the cost of the permuted ones, and with the product of q² × q²
     # tables they are what the near field takes (by class it was up to 40% slower from
-    # order 4 to 16); the 41 tables of order 16 are 22 MB, 88 MB for two components. In
-    # three the 13 classes: 235 tables do not fit, and the product is all there is.
+    # order 4 to 16); the 73 tables of order 16 are 38 MB, 153 MB for two components. In
+    # three the 22 classes: 443 tables do not fit, and the product is all there is.
     D == 2 && (nt = expand_tables(nt))
+    # A leaf's sources nearby (2:1 balance on colleagues): its colleagues, the children of
+    # the refined ones, and the leaves among its parent's colleagues, each of which has the
+    # parent as a refined colleague (the second kind reversed; a leaf further away is a
+    # far source of the parent's level, which the translations take). The pairs of a
+    # target are consecutive in each list.
+    self = self_colleague_slot(Val(D))
     near = Vector{Vector{NearList}}(undef, L)
     for l in 1:L
         lists = [NearList(Int[], Int[], Int[]) for _ in nt.reps]
-        for B in leaf_nodes[l], k in 1:ncol
-            C = tree.colleagues[k, B]
-            C == 0 && continue
-            if tree.leaf[C] || tree.ghost[C]             # a density of its own on this level
-                _push_pair!(lists, nt, k, leaf_column[B], C)
-            else                                         # refined: its children are leaves (2:1 balance on colleagues)
-                cf = tree.child_first[C]
-                for j in 1:nc
-                    tree.leaf[cf+j-1] || error("a child of a leaf's colleague is not a leaf")
-                    _push_pair!(lists, nt, ncol + (j - 1) * ncol + k, leaf_column[B], cf + j - 1)
+        for B in leaf_nodes[l]
+            for k in 1:ncol
+                C = tree.colleagues[k, B]
+                C == 0 && continue
+                if tree.leaf[C]
+                    _push_pair!(lists, nt, k, leaf_column[B], C)
+                else                                     # refined: its children are leaves
+                    cf = tree.child_first[C]
+                    for j in 1:nc
+                        tree.leaf[cf+j-1] || error("a child of a leaf's colleague is not a leaf")
+                        _push_pair!(lists, nt, ncol + (j - 1) * ncol + k, leaf_column[B], cf + j - 1)
+                    end
                 end
+            end
+            p = tree.parent[B]
+            p == 0 && continue
+            j = B - tree.child_first[p] + 1
+            for k in 1:ncol
+                C = tree.colleagues[k, p]
+                (k == self || C == 0 || !tree.leaf[C]) && continue
+                _push_pair!(lists, nt, ncol * (1 + nc) + (j - 1) * ncol + k, leaf_column[B], C)
             end
         end
         near[l] = lists
     end
     return BoxCode{D,T,Tf,O,typeof(fmm)}(q, nk, tol, T(ghat * mass), unresolved, fmm, nodes, xhat,
                                          leaf_vandermonde_inverse(q, T; nodes=nodes), leaves, leaf_column, level_columns,
-                                         density, S2M, L2T, P, ghosted, NearTables{T}(nt), ω,
+                                         density, S2M, L2T, NearTables{T}(nt), ω,
                                          wpow, T(clog), near, degree, A, V)
 end
 function _push_pair!(lists::Vector{NearList}, nt::NearTables, t::Int, tgt::Int, src::Int)
@@ -708,7 +720,7 @@ The expansions and buffers of one application of `bc` to densities of eltype `S`
 """
 struct BoxWorkspace{S,ST}
     state::ST
-    F::Matrix{S}         # densities by node: the leaves' and the ghosts' (values, or coefficients with a degree)
+    F::Matrix{S}         # densities by node: the leaves' (values, or coefficients with a degree)
     G::Matrix{S}         # gathered columns: the boxes of one product
     R::Matrix{S}         # products
     U::Matrix{S}         # with a degree: the leaves' potentials as coefficients (else 0 × 0)
@@ -748,12 +760,10 @@ end
 # the pieces of 1:n of at most nb
 @inline _pieces(n::Int, nb::Int) = (lo:min(lo + nb - 1, n) for lo in 1:nb:n)
 
-# the densities by node: the leaves' as given, the ghosts' by restriction of their parent's
+# the densities by node: the leaves' as given
 function _set_densities!(ws::BoxWorkspace, bc::BoxCode{D}, fv::AbstractMatrix) where {D}
     F = ws.F
     nq = size(F, 1)
-    nc = 1 << D
-    tree = bc.fmm.tree
     if bc.degree === nothing
         @inbounds for (c, i) in enumerate(bc.leaves)
             @simd for k in 1:nq
@@ -768,20 +778,6 @@ function _set_densities!(ws::BoxWorkspace, bc::BoxCode{D}, fv::AbstractMatrix) w
             @inbounds for (c, i) in enumerate(view(bc.leaves, ch))
                 @simd for k in 1:nq
                     F[k, i] = R[k, c]
-                end
-            end
-        end
-    end
-    for xl in bc.ghosted, ch in _pieces(length(xl), size(ws.G, 2))
-        n = length(ch)
-        G = _gather_columns!(view(ws.G, 1:nq, 1:n), F, view(xl, ch))
-        R = view(ws.R, 1:nc*nq, 1:n)
-        mul!(R, bc.P, G)
-        @inbounds for (c, i) in enumerate(view(xl, ch))
-            cf = tree.child_first[i]
-            for k in 0:nc-1
-                @simd for j in 1:nq
-                    F[j, cf+k] = R[k*nq+j, c]
                 end
             end
         end
@@ -868,7 +864,7 @@ function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace, CO::Val, 
         lists = bc.near[l]
         for cl in eachindex(lists)
             nl = lists[cl]
-            β = nt.fine[cl] ? lw / (1 << D) : lw         # the source box's volume in units of the target's
+            β = nt.fine[cl] ? lw / (1 << D) : nt.coarse[cl] ? lw * (1 << D) : lw     # the source's volume in the target's units
             for ch in _pieces(length(nl.tgt), size(ws.G, 2))
                 n = length(ch)
                 G = view(ws.G, 1:nq, 1:n)

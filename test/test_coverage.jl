@@ -1,6 +1,7 @@
 # The kernel-free correctness invariant of the FMM structure: every (source terminal,
-# target leaf) pair is covered exactly once, either by the near field or by exactly
-# one V-list interaction between an ancestor-or-self of each.
+# target leaf) pair is covered exactly once, either by the near field, by a source that
+# is a leaf colleague of the target's parent (a tree without ghosts), or by exactly one
+# V-list interaction between an ancestor-or-self of each.
 using FlexibleFMM: Tree, nnodes, has_children, children, npairs, pair_range,
     far_offsets, m2l_table_index, morton_key
 
@@ -35,13 +36,19 @@ function check_coverage(tree)
     vl = [vlist(tree, y) for y in 1:n]
     anc = [ancestors_or_self(tree, i) for i in 1:n]
     bad = 0
+    ncoarse = 0
     for T in terminals, B in leaves
         near = any(C != 0 && C in anc[T] for C in view(tree.colleagues, :, B))
+        # a leaf colleague of B's parent, of twice B's width: the box code's coarse tables, with no ghosts in the tree
+        p = tree.parent[B]
+        coarse = p != 0 && T != p && tree.leaf[T] && T in view(tree.colleagues, :, p)
         cnt = count(X in vl[Y] for X in anc[T], Y in anc[B])
-        ok = (near && cnt == 0) || (!near && cnt == 1)
-        ok || (bad += 1)
+        ncoarse += coarse
+        near + coarse + cnt == 1 || (bad += 1)
     end
     @test bad == 0
+    # with the ghosts every leaf with a refined colleague has children, and no pair is coarse
+    any(tree.ghost) && @test ncoarse == 0
     # the interaction lists are exactly V restricted to sourced sources and non-ghost targets
     pairs = Set{Tuple{Int,Int}}()
     total = 0

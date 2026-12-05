@@ -286,26 +286,35 @@ end
     cols = colleague_offsets(Val(2))
     chs = child_offsets(Val(2))
     nt = near_tables(K, Val(2), q; nodes=nodes)
-    # 3 classes of colleagues (the box, an edge, a corner) and 5 of their children; none for the box's own children
-    @test length(nt.reps) == 8 && count(nt.fine) == 5 && all(iszero, nt.class[9 .+ 9 .* (0:3) .+ 5])
+    # 3 classes of colleagues (the box, an edge, a corner), 5 of their children and 5 of the colleagues of the
+    # box's parent; none for the box's own children or for the parent
+    @test length(nt.reps) == 13 && count(nt.fine) == count(nt.coarse) == 5 && !any(nt.fine .& nt.coarse)
+    @test length(nt.class) == 9 * 9 && findall(iszero, nt.class) == 9 .+ 9 .* (0:7) .+ 5
     same = [expand_table(nt, k) for k in 1:9]
     fine = [k == 5 ? zeros(0, 0) : expand_table(nt, 9 + (j - 1) * 9 + k) for k in 1:9, j in 1:4]
+    coarse = [k == 5 ? zeros(0, 0) : expand_table(nt, 45 + (j - 1) * 9 + k) for k in 1:9, j in 1:4]
     fc(k, j) = P2(cols[k]) + (P2(chs[j]) .- 0.5) ./ 2
-    # a constant density against the closed form: all 9 + 32 tables, all rows
+    # the colleague at slot k of the parent of a box that is the parent's child j
+    cc(k, j) = 2 .* P2(cols[k]) .- P2(chs[j]) .+ 0.5
+    # a constant density against the closed form: all 9 + 32 + 32 tables, all rows
     e = 0.0
     for k in 1:9, i in 1:q^2
         e = max(e, abs(sum(view(same[k], i, :)) - laplace_box_potential(xs[i], P2(cols[k]), 1.0)))
         k == 5 && continue
         for j in 1:4
             e = max(e, abs(sum(view(fine[k, j], i, :)) - laplace_box_potential(xs[i], fc(k, j), 0.5)))
+            e = max(e, abs(sum(view(coarse[k, j], i, :)) - laplace_box_potential(xs[i], cc(k, j), 2.0)))
         end
     end
     @test e < 2e-14
     # polynomial densities -Δ(T_a T_b) against Green's identity: the box itself, an edge and
-    # a corner neighbour, a touching and a separated fine box
+    # a corner neighbour, a touching and a separated fine box, a touching and a separated coarse
+    # box at an edge and at a corner
     e = 0.0
     for (T, c, ws) in ((same[5], P2(0, 0), 1.0), (same[6], P2(1, 0), 1.0), (same[9], P2(1, 1), 1.0),
-                       (fine[6, 1], fc(6, 1), 0.5), (fine[6, 2], fc(6, 2), 0.5), (fine[1, 4], fc(1, 4), 0.5))
+                       (fine[6, 1], fc(6, 1), 0.5), (fine[6, 2], fc(6, 2), 0.5), (fine[1, 4], fc(1, 4), 0.5),
+                       (coarse[6, 2], cc(6, 2), 2.0), (coarse[6, 1], cc(6, 1), 2.0), (coarse[1, 1], cc(1, 1), 2.0),
+                       (coarse[1, 4], cc(1, 4), 2.0))
         ys = [c + ws * x for x in xs]
         for a in 0:q-1, b in 0:q-1
             (a + 2b) % 5 == 0 || continue
@@ -322,16 +331,24 @@ end
     for k in (1, 2, 3, 4, 6, 7, 8, 9)
         @test maximum(abs, sum(fine[k, j] * prolongation(Val(2), q, j; nodes=nodes) for j in 1:4) - same[k]) < 2e-15
     end
+    # and a coarse table is the sum of the tables of the coarse box's children, of the box's width, colleagues of
+    # the box or separated from it
+    r0 = TableRules(q; nodes=nodes)
+    clog = log_scaling(K)
+    for (k, j) in ((6, 2), (6, 1), (1, 1), (1, 4))
+        S = sum(near_table(K, clog, r0, cc(k, j) .+ (P2(chs[a]) .- 0.5), 1.0) * prolongation(Val(2), q, a; nodes=nodes) for a in 1:4)
+        @test maximum(abs, S - coarse[k, j]) < 2e-15
+    end
     # the tables do not move when every rule is enlarged
     r = TableRules(q; nodes=nodes, extra_u=6, extra_v=24, extra_o=20)
-    clog = log_scaling(K)
     @test maximum(abs, near_table(K, clog, r, P2(0, 0), 1.0) - same[5]) < 2e-15
     @test maximum(abs, near_table(K, clog, r, P2(1, 0), 1.0) - same[6]) < 2e-15
     @test maximum(abs, near_table(K, clog, r, fc(6, 1), 0.5) - fine[6, 1]) < 2e-15
+    @test maximum(abs, near_table(K, clog, r, cc(6, 2), 2.0) - coarse[6, 2]) < 2e-15
     # every table from its class is the table computed on its own, with no symmetry used
-    r0 = TableRules(q; nodes=nodes)
     @test maximum(maximum(abs, near_table(K, clog, r0, P2(cols[k]), 1.0) - same[k]) for k in 1:9) < 2e-15
     @test maximum(maximum(abs, near_table(K, clog, r0, fc(k, j), 0.5) - fine[k, j]) for k in 1:9, j in 1:4 if k != 5) < 2e-15
+    @test maximum(maximum(abs, near_table(K, clog, r0, cc(k, j), 2.0) - coarse[k, j]) for k in 1:9, j in 1:4 if k != 5) < 2e-15
 end
 
 @testset "node permutations" begin
@@ -383,7 +400,8 @@ end
     ntL = near_tables(KL, Val(D), q)
     @test nt.ncomp == D && size(nt.reps[1]) == (D * n, D * n) && nt.class == ntL.class
     centre(t) = (k = (t - 1) % ncol + 1; j = (t - 1) ÷ ncol;
-                 j == 0 ? (P(cols[k]), 1.0) : (P(cols[k]) + (P(chs[j]) .- 0.5) ./ 2, 0.5))
+                 j == 0 ? (P(cols[k]), 1.0) : j <= nc ? (P(cols[k]) + (P(chs[j]) .- 0.5) ./ 2, 0.5) :
+                 (2 .* P(cols[k]) .- P(chs[j-nc]) .+ 0.5, 2.0))
     ω = basis_integrals(Val(D), q)
     e1 = 0.0; e2 = 0.0
     full = Dict{Int,Matrix{Float64}}()
@@ -412,9 +430,16 @@ end
     # a table from its class is the table computed on its own, with no symmetry used
     r = TableRules(q, Val(D))
     clog = D == 2 ? log_scaling(K) : 0.0
-    for t in (D == 2 ? (1, 2, 5, 6, 9, 10, 12, 20, 45) : (1, 5, 12, 14, 27 + 3, 27 + 27 * 5 + 22, 27 + 27 * 7 + 1))
+    for t in (D == 2 ? (1, 2, 5, 6, 9, 10, 12, 20, 45, 46, 51, 63, 65, 81) :
+              (1, 5, 12, 14, 27 + 3, 27 + 27 * 5 + 22, 27 + 27 * 7 + 1, 243 + 1, 243 + 27 * 3 + 15, 243 + 27 * 7 + 27))
         c, ws = centre(t)
         @test maximum(abs, near_table(K, clog, r, c, ws) - full[t]) < 2e-15
+    end
+    # a coarse table is the sum of the tables of the coarse box's children, of the box's width, after the restriction
+    for t in (D == 2 ? (46, 51, 63, 81) : (243 + 1, 243 + 27 * 3 + 15))
+        c, ws = centre(t)
+        S = sum(near_table(K, clog, r, c .+ (P(chs[a]) .- 0.5), 1.0) * kron(Matrix(I, D, D), prolongation(Val(D), q, a)) for a in 1:nc)
+        @test maximum(abs, S - full[t]) < 2e-15
     end
     # the tables do not move when every rule is enlarged
     r2 = D == 2 ? TableRules(q; extra_u=6, extra_v=24, extra_o=20) : TableRules(q, Val(3); extra_u=5, extra_v=18, extra_o=18)
@@ -429,15 +454,16 @@ end
     q = 6
     @test !FlexibleFMM.covariant(K)
     nt = near_tables(K, Val(2), q)
-    @test length(nt.reps) == 41 && all(==(nt.perm[1]), nt.perm) && nt.nodes[:, nt.perm[1]] == 1:q^2
+    @test length(nt.reps) == 73 && all(==(nt.perm[1]), nt.perm) && nt.nodes[:, nt.perm[1]] == 1:q^2
     @test !nt.permuted && expand_tables(nt) === nt
     xs = leaf_tensor_nodes(Val(2), q) ./ 2
     cols = colleague_offsets(Val(2)); chs = child_offsets(Val(2))
     e = 0.0
-    for t in 1:45
+    for t in 1:81
         nt.class[t] == 0 && continue
         k = (t - 1) % 9 + 1; j = (t - 1) ÷ 9
-        c, ws = j == 0 ? (P2(cols[k]), 1.0) : (P2(cols[k]) + (P2(chs[j]) .- 0.5) ./ 2, 0.5)
+        c, ws = j == 0 ? (P2(cols[k]), 1.0) : j <= 4 ? (P2(cols[k]) + (P2(chs[j]) .- 0.5) ./ 2, 0.5) :
+                (2 .* P2(cols[k]) .- P2(chs[j-4]) .+ 0.5, 2.0)
         rs = sum(expand_table(nt, t); dims=2)
         e = max(e, maximum(abs(rs[i] - stretched_box_potential(K, xs[i], c, ws)) for i in 1:q^2))
     end
@@ -449,10 +475,11 @@ end
     ne = expand_tables(nt)
     @test nt.permuted && !ne.permuted && expand_tables(ne) === ne
     ts = findall(!=(0), nt.class)
-    @test length(ne.reps) == length(ts) == 3^D + (3^D - 1) * 2^D
+    @test length(ne.reps) == length(ts) == 3^D + 2 * (3^D - 1) * 2^D
     @test ne.class[ts] == 1:length(ts) && all(iszero, ne.class[setdiff(eachindex(ne.class), ts)])
     @test all(ne.reps[ne.class[t]] == expand_table(nt, t) == expand_table(ne, t) for t in ts)
-    @test all(ne.fine[ne.class[t]] == (t > 3^D) for t in ts)
+    @test all(ne.fine[ne.class[t]] == (3^D < t <= 3^D * (1 + 2^D)) for t in ts)
+    @test all(ne.coarse[ne.class[t]] == (t > 3^D * (1 + 2^D)) for t in ts)
     @test all(view(ne.nodes, :, p) == axes(ne.nodes, 1) && all(==(1), view(ne.sgn, :, p)) for p in ne.perm)
 end
 
@@ -461,12 +488,14 @@ end
     xs = leaf_tensor_nodes(Val(3), q) ./ 2
     cols = colleague_offsets(Val(3)); chs = child_offsets(Val(3))
     nt = near_tables(K, Val(3), q)
-    # 4 classes of colleagues (the box, a face, an edge, a corner) and 9 of their children
-    @test length(nt.reps) == 13 && count(nt.fine) == 9 && length(nt.class) == 27 * 9
-    @test count(iszero, nt.class) == 8 && all(iszero, nt.class[27 .+ 27 .* (0:7) .+ 14])
+    # 4 classes of colleagues (the box, a face, an edge, a corner), 9 of their children and 9 of the colleagues of
+    # the box's parent
+    @test length(nt.reps) == 22 && count(nt.fine) == count(nt.coarse) == 9 && length(nt.class) == 27 * 17
+    @test findall(iszero, nt.class) == 27 .+ 27 .* (0:15) .+ 14
     centre(t) = (k = (t - 1) % 27 + 1; j = (t - 1) ÷ 27;
-                 j == 0 ? (P3(cols[k]), 1.0) : (P3(cols[k]) + (P3(chs[j]) .- 0.5) ./ 2, 0.5))
-    # a constant density against the closed form: all 27 + 208 tables, all rows
+                 j == 0 ? (P3(cols[k]), 1.0) : j <= 8 ? (P3(cols[k]) + (P3(chs[j]) .- 0.5) ./ 2, 0.5) :
+                 (2 .* P3(cols[k]) .- P3(chs[j-8]) .+ 0.5, 2.0))
+    # a constant density against the closed form: all 27 + 208 + 208 tables, all rows
     e = 0.0
     full = Dict{Int,Matrix{Float64}}()
     for t in eachindex(nt.class)
@@ -502,8 +531,16 @@ end
         # a colleague's table is the sum of its children's after restriction: the same integral
         @test maximum(maximum(abs, sum(full[27+(j-1)*27+k] * prolongation(Val(3), q, j) for j in 1:8) - full[k])
                       for k in 1:27 if k != 14) < 2e-15
+        # and a coarse table is the sum of the tables of the coarse box's children, of the box's width, colleagues of
+        # the box or separated from it: a table of every coarse class
+        for cl in findall(nt.coarse)
+            t = findfirst(==(cl), nt.class)
+            c, ws = centre(t)
+            S = sum(near_table(K, 0.0, r, c .+ (P3(chs[a]) .- 0.5), 1.0) * prolongation(Val(3), q, a) for a in 1:8)
+            @test maximum(abs, S - full[t]) < 2e-15
+        end
         # a table from its class is the table computed on its own, with no symmetry used
-        for t in (1, 5, 12, 14, 27 + 3, 27 + 27 * 5 + 22, 27 + 27 * 7 + 1)
+        for t in (1, 5, 12, 14, 27 + 3, 27 + 27 * 5 + 22, 27 + 27 * 7 + 1, 243 + 1, 243 + 27 * 3 + 15, 243 + 27 * 7 + 27)
             c, ws = centre(t)
             @test maximum(abs, near_table(K, 0.0, r, c, ws) - full[t]) < 2e-15
         end
@@ -512,7 +549,7 @@ end
     r2 = TableRules(q, Val(3); extra_u=5, extra_v=18, extra_o=18)
     G = hyperoctahedral_group(Val(3))
     nodes = node_permutations(Val(3), q, G)
-    for t in (14, 15, 27 + 15)
+    for t in (14, 15, 27 + 15, 243 + 27 * 3 + 15)
         c, ws = centre(t)
         stab = [g for g in eachindex(G) if G[g](c) == c]
         @test maximum(abs, near_table(K, 0.0, r2, c, ws, nodes[:, stab]) - expand_table(nt, t)) < 2e-15

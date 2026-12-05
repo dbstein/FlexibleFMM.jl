@@ -1,5 +1,5 @@
 # The box code: the tree of a refinement rule, exactness for polynomial densities on
-# adaptive trees (ghosts and fine tables included), tolerance-driven accuracy against
+# adaptive trees (fine and coarse tables included), tolerance-driven accuracy against
 # exact solutions for every method, and the generic paths (other densities on the
 # same tree, complex and dual numbers, Float32, the leaf interpolant); in two and in
 # three dimensions, and for the Stokeslets.
@@ -16,7 +16,7 @@ box_u(x, y) = sum(a * exp(-((x - c[1])^2 + (y - c[2])^2) / σ^2) for (c, σ, a) 
 box_f(x, y) = sum(a * (4 / σ^2 - 4 * ((x - c[1])^2 + (y - c[2])^2) / σ^4) * exp(-((x - c[1])^2 + (y - c[2])^2) / σ^2)
                   for (c, σ, a) in BOX_GAUSSIANS)
 const UNIT_BOX = (P2(0, 0), 1.0)
-# refinement towards a point down to level `depth`: restriction, ghosts and fine tables all occur
+# refinement towards a point down to level `depth`: restriction, fine and coarse tables all occur
 forced_rule(p0, depth) = (l, cells) -> [c for c in eachindex(cells) if l < 3 || (l < depth && maximum(abs.((cells[c] .+ 0.5) .* level_width(1.0, l) .- p0)) < 1.2 * level_width(1.0, l))]
 # the L2T matrix by its definition: the method's `l2t` of each unit vector of the local expansion at the nodes, component-major
 function l2t_by_unit_vectors(m, ops, xhat, w)
@@ -44,6 +44,16 @@ end
     # the same tree whatever the thread count of the builder: built twice
     t2 = Tree(forced_rule(P2(0.3141, 0.6535), 8), P2(0, 0), 1.0)
     @test t2.cell == tree.cell && t2.colleagues == tree.colleagues && t2.ghost == tree.ghost
+    # without the ghosts, the tree of a box code: the same tree less the ghosts, in the same order, and no xlist flags
+    t0 = Tree(forced_rule(P2(0.3141, 0.6535), 8), P2(0, 0), 1.0; ghosts=false)
+    kept = findall(.!tree.ghost)
+    idx = cumsum(.!tree.ghost)
+    @test nnodes(t0) == length(kept) && !any(t0.ghost) && !any(t0.xlist) && all(t0.has_source)
+    @test t0.cell == tree.cell[kept] && t0.level == tree.level[kept] && t0.leaf == tree.leaf[kept]
+    @test t0.parent == [p == 0 ? 0 : idx[p] for p in tree.parent[kept]]
+    @test t0.colleagues == [c == 0 || tree.ghost[c] ? 0 : idx[c] for c in tree.colleagues[:, kept]]
+    @test all(has_children(t0, i) == !t0.leaf[i] for i in 1:nnodes(t0))
+    check_coverage(t0)
     # a uniform tree and a single box
     tu = Tree((l, cells) -> l < 4 ? collect(eachindex(cells)) : Int[], P2(0, 0), 1.0)
     @test nnodes(tu) == 1 + 4 + 16 + 64 && count(tu.ghost) == 0
@@ -126,11 +136,11 @@ end
         ((8, KernelIndependent(Laplace2D(); nequiv=64), 2e-14), (12, KernelIndependent(Laplace2D(); nequiv=64), 2e-14),
          (8, SquareKernelIndependent(Laplace2D(); p=16), 2e-14), (8, BlackBox(Laplace2D(); p=14), 2e-13)),
     nodes in (:legendre, :chebyshev)
-    # One polynomial of degree < q on the whole box: every leaf and every ghost represents
-    # it exactly, so the answer does not depend on the tree, and the reference is the root
-    # box integrated directly at the target, with neither tree nor translations.
+    # One polynomial of degree < q on the whole box: every leaf represents it exactly, so
+    # the answer does not depend on the tree, and the reference is the root box integrated
+    # directly at the target, with neither tree nor translations.
     K = Laplace2D()
-    tree = Tree(forced_rule(P2(0.3141, 0.6535), 8), P2(0, 0), 1.0)
+    tree = Tree(forced_rule(P2(0.3141, 0.6535), 8), P2(0, 0), 1.0; ghosts=false)
     f(x, y) = (0.3 - 0.2 * (2x - 1) + 0.5 * (2x - 1)^3 - 0.4 * (2x - 1)^(q - 1)) * (1 + 0.7 * (2y - 1)^(q - 1)) +
               (2x - 1)^(q - 1) * (2y - 1)^2
     leaves = findall(tree.leaf)
@@ -142,11 +152,13 @@ end
     end
     bc = _boxcode(m, tree, q, dens, 1e-12, 1.0, 0; nodes=nodes)
     @test bc.leaves == leaves && bc.nodes === nodes
+    # a tree with the ghosts is not the tree of a box code
+    @test_throws ArgumentError _boxcode(m, Tree(forced_rule(P2(0.3141, 0.6535), 8), P2(0, 0), 1.0), q, dens, 1e-12, 1.0, 0)
     # the log: every width has its own S2M; the L2T is the method's `l2t` of the unit vectors
     @test _s2m_degree(m) === nothing
     @test bc.L2T[6] == l2t_by_unit_vectors(m, bc.fmm.ops[6], bc.xhat, width(tree, 6))
     # the tables in full in two dimensions, all of them in use
-    @test !bc.tables.permuted && length(bc.tables.reps) == 41
+    @test !bc.tables.permuted && length(bc.tables.reps) == 73
     @test all(any(!isempty(lists[cl].tgt) for lists in bc.near) for cl in eachindex(bc.tables.reps))
     u = volume_potential(bc)
     X = box_nodes(bc)
@@ -160,12 +172,6 @@ end
         err = max(err, abs(u[j, c] - ref)); umax = max(umax, abs(ref))
     end
     @test err < rtol * umax
-    # the density of every ghost is that polynomial too
-    ws = BoxWorkspace(bc)
-    _set_densities!(ws, bc, bc.density)
-    g = findfirst(tree.ghost)
-    xg = [center(tree, g) + width(tree, tree.level[g]) / 2 * z for z in bc.xhat]
-    @test ws.F[:, g] ≈ [f(z[1], z[2]) for z in xg] rtol = 1e-12
 end
 
 @testset "a tolerance in, that accuracy out: $(nameof(M))" for M in (KernelIndependent, SquareKernelIndependent, BlackBox)
@@ -381,8 +387,8 @@ const UNIT_CUBE = (P3(0, 0, 0), 1.0)
     K = Laplace3D()
     q = 6
     m = CubeKernelIndependent{3}(K; p=10)
-    tree = Tree(forced_rule(P3(0.3141, 0.6535, 0.5897), 6), P3(0, 0, 0), 1.0)
-    @test nlevels(tree) == 6 && count(tree.ghost) == 8 * count(tree.xlist) > 0
+    tree = Tree(forced_rule(P3(0.3141, 0.6535, 0.5897), 6), P3(0, 0, 0), 1.0; ghosts=false)
+    @test nlevels(tree) == 6
     g(t) = 2t - 1
     f(x, y, z) = (0.3 - 0.2g(x) + 0.5g(x)^3 - 0.4g(x)^(q - 1)) * (1 + 0.7g(y)^(q - 1)) * (0.6 - g(z)^2) + g(x)^(q - 1) * g(y)^2 * g(z)^(q - 1)
     leaves = findall(tree.leaf)
@@ -400,8 +406,8 @@ const UNIT_CUBE = (P3(0, 0, 0), 1.0)
     end
     # the L2T of the kernel-independent methods is the method's `l2t` of the unit vectors
     @test bc.L2T[5] == l2t_by_unit_vectors(m, bc.fmm.ops[5], bc.xhat, width(tree, 5))
-    # tables of every class occur, the fine ones included
-    @test bc.tables.permuted && length(bc.tables.reps) == 13
+    # tables of every class occur, the fine and the coarse ones included
+    @test bc.tables.permuted && length(bc.tables.reps) == 22
     @test all(any(!isempty(lists[cl].tgt) for lists in bc.near) for cl in eachindex(bc.tables.reps))
     u = volume_potential(bc)
     X = box_nodes(bc)
@@ -419,11 +425,6 @@ const UNIT_CUBE = (P3(0, 0, 0), 1.0)
         err = max(err, abs(u[j, c] - ref)); umax = max(umax, abs(ref))
     end
     @test err < 5 * method_tolerance(m) * umax
-    ws = BoxWorkspace(bc)
-    _set_densities!(ws, bc, bc.density)
-    gi = findfirst(tree.ghost)
-    xg = [center(tree, gi) + width(tree, tree.level[gi]) / 2 * z for z in bc.xhat]
-    @test ws.F[:, gi] ≈ [f(z...) for z in xg] rtol = 1e-12
 end
 
 @testset "3D: the size of the potential" begin
@@ -644,7 +645,7 @@ end
     K = Stokeslet2D()
     q = 8
     m = SquareKernelIndependent(K; p=16)
-    tree = Tree(forced_rule(P2(0.3141, 0.6535), 8), P2(0, 0), 1.0)
+    tree = Tree(forced_rule(P2(0.3141, 0.6535), 8), P2(0, 0), 1.0; ghosts=false)
     g(t) = 2t - 1
     f(x, y) = P2((0.3 - 0.2g(x) + 0.5g(x)^3) * (1 + 0.7g(y)^(q - 1)), g(x)^(q - 1) * g(y)^2 - 0.4g(x) * g(y))
     leaves = findall(tree.leaf)
@@ -667,12 +668,7 @@ end
         err = max(err, abs(u[(a-1)*q^2+j, c] - ref)); umax = max(umax, abs(ref))
     end
     @test err < 5 * method_tolerance(m) * umax
-    # the ghosts carry both components of the polynomial
-    ws = BoxWorkspace(bc)
-    _set_densities!(ws, bc, bc.density)
-    gi = findfirst(tree.ghost)
-    xg = [center(tree, gi) + width(tree, tree.level[gi]) / 2 * z for z in bc.xhat]
-    @test ws.F[:, gi] ≈ vcat([f(z...)[1] for z in xg], [f(z...)[2] for z in xg]) rtol = 1e-12
+    @test all(any(!isempty(lists[cl].tgt) for lists in bc.near) for cl in eachindex(bc.tables.reps))
 end
 
 @testset "2D Stokes: other densities, the interpolant, single precision" begin
@@ -781,7 +777,7 @@ end
 # The truncated basis (`degree = n`): the result is the projection of the tensor box
 # code's on the projected density, P·bc(P f), with P = V·A the projection onto the
 # Chebyshev coefficients of total degree ≤ n, to rounding: on adaptive trees with
-# ghosts, with the log term in 2D, with the symmetry classes in 3D, for the Stokeslets'
+# coarse sources, with the log term in 2D, with the symmetry classes in 3D, for the Stokeslets'
 # components. The full set of coefficients is the tensor box code itself. A degree
 # refines on the coefficients it keeps, so the tensor box code compared with is built on
 # the same tree.
@@ -795,7 +791,8 @@ end
     b1 = BoxCode(K, f; bbox=box, order=q, degree=n, kw...)
     tensor(b) = _boxcode(b.fmm.method, b.fmm.tree, q, b.density, b.tol, 1.0, 0)
     b0 = tensor(b1)
-    @test b1.degree == n && b0.degree === nothing && b1.leaves == b0.leaves && count(b1.fmm.tree.ghost) > 0
+    @test b1.degree == n && b0.degree === nothing && b1.leaves == b0.leaves
+    @test any(any(!isempty(lists[cl].tgt) for lists in b1.near) for cl in findall(b1.tables.coarse))
     A, V = coefficient_maps(Val(D), q, n)
     S = coefficient_set(Val(D), q, n)
     @test S[1] == 1 && length(S) == count(I -> sum(Tuple(I)) - D <= n, CartesianIndices(ntuple(_ -> q, D)))

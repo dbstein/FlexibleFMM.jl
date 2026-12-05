@@ -200,7 +200,9 @@ not know the box. At 0.3 s the 2D build needs none; the 3D build time decides.
   size ratios and takes its List 4 from the coarse leaf's nodes as points,
   upsampled to `⌈1.5q⌉` Gauss nodes because point quadrature at half a source
   width is that much worse (`wranglers/list4_upsampling.py:23-52`). Our ghosts
-  remove the direction.
+  removed the direction; since then (`docs/boxcode.md`, The near field, without
+  ghosts) direct tables of a source of twice the width take it, the separated
+  sources included (152 of the 208 in 3D, as for the fine tables).
 - **Fine next to coarse, the separated children.** PVFMM: multipole to the
   target's Chebyshev nodes and a fit, no quadrature (`fmm_cheb.txx:733-751`);
   volumential: multipoles evaluated at the nodes. Ours sums them through tables

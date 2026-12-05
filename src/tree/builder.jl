@@ -499,7 +499,7 @@ end
 Tree(points::AbstractMatrix{T}; kwargs...) where {T} = Tree(as_svectors(Val(size(points, 1)), points); kwargs...)
 
 """
-    Tree(refine, origin, W0; max_levels=30)
+    Tree(refine, origin, W0; max_levels=30, ghosts=true)
 
 The ghost-cell tree of the box `(origin, W0)` without points, refined by a rule
 instead of a point count: `refine(l, cells)` is called once per level with the
@@ -507,9 +507,10 @@ lattice cells of that level's nodes and returns the indices (into `cells`,
 ascending) of the nodes to split; an empty result ends the refinement. Level
 restriction and ghosts follow as for points, so the result may hold leaves the rule
 never saw (the children of restriction splits). Every node counts as having
-sources: the tree of a box code (`docs/boxcode.md`).
+sources. `ghosts = false` leaves the ghosts (and the `xlist` flags) out: the tree of
+a box code (`docs/boxcode.md`), whose leaves next to finer ones reach those directly.
 """
-function Tree(refine::F, origin::SVector{D,T}, W0::T; max_levels::Integer=30) where {F,D,T<:AbstractFloat}
+function Tree(refine::F, origin::SVector{D,T}, W0::T; max_levels::Integer=30, ghosts::Bool=true) where {F,D,T<:AbstractFloat}
     W0 > 0 || throw(ArgumentError("box width must be positive"))
     pts = SVector{D,T}[]                             # no points: every range is empty
     perm = Int[]
@@ -534,7 +535,7 @@ function Tree(refine::F, origin::SVector{D,T}, W0::T; max_levels::Integer=30) wh
         tag_colleagues!(levels[l], levels[l-1])
     end
     level_restrict!(levels, pts, perm, spts, sperm, origin, W0)
-    add_ghosts!(levels, pts, perm, spts, sperm, origin, W0)
+    ghosts && add_ghosts!(levels, pts, perm, spts, sperm, origin, W0)
     return flatten(levels, perm, origin, W0; all_sources=true)
 end
 

@@ -12,14 +12,15 @@ box_poly(x, y) = 1 + x * y - 0.5 * y            # resolved by any tree of order 
         ("uniform", box_poly, (tol=1e-3, min_level=5, max_level=5), false),
         ("two levels", box_poly, (tol=1e-3, min_level=2, max_level=2), false))
     bc = BoxCode(Laplace2D(), f; bbox=UNIT_BOX, kw...)
-    @test (count(bc.fmm.tree.ghost) > 0) == adaptive
+    @test (length(unique(bc.fmm.tree.level[bc.leaves])) > 1) == adaptive
     u0 = volume_potential(bc)
     dbc = DeviceBoxCode(bc)
     u = similar(u0)
     @test volume_potential!(u, dbc, bc.density) === u
     @test mrd(u, u0) < 1e-13
-    # the pairs with the children of refined colleagues: 2 classes of slots on an adaptive tree
-    @test length(dbc.fine) == (adaptive ? 2 : 0)
+    # the pairs with the children of refined colleagues: 2 classes of slots on an adaptive tree; and the same
+    # pairs reversed, a leaf's density to the children of its refined colleague, by the same classes
+    @test length(dbc.fine) == length(dbc.coarse) == (adaptive ? 2 : 0)
     # another density on the same plan, after the first
     g = randn(rng, size(bc.density))
     v0 = volume_potential(bc, g)
@@ -28,6 +29,8 @@ box_poly(x, y) = 1 + x * y - 0.5 * y            # resolved by any tree of order 
     dch = DeviceBoxCode(bc; chunk=64, near_chunk=8)
     @test length(bc.leaves) < 8 || dch.nleaves > 2 * dch.near_chunk
     adaptive && @test maximum(size(s, 2) for s in dch.fine_src) > 2 * dch.near_chunk
+    adaptive && @test maximum(length, dch.coarse_chunks) > 2
+    @test all(sum(c[2] for c in ch) == size(t, 2) for (ch, t) in zip(dch.coarse_chunks, dch.coarse_tgt))
     adaptive && @test maximum(length, dch.plan.chunks) > maximum(length, dbc.plan.chunks)
     @test mrd(volume_potential!(u, dch, g), v0) < 1e-13
     # the translations of all levels as one list (the default, by the scaling law), and per level
@@ -134,15 +137,16 @@ end
 @testset "3D device box code against the host's" begin
     K = Laplace3D()
     bc = BoxCode(K, box3_f; bbox=UNIT_CUBE, tol=1e-3)
-    @test count(bc.fmm.tree.ghost) > 0
     u0 = volume_potential(bc)
     dbc = DeviceBoxCode(bc)
     u = similar(u0)
     @test mrd(volume_potential!(u, dbc, bc.density), u0) < 1e-13
-    # the pairs with the children of refined colleagues: faces, edges and corners
-    @test length(dbc.fine) == 3
-    # a leaf has several refined colleagues of a class, and they are added together
+    # the pairs with the children of refined colleagues, and the same pairs reversed: faces, edges and corners
+    @test length(dbc.fine) == length(dbc.coarse) == 3
+    # a leaf has several refined colleagues of a class, and a refined colleague several leaves of a class: their
+    # products are added together
     @test any(maximum(diff(Array(f))) > 1 for f in dbc.fine_first)
+    @test any(maximum(diff(Array(f))) > 1 for f in dbc.coarse_first)
     g = randn(rng, size(bc.density))
     v0 = volume_potential(bc, g)
     @test mrd(volume_potential!(u, dbc, g), v0) < 1e-13
@@ -151,6 +155,9 @@ end
     @test all(length(c) > 2 for c in dch.fine_chunks)
     @test all(c[4] <= 27 for ch in dch.fine_chunks for c in ch)
     @test all(sum(c[2] for c in ch) == length(t) for (ch, t) in zip(dch.fine_chunks, dch.fine_tgt))
+    @test all(length(c) > 2 for c in dch.coarse_chunks)
+    @test all(c[4] <= 27 for ch in dch.coarse_chunks for c in ch)
+    @test all(sum(c[2] for c in ch) == size(t, 2) for (ch, t) in zip(dch.coarse_chunks, dch.coarse_tgt))
     @test mrd(volume_potential!(u, dch, g), v0) < 1e-13
     X = box_nodes(bc)
     volume_potential!(u, dbc, bc.density)
@@ -179,19 +186,18 @@ end
         ("2D, squares", Stokeslet2D(), stokes2_f, stokes2_u, UNIT_BOX, (tol=1e-9, method=SquareKernelIndependent)),
         ("3D", Stokeslet3D(), stokes3_f, stokes3_u, UNIT_CUBE, (tol=1e-2,)))
     bc = BoxCode(K, f; bbox=bbox, kw...)
-    @test count(bc.fmm.tree.ghost) > 0
     u0 = volume_potential(bc)
     dbc = DeviceBoxCode(bc)
     @test dbc.ncomp == bc.ncomp && dbc.nq == size(u0, 1)
     u = similar(u0)
     @test mrd(volume_potential!(u, dbc, bc.density), u0) < 1e-13
-    @test length(dbc.fine) == length(bbox[1])
+    @test length(dbc.fine) == length(dbc.coarse) == length(bbox[1])
     g = randn(rng, size(bc.density))
     v0 = volume_potential(bc, g)
     @test mrd(volume_potential!(u, dbc, g), v0) < 1e-13
     # every list in several chunks: a full one and the padded remainder (the 3D tree is too coarse for more)
     dch = DeviceBoxCode(bc; chunk=64, near_chunk=16)
-    @test all(length(c) > 1 for c in dch.fine_chunks)
+    @test all(length(c) > 1 for c in dch.fine_chunks) && all(length(c) > 1 for c in dch.coarse_chunks)
     @test mrd(volume_potential!(u, dch, g), v0) < 1e-13
     volume_potential!(u, dbc, bc.density)
     @test maximum(abs, u - nodal(uex, box_nodes(bc))) < bc.tol * bc.scale
@@ -200,8 +206,8 @@ end
 @testset "Stokes device box code: circles of $n points" for n in (26, 25)
     # the classes of the axis reflections (12) and of the y reflection (22), with the signed component maps
     bc = BoxCode(KernelIndependent(Stokeslet2D(); nequiv=n), stokes2_f; bbox=UNIT_BOX, order=8, tol=1e-5)
-    @test count(bc.fmm.tree.ghost) > 0
     dbc = DeviceBoxCode(bc)
+    @test !isempty(dbc.coarse)
     @test length(dbc.plan.M2Lc[3]) == (n == 26 ? 12 : 22)
     g = randn(rng, size(bc.density))
     @test mrd(volume_potential!(similar(g), dbc, g), volume_potential(bc, g)) < 1e-13
