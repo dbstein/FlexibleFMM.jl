@@ -1,10 +1,11 @@
 # Symmetry classes of the far offsets: the hyperoctahedral group, the orbit counts,
 # and the exact reproduction of every dense translation operator of the cube
 # method from its class representative by a signed permutation, for scalar and
-# Stokes kernels in 2D and 3D (with the augmentations).
+# Stokes kernels in 2D and 3D (with the augmentations); and the same for the
+# circle method under the elements that permute its points.
 using FlexibleFMM: hyperoctahedral_group, SignedPermutation, canonical_offset, symmetry_classes,
     class_operators, check_symmetry_classes, permute, permute_t, far_offsets, cube_boundary_points,
-    _multipole_to_check_matrix
+    _multipole_to_check_matrix, circle_symmetry_classes, level_operators, ncomp, has_flux_source, pins_pressure
 
 @testset "hyperoctahedral group and orbits" begin
     @test length(hyperoctahedral_group(Val(2))) == 8
@@ -45,4 +46,28 @@ end
         m = randn(size(A, 2))
         @test permute(sc, f, ops[sc.class[f]] * permute_t(sc, f, m)) ≈ A * m
     end
+end
+
+@testset "circle classes reproduce the translation operators: $(name), $n points" for (name, K) in (
+        ("Laplace 2D", Laplace2D()), ("Stokes 2D", Stokeslet2D()), ("Yukawa 2D", Yukawa2D(2.0)),
+        ("Helmholtz 2D (complex)", Helmholtz2D(2.0))), n in (16, 18, 17)
+    ops = level_operators(KernelIndependent(K; nequiv=n), 0.7)
+    sc = circle_symmetry_classes(n, ncomp(K, Val(2)), has_flux_source(K) || pins_pressure(K))
+    offs = far_offsets(Val(2))
+    # all 8 elements for 4 | n, the axis reflections for an even n, the y reflection for an odd one
+    @test length(sc.reps) == (n % 4 == 0 ? 7 : iseven(n) ? 12 : 22) && length(sc.class) == 40
+    @test all(r -> r in offs, sc.reps) && (n % 4 != 0 || all(r -> canonical_offset(r) == r, sc.reps))
+    worst = 0.0
+    for f in 1:40
+        A = ops.M2L[f].A
+        Aref = ops.M2L[findfirst(==(sc.reps[sc.class[f]]), offs)].A
+        @test sort(sc.idx[f]) == 1:size(A, 1)
+        B = similar(A)
+        idx = sc.idx[f]; sgn = sc.sgn[f]
+        for j in axes(A, 2), i in axes(A, 1)
+            B[idx[i], idx[j]] = sgn[i] * sgn[j] * Aref[i, j]
+        end
+        worst = max(worst, maximum(abs.(A - B)) / maximum(abs.(A)))
+    end
+    @test worst < 1e-13
 end

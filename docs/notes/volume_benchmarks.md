@@ -532,7 +532,9 @@ runs of the Stokes flow at `1e-5`, `3.2e-6` and `1e-6` are 1.3, 4.5 and 15 times
 alternatives, order 12 or 16 throughout, gain 4 to 13%, and no rule goes over `T`.
 These applications take 1 to 8 ms, mostly launches. At the rule the circles are 1.7
 to 2.7 times slower than the squares on the device: an operator per far offset (40)
-against one per class.
+against one per class. That was before the circles had classes on the device (the
+commit after these notes): with them they take the squares' time on the trees of
+`docs/boxcode.md`'s Metal tables. The 2D sweep was not rerun.
 
 The rules stand on Metal.
 

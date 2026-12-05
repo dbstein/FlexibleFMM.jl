@@ -283,7 +283,11 @@ for a group whose output is not wanted, and one output type per group.
   (`src/device_passes.jl`): `DevicePlan(fmm, to)` holds the folded M2M and L2L,
   the pseudo-inverse factors, one dense translation operator per symmetry class
   of the far offsets (`src/operators/symmetry.jl`: 16 classes in 3D for the cube
-  lattices, 34 under the subgroup fixing the `z` axis for the harmonic basis,
+  lattices, 34 under the subgroup fixing the `z` axis for the harmonic basis, for
+  the circles of the 2D method those of the elements that permute their points, 7
+  when the points are a multiple of 4: 17.8 to 19.3 ms for the matvec of 10⁶
+  points (24 to 50 points a circle) on the M3 Max in Float32, against 19.4 to 22.0
+  ms with an operator per offset,
   applied by signed permutations of the expansion entries on the source and the
   target side, verified against every offset in the tests), the pairs of each class grouped by target (the classes rest on the kernel's
   covariance under the signed axis permutations, `covariant(K)`, true for the radial

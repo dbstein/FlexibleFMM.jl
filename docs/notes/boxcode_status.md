@@ -95,9 +95,10 @@ Each was made without a discussion beforehand and can be reversed on its own.
   differentiating the leaf interpolant loses a factor `q²/w`.
 - **One translation list for all levels with `Stokeslet2D` on a device.** The
   merged list's log law is the scalar one. The translations stay lists per
-  level, which the squares bear (7 operators a level) and the circles do not: 17
-  ms on a tree the host does in 2.5 ms. It needs the log term per component in
-  the gather.
+  level, 7 operators a level with either method since the circles have classes
+  on the device: 3.9 ms on a tree the host does in 1.6 ms with circles (11 ms
+  when the circles had an operator per offset). It needs the log term per
+  component in the gather.
 - **Leaves in a basis of Euclidean degree in 3D**
   (`docs/notes/volume_codes_report.md`, §1): half the unknowns of a leaf for 5 to
   20% in width, measured on the density and on the potential, not built.

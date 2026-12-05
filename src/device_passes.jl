@@ -179,9 +179,9 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     t_dev = @elapsed dev = DeviceEvaluator(dt, m, ops, to; fast=fast, real=lower ? R : nothing)
     lo = [first(dt.level_range[l]) for l in 1:L]
     nl = [length(dt.level_range[l]) for l in 1:L]
-    # the dense translation operators: one per symmetry class for the cube method
-    # (built at the width of level 3 for a homogeneous kernel and scaled, else per
-    # level), one per far offset for circles, which have no cube lattice
+    # the dense translation operators: one per symmetry class (built at the width of
+    # level 3 for a homogeneous kernel and scaled, else per level); for circles the
+    # classes of the elements that permute their points (`circle_symmetry_classes`)
     t_ops = @elapsed begin
     l3 = min(3, L)
     a = homogeneity(K)
@@ -254,15 +254,17 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
             rankl[l] = ranks
             m2l_scale[l] = Float64(ops[l].m2l_scale)
         end
-    else
+    else                                        # circles: the host's operator of each class's representative
         offs = far_offsets(Val(D))
         nfo = length(offs)
-        sc = SymmetryClasses{D}(offs, collect(1:nfo), [collect(1:Nm) for _ in 1:nfo], [ones(Int8, Nm) for _ in 1:nfo])
-        dc = loglaw ? _device_memo(() -> [to(Matrix{TO}(aug(ops[l3].M2L[fi].A))) for fi in 1:nfo], cache, (:log_dense, wl(l3), to, TO)) :
-                      [_device_copy(cache, ops[l3].M2L[fi].A, to, TO) for fi in 1:nfo]
+        sc = covariant(K) ? circle_symmetry_classes(m.nequiv, nc_kernel, has_flux_source(K) || pins_pressure(K)) :
+             SymmetryClasses{D}(offs, collect(1:nfo), [collect(1:Nm) for _ in 1:nfo], [ones(Int8, Nm) for _ in 1:nfo])
+        rep = [findfirst(==(r), offs) for r in sc.reps]
+        dc = loglaw ? _device_memo(() -> [to(Matrix{TO}(aug(ops[l3].M2L[fi].A))) for fi in rep], cache, (:log_dense, wl(l3), to, TO)) :
+                      [_device_copy(cache, ops[l3].M2L[fi].A, to, TO) for fi in rep]
         for l in 1:L
             if perlevel && l >= 3 && l != l3
-                M2Lc[l] = [_device_copy(cache, ops[l].M2L[fi].A, to, TO) for fi in 1:nfo]
+                M2Lc[l] = [_device_copy(cache, ops[l].M2L[fi].A, to, TO) for fi in rep]
             else
                 M2Lc[l] = dc                                     # shared reference matrices
                 m2l_scale[l] = Float64(ops[l].m2l_scale)

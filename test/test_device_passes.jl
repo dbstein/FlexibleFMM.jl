@@ -10,7 +10,12 @@ rng = MersenneTwister(45)
          CubeKernelIndependent{3}(Stokeslet3D(); p=5), 1e-10),
         ("Yukawa 3D", Yukawa3D(2.0), n -> randn(rng, n), CubeKernelIndependent{3}(Yukawa3D(2.0); p=5), 1e-11),
         ("Helmholtz 3D (complex)", Helmholtz3D(2.0), n -> randn(rng, n), CubeKernelIndependent{3}(Helmholtz3D(2.0); p=5), 1e-10),
-        ("Laplace 2D, circles", Laplace2D(), n -> randn(rng, n), KernelIndependent(Laplace2D(); nequiv=24), 1e-11))
+        ("Laplace 2D, circles", Laplace2D(), n -> randn(rng, n), KernelIndependent(Laplace2D(); nequiv=24), 1e-11),
+        ("Laplace 2D, circles of 26 points (the axis reflections)", Laplace2D(), n -> randn(rng, n),
+         KernelIndependent(Laplace2D(); nequiv=26), 1e-11),
+        ("Laplace 2D, circles of 25 points (one reflection)", Laplace2D(), n -> randn(rng, n),
+         KernelIndependent(Laplace2D(); nequiv=25), 1e-11),
+        ("Yukawa 2D, circles", Yukawa2D(2.0), n -> randn(rng, n), KernelIndependent(Yukawa2D(2.0); nequiv=24), 1e-11))
     D = FlexibleFMM.dimension(m)
     N = 4000
     pts = D == 3 ? mixed_points3(rng, N) : mixed_points(rng, N)
@@ -67,6 +72,16 @@ end
     @test mrd(out, evaluate_at_sources(f, st)) < 1e-10
     fc = FMM(SquareKernelIndependent(Laplace2D(); p=8), pts; ppl=30, bbox=(SVector(0.0, 0.0), 1.0))
     @test length(DevicePlan(fc).M2Lc[3]) == 7
+    # circles: one operator per class of the elements that permute their points, per offset without the covariance
+    for (n, ncl) in ((24, 7), (26, 12), (25, 22))
+        @test length(DevicePlan(FMM(KernelIndependent(Laplace2D(); nequiv=n), pts; ppl=30, bbox=(SVector(0.0, 0.0), 1.0))).M2Lc[3]) == ncl
+    end
+    fk = FMM(KernelIndependent(K; nequiv=24), pts; ppl=30, bbox=(SVector(0.0, 0.0), 1.0))
+    stk = build_expansions(fk, pts, τ)
+    plank = DevicePlan(fk)
+    @test length(plank.M2Lc[3]) == 40
+    device_matvec!(out, plank, (sources=stk.sources[1], τ=stk.τ[1]); sorted=true)
+    @test mrd(out, evaluate_at_sources(fk, stk)) < 1e-10
     # low-rank workspaces follow each level's ranks for a kernel built per width
     pts3 = uniform_points3(rngr, 3000)
     τ3 = randn(rngr, 3000)

@@ -197,6 +197,16 @@ end
     @test maximum(abs, u - nodal(uex, box_nodes(bc))) < bc.tol * bc.scale
 end
 
+@testset "Stokes device box code: circles of $n points" for n in (26, 25)
+    # the classes of the axis reflections (12) and of the y reflection (22), with the signed component maps
+    bc = BoxCode(KernelIndependent(Stokeslet2D(); nequiv=n), stokes2_f; bbox=UNIT_BOX, order=8, tol=1e-5)
+    @test count(bc.fmm.tree.ghost) > 0
+    dbc = DeviceBoxCode(bc)
+    @test length(dbc.plan.M2Lc[3]) == (n == 26 ? 12 : 22)
+    g = randn(rng, size(bc.density))
+    @test mrd(volume_potential!(similar(g), dbc, g), volume_potential(bc, g)) < 1e-13
+end
+
 @testset "Stokes device box code: single precision" begin
     f32(x, y) = Float32.(stokes2_f(Float64(x), Float64(y)))
     b32 = BoxCode(Stokeslet2D(Float32), f32; bbox=(SVector(0f0, 0f0), 1f0), tol=1e-4)

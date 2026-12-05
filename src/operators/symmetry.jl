@@ -9,7 +9,9 @@
 # map, the scalar augmentation entry fixed). The 316 far offsets of 3D fall into
 # 16 classes (7 of the 40 in 2D), so a dense translation path stores one operator
 # per class and permutes. The relation is checked numerically on all offsets
-# (`check_symmetry_classes`), not assumed.
+# (`check_symmetry_classes`), not assumed. The circles of the 2D kernel-independent
+# method are mapped to themselves by the elements that permute their points
+# (`circle_symmetry_classes`), all 8 when the number of points is a multiple of 4.
 
 struct SignedPermutation{D}
     perm::SVector{D,Int}      # (R·x)[k] = sign[k] · x[perm[k]]
@@ -83,21 +85,70 @@ function symmetry_classes(::Val{D}, p::Int, embed::Vector{Int}, nc::Int, augment
         g = G[findfirst(R -> R(r) == o, G)]
         # the point map: R acts on lattice indices as m'[k] = m[perm[k]] or p-1-m[perm[k]]
         ρ = [slot[SVector{D,Int}(ntuple(k -> g.sign[k] == 1 ? m[g.perm[k]] : p - 1 - m[g.perm[k]], Val(D)))] for m in mi]
-        # the component map: (R·f)[k] = sign[k]·f[perm[k]], so entry (b, i) goes to (perm⁻¹(b), ρ(i))
-        invperm = sortperm(Vector(g.perm))
-        n = nc * N + (augmented ? 1 : 0)
-        idx = Vector{Int}(undef, n); sgn = Vector{Int8}(undef, n)
-        for b in 1:nc, i in 1:N
-            k = nc == 1 ? 1 : invperm[b]
-            idx[(b - 1) * N + i] = (k - 1) * N + ρ[i]
-            sgn[(b - 1) * N + i] = nc == 1 ? Int8(1) : Int8(g.sign[k])
-        end
-        if augmented
-            idx[n] = n; sgn[n] = Int8(1)
-        end
+        idx, sgn = _entry_permutation(g, ρ, nc, augmented)
         push!(idxs, idx); push!(sgns, sgn)
     end
     return SymmetryClasses{D}(reps, class, idxs, sgns)
+end
+
+# the signed permutation of the component-major expansion entries for R with point map ρ:
+# (R·f)[k] = sign[k]·f[perm[k]], so entry (b, i) goes to (perm⁻¹(b), ρ(i)); the scalar
+# augmentation entry stays
+function _entry_permutation(g::SignedPermutation, ρ::Vector{Int}, nc::Int, augmented::Bool)
+    N = length(ρ)
+    invperm = sortperm(Vector(g.perm))
+    n = nc * N + (augmented ? 1 : 0)
+    idx = Vector{Int}(undef, n); sgn = Vector{Int8}(undef, n)
+    for b in 1:nc, i in 1:N
+        k = nc == 1 ? 1 : invperm[b]
+        idx[(b - 1) * N + i] = (k - 1) * N + ρ[i]
+        sgn[(b - 1) * N + i] = nc == 1 ? Int8(1) : Int8(g.sign[k])
+    end
+    if augmented
+        idx[n] = n; sgn[n] = Int8(1)
+    end
+    return idx, sgn
+end
+
+# The point map of R on the n points of `circle_points` (point k + 1 at θ = 2πk/n): the
+# index of R·x for each point, or `nothing` where R does not map the points to
+# themselves (an exchange of the axes needs 4 | n, a reflection of the x axis an even n)
+function _circle_point_map(R::SignedPermutation{2}, n::Int)
+    swap = R.perm[1] == 2
+    (swap && n % 4 != 0 || R.sign[1] == -1 && isodd(n)) && return nothing
+    return map(0:n-1) do k
+        j = swap ? n ÷ 4 - k : k                   # (x₂, x₁) is the point at π/2 - θ
+        j = R.sign[1] == 1 ? (R.sign[2] == 1 ? j : -j) : (R.sign[2] == 1 ? n ÷ 2 - j : n ÷ 2 + j)
+        mod(j, n) + 1
+    end
+end
+
+"""
+    circle_symmetry_classes(n, nc, augmented) -> SymmetryClasses{2}
+
+The classes of the far offsets for the circle method's `n` points per circle
+(`circle_points`), expansions with `nc` components and, if `augmented`, one scalar
+entry after them: under the elements of the hyperoctahedral group that map the
+points to themselves, all 8 for `4 | n` (7 classes of the 40 offsets), the
+reflections of the axes for an even `n` (12) and that of the y axis for an odd one
+(22). A class's representative is the largest offset of its orbit in lexicographic
+order, which for the whole group is `canonical_offset`.
+"""
+function circle_symmetry_classes(n::Int, nc::Int, augmented::Bool)
+    offs = far_offsets(Val(2))
+    G = [(R, ρ) for (R, ρ) in ((R, _circle_point_map(R, n)) for R in hyperoctahedral_group(Val(2))) if ρ !== nothing]
+    reps = SVector{2,Int}[]
+    class = Int[]; idxs = Vector{Int}[]; sgns = Vector{Int8}[]
+    for o in offs
+        r = SVector{2,Int}(maximum(Tuple(R(o)) for (R, _) in G))
+        c = findfirst(==(r), reps)
+        c === nothing && (push!(reps, r); c = length(reps))
+        push!(class, c)
+        g, ρ = G[findfirst(((R, _),) -> R(r) == o, G)]
+        idx, sgn = _entry_permutation(g, ρ, nc, augmented)
+        push!(idxs, idx); push!(sgns, sgn)
+    end
+    return SymmetryClasses{2}(reps, class, idxs, sgns)
 end
 
 # P_t·x (target side) and P_sᵀ·x (source side)

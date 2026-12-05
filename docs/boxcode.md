@@ -612,8 +612,9 @@ built per level, circles and squares): the plan keeps the operators of level 3
 with a column of ones, and the gather appends to a pair's multipole its sum times
 its level's `C·log(w/w₃)`, computed once per node before the translations. A tree's
 translations are then as many GEMMs as its pairs fill chunks, whatever its depth:
-for the adaptive tree below 13 instead of 56 with the squares and 40 instead of
-320 with the circles. `DevicePlan(…; merge_levels=false)` keeps a list per level,
+for the adaptive tree below 13 instead of 56 with the squares, and 40 instead of
+320 with the circles while they had an operator per offset (13 with their classes,
+on today's tree). `DevicePlan(…; merge_levels=false)` keeps a list per level,
 as kernels with a length scale and low-rank factors of a log kernel do. Two
 smaller things were found with the same profile of that tree. A `copyto!` between
 device arrays is a blit that waits on Metal, 0.14 ms a call against 0.01 ms for a
@@ -652,8 +653,16 @@ tree of 9 levels and 2.3·10⁴ nodes, which the host with circles does in 1.3 m
 that from 3.6 ms and the adaptive rows from 7.0, 4.8 and 4.3 ms.)
 With lists per level (the first version) that floor was 11 ms with the squares
 and 25 ms with the circles, the levels times the class operators, 7 against 40
-(one per offset); the squares remain the faster method on a device in every row
-measured, while the circles are the faster on the host.
+(one per offset). The circles' rows above are of that operator per offset, with
+which the squares were the faster method on a device in every row measured, while
+the circles are the faster on the host. The elements of the square's group that
+permute a circle's points give the circles classes too (`circle_symmetry_classes`:
+7 when the points are a multiple of 4, as `method_for_tolerance` picks them, 12 for
+another even number, 22 for an odd one), and with them the circles take the
+squares' time on the device. On today's trees: 5.9 against 8.2 ms at 1.05 M uniform
+nodes, 19.0 against 24.0 ms at 4.19 M, and 4.2 against 6.2 ms on the adaptive tree
+of the 400 Gaussians (0.25 M nodes with today's refinement constant); the squares
+take 5.9, 19.0 and 4.1 ms on the same trees.
 
 Three dimensions, `Laplace3D` with the cube method, the two Gaussians of the host
 table on adaptive trees of 5 to 9 levels, Float32 on both sides, the orders and
@@ -691,8 +700,11 @@ The Stokeslets on Metal, Float32, the flows of the host tables (`tol = 1e-4` in 
 The uniform 2D rows are at the values per second of the Laplace kernel: the same
 launches on columns twice as long. The translations of `Stokeslet2D` are lists per
 level (the merged list's log law is the scalar one), which the squares bear with
-their 7 operators per level and the circles, with 40, do not: 17 ms for a tree the
-host does in 2.5 ms. In 3D the device is 10 to 12 times the host.
+their 7 operators per level and the circles did not with 40: 17 ms for a tree the
+host does in 2.5 ms (the circles' row). With their classes the circles have 7 too:
+on today's adaptive tree (order 10, 23 k values) they take 3.9 ms on the device
+against 11 ms with an operator per offset, the squares 3.8 ms, the host 1.6 ms
+with circles. In 3D the device is 10 to 12 times the host.
 
 Metal has no Float64. A plan in Float64 goes to it with `eltype=Float32`: the
 tree's coordinates, the operators and the tables are rounded to Float32 on the way,
