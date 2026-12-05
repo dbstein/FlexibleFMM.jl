@@ -38,6 +38,10 @@ codes (`README.md`):
   arithmetic. At equal nodes on equal trees, however, its Gauss–Legendre leaves
   are 3 to 20 times more accurate than our Chebyshev ones. With Gauss–Legendre
   leaves, now our default, we reproduce its errors.
+- **Metal.** The device takes the host's calibration: in 3D the order rules rank
+  alike on both within 10%, and in 2D none beats the host's rule on the device by
+  more than 13%. Single precision stops it at a few `1e-6` of `scale` with
+  `Laplace3D` and at `1e-5` with `Stokeslet3D`.
 - **BLAS.** Accelerate's DGEMM makes our 3D application 1.7 to 2.5 times faster
   than Julia's OpenBLAS. PVFMM with Homebrew's OpenBLAS collapses beyond 8
   threads, so its rows here use Accelerate, which is what its CMake picks on a
@@ -179,9 +183,12 @@ and against PVFMM's CPU times in Float64 at the same error:
 The device is 4 to 5 times faster than PVFMM down to 1e-4 and 1.5 times near 1e-5,
 where single precision ends it: at order 10, `tol = 1e-3`, the device's error is
 2.1e-5 and the host's 5.5e-6. The device's excess was Metal's GEMM, since fixed
-(`docs/boxcode.md`, the device's near field); these rows were not remeasured. PVFMM was not built in single precision. One
-anomaly to look at: `1e-3:8:6` took 0.35 s on the device, more than `1e-4:8:6`
-(0.33 s) with 35% fewer leaves.
+(`docs/boxcode.md`, the device's near field); these rows were not remeasured. PVFMM was not built in single precision.
+`1e-3:8:6` took longer on the device than `1e-4:8:6` with 35% fewer leaves: the
+machine, not the code. On the same commit two later runs give 0.137 and 0.132 s
+for its 11,838 leaves and 0.205 and 0.202 s for the 18,152 of `1e-4:8:6`, 11 µs a
+leaf in both (`bench/volume/compare/calibration/metal/logs/anomaly.log`). The
+device's column above is high by 16 to 62% where rerun.
 
 ## Where our time goes, and why PVFMM's is less
 
@@ -475,6 +482,68 @@ the S2M, the leaves' product writes multipoles, one row longer than the check da
 for a Stokeslet (the point source), and the workspace was sized for the check data.
 Order 4 with 64 circle points overran it (`test_boxcode.jl`, "a multipole longer
 than a parent's children's data").
+
+## The calibration on Metal
+
+The order rule and the refinement constant were calibrated on the host. The device
+is GEMM-bound and pays per launch, so the same sweeps were run with the device's
+error and application (scripts and logs: `bench/volume/compare/calibration/metal/`):
+
+- **3D**, the six densities of "The refinement constant in 3D", on Float64 plans
+  applied in Float32 (`DeviceBoxCode(bc, MtlArray; eltype=Float32)`): orders 5 to
+  12, `p` the calibrated one, the refinement's tolerance `c·T` for `c = 1` to 1000,
+  `T` on half-decades from `1e-2` to `1e-6`.
+- **2D**, the six densities of the next section, both methods, on Float32 plans:
+  `T` from `1e-2` to `1e-4`, orders 4 to 16, `c = 1` to 1000; on 9404708, before
+  the near field was batched by slot.
+
+**3D.** The same rules scored on the device's runs and on the host's, over the same
+`T` and `p` (54 cases on the host, 49 on the device, which meets no `T` below
+`3e-6` on some densities). Slowdown: against each problem's fastest run within `T`;
+gain: over the rule; both geometric means.
+
+| rule | host: slowdown | gain | over `T` | Metal: slowdown | gain | over `T` |
+|---|---|---|---|---|---|---|
+| `default_order`, `c = 10` (the rule) | 2.85 | 1 | 0 | 2.49 | 1 | 1 |
+| `default_order`, `c = 3.16` | 3.89 | 0.73 | 0 | 3.22 | 0.77 | 1 |
+| `default_order`, `c = 31.6` | 2.11 | 1.35 | 0 | 1.90 | 1.31 | 0 |
+| `default_order`, `c = 100` | 1.64 | 1.73 | 1 | 1.53 | 1.62 | 2 |
+| two orders more, `c = 10` | 2.65 | 1.07 | 0 | 2.09 | 1.19 | 3 |
+| `round(5 + L/2)` within 6:12, `c = 100` | 1.57 | 1.81 | 0 | 1.43 | 1.73 | 1 |
+
+The rules rank alike on the two, within 10%, and each problem's optimum is 2.5 to
+2.9 times faster than the rule on both, at `c` from 10 to 3200 (median 320): the
+tree's estimate (above), not the device. The device leans to higher orders (two
+more gain 19% against 7%) but goes over `T` with them. The one case over `T` at the rule is the
+Stokes flow at `1e-5`: the floor, next.
+
+**The floor in Float32.** At `p = 4` and 6 the device's error is the host's within
+10%. At `p = 8` it stops, whatever the order and the tree, at 0.5 to 3.8e-6 of
+`scale` for the five Laplace densities (the host's at 3.5e-8 to 1e-7) and at 0.8
+to 1.2e-5 for the Stokes flow (the host's 5.5e-7). A plan built in Float32 does no
+better: the Stokes flow at order 8, `p = 8`, is 1.2e-5 on the host in Float32 and
+on the device, and 1.0e-5 from the Float64 plan (`floor.jl`). So single precision
+sets it, ten times higher with `Stokeslet3D` than with `Laplace3D`. The rule's
+runs of the Stokes flow at `1e-5`, `3.2e-6` and `1e-6` are 1.3, 4.5 and 15 times
+`tol`.
+
+**2D.** On the device the rule (`s + 4` within 8:16, `c = √10`) is 1.32 times
+(circles) and 1.37 times (squares) slower than each problem's fastest run; the best
+alternatives, order 12 or 16 throughout, gain 4 to 13%, and no rule goes over `T`.
+These applications take 1 to 8 ms, mostly launches. At the rule the circles are 1.7
+to 2.7 times slower than the squares on the device: an operator per far offset (40)
+against one per class.
+
+The rules stand on Metal.
+
+**Two bugs, found by the sweep and fixed.** The batched near field leaked the
+device's buffers (`Metal.MPS.matmul!` outside an autorelease pool, e353850): a first
+sweep grew to 77 GB on the Stokes flow and was killed, and its Laplace runs were up
+to 42% slower than the rerun reported here (geometric mean over the runs above 50
+ms of one density; 2.1 times on one run). And the device box code stacked its
+tables whole in the kernel's precision before converting them: a peak of 15 GB for
+`Stokeslet3D` at order 10 and over 41 GB at order 12, now 7 and 16 GB, slice by
+slice.
 
 ## volumential against ours, 2D
 

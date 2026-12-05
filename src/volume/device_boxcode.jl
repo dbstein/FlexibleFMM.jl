@@ -53,8 +53,9 @@ the buffers of one application, so one per concurrent application. `eltype` is t
 element type of the densities and potentials (the operators' by default; complex
 needs the device's GEMM to be, as for `DevicePlan`; a lower float precision than the
 plan's, as `Float32` for a `Float64` plan on Metal, which has no `Float64`, puts the
-operators and tables in it, and its rounding then bounds the accuracy: about `1e-6`
-of `scale` in `Float32`), `chunk` and `merge_levels`
+operators and tables in it, and its rounding then bounds the accuracy: in `Float32`
+a few `1e-6` of `scale` with the Laplace kernels and `1e-5` with `Stokeslet3D`),
+`chunk` and `merge_levels`
 the plan's (the default chunk is the fastest measured for the short expansions of
 two dimensions), and `near_chunk` the leaves per GEMM of the near field (by default
 about 4·10⁶ gathered values).

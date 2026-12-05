@@ -430,7 +430,8 @@ What a tolerance cannot do:
   `min_level` is the guard, and it is the user's knowledge of the density.
 - **Go below the arithmetic.** `tol ≥ 500·eps`: `1.1e-13` in Float64, `6e-5` in
   Float32 (where the kernel-independent check maps truncate at `50·eps`). A device
-  in Float32 under a Float64 plan rounds at about `1e-6` of `scale`.
+  in Float32 under a Float64 plan stops at a few `1e-6` of `scale` with the Laplace
+  kernels and at `1e-5` with `Stokeslet3D` (the device's section).
 - **Give relative accuracy in a cancelling `u`.** The error is relative to `scale`.
 
 ## Checks
@@ -700,7 +701,13 @@ against the exact potential is then that of the host down to `tol = 1e-5`, and
 `4.5e-7` and `4.2e-7` of `scale` at `1e-6` and `1e-7` (host `1.6e-7`, `1.1e-8`);
 for `Laplace3D` it is `9.5e-7` at `1e-6` (host `6.0e-8`). At `1e-3` and `1e-4`,
 where a Float32 kernel can build the plan, the two give the same tree and order and
-times within 4%. The suite runs the device code on
+times within 4%. Over the six densities of the 3D calibration at `p = 8` the
+device's error stops, whatever the order, at 0.5 to 3.8e-6 of `scale` with
+`Laplace3D` and 0.8 to 1.2e-5 with `Stokeslet3D` (the host's below 1e-7 and at
+5.5e-7). Single precision sets it: a plan built in Float32 does no better. Below
+it a tolerance is not met on the device: `Stokeslet3D` at `1e-5` gives `1.3·tol`.
+The device takes the host's order rule and refinement constant (Decided against).
+The suite runs the device code on
 KernelAbstractions' CPU backend in Float64, where it reproduces the host's
 potentials to `1e-13` (`test/test_device_boxcode.jl`: adaptive and uniform trees in
 two and three dimensions, the Stokeslets in both, every list cut into several
@@ -749,6 +756,11 @@ and the classes of the slots against the tables).
   one product per ghosted leaf.
 - **A shared `OperatorCache` between box codes**: the cache snaps a root box to its
   widths, which would evaluate `f` outside the box asked for.
+- **An order rule or refinement constant of the device's own**: on the six 3D
+  densities the rules rank alike on Metal and on the host, within 10%, and the rule
+  is 2.5 times slower than each problem's fastest run on the device (2.9 on the
+  host). In 2D it is 1.3 to 1.4 times on the device, and no other rule gains more
+  than 13% (`docs/notes/volume_benchmarks.md`, "The calibration on Metal").
 
 ## Next
 

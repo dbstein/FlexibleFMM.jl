@@ -1,0 +1,8 @@
+flow3  q 8 p 8 Float32 plan:   876 leaves | err/scale host 1.2e-05, Metal 1.2e-05
+flow3  q 8 p 8 Float64 plan:   876 leaves | err/scale host 2.5e-06, Metal 1.0e-05
+flow3  q 6 p 6 Float32 plan:  2311 leaves | err/scale host 4.2e-05, Metal 4.2e-05
+flow3  q 6 p 6 Float64 plan:  2311 leaves | err/scale host 2.5e-05, Metal 2.5e-05
+two3   q 8 p 8 Float32 plan:   876 leaves | err/scale host 1.7e-06, Metal 1.6e-06
+two3   q 8 p 8 Float64 plan:   876 leaves | err/scale host 5.3e-07, Metal 1.5e-06
+two3   q 6 p 6 Float32 plan:  2255 leaves | err/scale host 3.2e-06, Metal 3.2e-06
+two3   q 6 p 6 Float64 plan:  2255 leaves | err/scale host 2.7e-06, Metal 2.7e-06
