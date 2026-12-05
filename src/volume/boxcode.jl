@@ -107,7 +107,9 @@ struct BoxCode{D,T,Tf,O,FM<:FMM{D,T}}
     ω::Vector{T}                          # ∫ ℓ_j over the unit box
     wpow::Int                             # the table of width w: w^wpow·(T̂ + clog·log(w)·1ωᵀ) (`table_scaling`)
     clog::T
-    near::Vector{Vector{NearList}}        # per level, per class of tables
+    wcol::Vector{T}                       # per leaf column: w^wpow
+    lcol::Vector{T}                       # per leaf column: clog·log(w)
+    near::Vector{NearList}                # per class of tables, the leaves of all levels
     degree::Union{Nothing,Int}            # the coefficients of total degree ≤ degree, or the values (nothing)
     A::Matrix{T}                          # with a degree: the values → the coefficients, per component (else 0 × 0)
     V::Matrix{T}                          # the coefficients → the values
@@ -561,40 +563,41 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
     # the refined ones, and the leaves among its parent's colleagues, each of which has the
     # parent as a refined colleague (the second kind reversed; a leaf further away is a
     # far source of the parent's level, which the translations take). The pairs of a
-    # target are consecutive in each list.
+    # target are consecutive in each list. The tables are those of the unit box for every
+    # level, so a class has one list for the leaves of all levels, which the widths enter
+    # as two numbers per target column: in two dimensions, with the tables in full, a
+    # level's lists of the fine and coarse sources were 70 to 190 columns long, and their
+    # products ran at half the rate of the colleagues' or less.
     self = self_colleague_slot(Val(D))
-    near = Vector{Vector{NearList}}(undef, L)
-    for l in 1:L
-        lists = [NearList(Int[], Int[], Int[]) for _ in nt.reps]
-        for B in leaf_nodes[l]
-            for k in 1:ncol
-                C = tree.colleagues[k, B]
-                C == 0 && continue
-                if tree.leaf[C]
-                    _push_pair!(lists, nt, k, leaf_column[B], C)
-                else                                     # refined: its children are leaves
-                    cf = tree.child_first[C]
-                    for j in 1:nc
-                        tree.leaf[cf+j-1] || error("a child of a leaf's colleague is not a leaf")
-                        _push_pair!(lists, nt, ncol + (j - 1) * ncol + k, leaf_column[B], cf + j - 1)
-                    end
+    near = [NearList(Int[], Int[], Int[]) for _ in nt.reps]
+    for l in 1:L, B in leaf_nodes[l]
+        for k in 1:ncol
+            C = tree.colleagues[k, B]
+            C == 0 && continue
+            if tree.leaf[C]
+                _push_pair!(near, nt, k, leaf_column[B], C)
+            else                                         # refined: its children are leaves
+                cf = tree.child_first[C]
+                for j in 1:nc
+                    tree.leaf[cf+j-1] || error("a child of a leaf's colleague is not a leaf")
+                    _push_pair!(near, nt, ncol + (j - 1) * ncol + k, leaf_column[B], cf + j - 1)
                 end
             end
-            p = tree.parent[B]
-            p == 0 && continue
-            j = B - tree.child_first[p] + 1
-            for k in 1:ncol
-                C = tree.colleagues[k, p]
-                (k == self || C == 0 || !tree.leaf[C]) && continue
-                _push_pair!(lists, nt, ncol * (1 + nc) + (j - 1) * ncol + k, leaf_column[B], C)
-            end
         end
-        near[l] = lists
+        p = tree.parent[B]
+        p == 0 && continue
+        j = B - tree.child_first[p] + 1
+        for k in 1:ncol
+            C = tree.colleagues[k, p]
+            (k == self || C == 0 || !tree.leaf[C]) && continue
+            _push_pair!(near, nt, ncol * (1 + nc) + (j - 1) * ncol + k, leaf_column[B], C)
+        end
     end
+    w = [width(tree, tree.level[i]) for i in leaves]
     return BoxCode{D,T,Tf,O,typeof(fmm)}(q, nk, tol, T(ghat * mass), unresolved, fmm, nodes, xhat,
                                          leaf_vandermonde_inverse(q, T; nodes=nodes), leaves, leaf_column, level_columns,
                                          density, S2M, L2T, NearTables{T}(nt), ω,
-                                         wpow, T(clog), near, degree, A, V)
+                                         wpow, T(clog), w .^ wpow, T(clog) .* log.(w), near, degree, A, V)
 end
 function _push_pair!(lists::Vector{NearList}, nt::NearTables, t::Int, tgt::Int, src::Int)
     nl = lists[nt.class[t]]
@@ -740,7 +743,7 @@ function BoxWorkspace(bc::BoxCode{D,T}, ::Type{Tf}=eltype(bc.density)) where {D,
     nv = bc.ncomp * length(bc.xhat)
     nq = bc.degree === nothing ? nv : size(bc.A, 1)          # the rows of a box's data
     rows = max(nq << D, multipole_length(m))     # S2M writes multipoles (`_fold_s2m`)
-    longest = max(maximum(length, f.tree.level_range), maximum(nl -> length(nl.tgt), Iterators.flatten(bc.near)))
+    longest = max(maximum(length, f.tree.level_range), maximum(nl -> length(nl.tgt), bc.near))
     ncols = _box_chunk(nq, rows, longest)
     U = bc.degree === nothing ? Matrix{S}(undef, 0, 0) : Matrix{S}(undef, nq, length(bc.leaves))
     return BoxWorkspace{S,typeof(state)}(state, Matrix{S}(undef, nq, nnodes(f.tree)),
@@ -854,39 +857,41 @@ end
 _near!(u::AbstractMatrix, bc::BoxCode, ws::BoxWorkspace; threaded::Bool=Threads.nthreads() > 1) =
     bc.degree === nothing ? _near!(u, bc, ws, Val(false), threaded) : _near!(u, bc, ws, Val(true), threaded)
 function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace, CO::Val, threaded::Bool) where {D,T}
-    tree = bc.fmm.tree
     nt = bc.tables
     nq = size(ws.F, 1)
-    for l in 1:nlevels(tree)
-        w = width(tree, l)
-        α = w^bc.wpow
-        lw = bc.clog * log(w)
-        lists = bc.near[l]
-        for cl in eachindex(lists)
-            nl = lists[cl]
-            β = nt.fine[cl] ? lw / (1 << D) : nt.coarse[cl] ? lw * (1 << D) : lw     # the source's volume in the target's units
-            for ch in _pieces(length(nl.tgt), size(ws.G, 2))
-                n = length(ch)
-                G = view(ws.G, 1:nq, 1:n)
-                R = view(ws.R, 1:nq, 1:n)
-                src, tgt, perm = view(nl.src, ch), view(nl.tgt, ch), view(nl.perm, ch)
-                nth = threaded ? min(Threads.nthreads(), cld(n, 64)) : 1
-                if nth == 1
-                    _near_gather_cols!(G, ws.F, src, perm, nt, length(bc.ω), 1:n, CO)
-                else
-                    _near_gather_threads!(G, ws.F, src, perm, nt, length(bc.ω), nth, CO)
-                end
-                mul!(R, nt.reps[cl], G)
-                if nth == 1
-                    _near_add_cols!(u, R, G, tgt, perm, nt, bc.ω, α, β, 1:n, CO)
-                else
-                    _near_add_threads!(u, R, G, tgt, perm, nt, bc.ω, α, β, nth, CO)
-                end
+    α = ColumnScale(bc.wcol, one(T))
+    for cl in eachindex(bc.near)
+        nl = bc.near[cl]
+        # the source's volume in the target's units
+        β = ColumnScale(bc.lcol, nt.fine[cl] ? one(T) / (1 << D) : nt.coarse[cl] ? T(1 << D) : one(T))
+        for ch in _pieces(length(nl.tgt), size(ws.G, 2))
+            n = length(ch)
+            G = view(ws.G, 1:nq, 1:n)
+            R = view(ws.R, 1:nq, 1:n)
+            src, tgt, perm = view(nl.src, ch), view(nl.tgt, ch), view(nl.perm, ch)
+            nth = threaded ? min(Threads.nthreads(), cld(n, 64)) : 1
+            if nth == 1
+                _near_gather_cols!(G, ws.F, src, perm, nt, length(bc.ω), 1:n, CO)
+            else
+                _near_gather_threads!(G, ws.F, src, perm, nt, length(bc.ω), nth, CO)
+            end
+            mul!(R, nt.reps[cl], G)
+            if nth == 1
+                _near_add_cols!(u, R, G, tgt, perm, nt, bc.ω, α, β, 1:n, CO)
+            else
+                _near_add_threads!(u, R, G, tgt, perm, nt, bc.ω, α, β, nth, CO)
             end
         end
     end
     return u
 end
+# the factors of the near field's add: one for every target (a number), or a target's by its leaf column
+struct ColumnScale{T}
+    v::Vector{T}
+    s::T
+end
+@inline _scale(a::Number, j::Int) = a
+@inline _scale(a::ColumnScale, j::Int) = a.s * @inbounds(a.v[j])
 # the gather and the add of the columns `r` of a piece
 function _near_gather_cols!(G, F, src, perm, nt::NearTables, n::Int, r::UnitRange{Int}, CO::Val)
     if nt.permuted
@@ -953,21 +958,22 @@ function _near_add!(u::AbstractMatrix, R::AbstractMatrix, G::AbstractMatrix, tgt
                     ::Val{CO}=Val(false)) where {CO}
     n = length(ω)
     @inbounds for b in 0:n:size(R, 1)-n, (c, j) in enumerate(tgt)
+        αj, βj = _scale(α, j), _scale(β, j)
         s = zero(eltype(G))
-        if !iszero(β)
+        if !iszero(βj)
             @simd for k in 1:n
                 s += ω[k] * G[b+k, c]
             end
-            s *= β
+            s *= βj
         end
         if CO
             @simd for k in b+1:b+n
-                u[k, j] += α * R[k, c]
+                u[k, j] += αj * R[k, c]
             end
-            u[b+1, j] += α * s
+            u[b+1, j] += αj * s
         else
             @simd for k in b+1:b+n
-                u[k, j] += α * (R[k, c] + s)
+                u[k, j] += αj * (R[k, c] + s)
             end
         end
     end
@@ -978,23 +984,24 @@ function _near_add!(u::AbstractMatrix, R::AbstractMatrix, G::AbstractMatrix, tgt
     n = length(ω)
     @inbounds for b in 0:n:size(R, 1)-n, (c, j) in enumerate(tgt)
         p = perm[c]
+        αj, βj = _scale(α, j), _scale(β, j)
         s = zero(eltype(G))
-        if !iszero(β)
+        if !iszero(βj)
             a = ((invnodes[b+1, p] - 1) ÷ n) * n         # the component of the product that lands in this one
             @simd for k in 1:n
                 s += ω[k] * G[a+k, c]
             end
-            s *= β
+            s *= βj
         end
         if CO
             @simd for k in b+1:b+n
-                u[k, j] += α * (invsgn[k, p] * R[invnodes[k, p], c])
+                u[k, j] += αj * (invsgn[k, p] * R[invnodes[k, p], c])
             end
-            u[b+1, j] += α * (invsgn[b+1, p] * s)
+            u[b+1, j] += αj * (invsgn[b+1, p] * s)
         else
             sg = invsgn[b+1, p]
             @simd for k in b+1:b+n
-                u[k, j] += α * (sg * (R[invnodes[k, p], c] + s))
+                u[k, j] += αj * (sg * (R[invnodes[k, p], c] + s))
             end
         end
     end

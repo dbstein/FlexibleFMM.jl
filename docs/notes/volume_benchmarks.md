@@ -42,6 +42,10 @@ codes (`README.md`):
   alike on both within 10%, and in 2D none beats the host's rule on the device by
   more than 13%. Single precision stops it at a few `1e-6` of `scale` with
   `Laplace3D` and at `1e-5` with `Stokeslet3D`.
+- **The ghosts**, replaced by tables of a source of twice the target's width: 3D
+  applications 6 to 36% faster on the host and up to 27% on Metal, 2D ones within
+  a few per cent either way, 3D table builds 2.3 to 2.8 times longer. See "The
+  coarse tables in place of the ghosts".
 - **BLAS.** Accelerate's DGEMM makes our 3D application 1.7 to 2.5 times faster
   than Julia's OpenBLAS. PVFMM with Homebrew's OpenBLAS collapses beyond 8
   threads, so its rows here use Accelerate, which is what its CMake picks on a
@@ -223,7 +227,9 @@ Three things make the measured gap smaller than the per-pair ratio:
   its coefficients are ordered by `i+j+k`, the best case for total degree. On our
   two problems the gap is 1.4 to 2.2.
 - **Our ghosts cost a little.** Their densities are 12% of an application at
-  order 12; PVFMM pays instead with coarse–fine tables.
+  order 12; PVFMM pays instead with coarse–fine tables. (Measured whole later, the
+  ghosts were 9 to 32% of a 3D application, and coarse tables replaced them: "The
+  coarse tables in place of the ghosts".)
 
 ## The total-degree leaf basis, an option
 
@@ -546,6 +552,100 @@ ms of one density; 2.1 times on one run). And the device box code stacked its
 tables whole in the kernel's precision before converting them: a peak of 15 GB for
 `Stokeslet3D` at order 10 and over 41 GB at order 12, now 7 and 16 GB, slice by
 slice.
+
+## The coarse tables in place of the ghosts
+
+Measured 2026-12-05 on the same machine. "Ghosts" is the code at `23240a6`, "none"
+the box code without them (`docs/boxcode.md`, The near field, without ghosts), with
+one host list per class of tables. Host: Accelerate, 12 threads, one application,
+the best of two runs, each alternated with the other code's (the machine was not
+quiet). Metal: Float32 from a Float64 plan, the best of five quarter-seconds of
+applications in a run and of two runs. The problems are those above, everything
+from `tol`: the papers' Gaussian (`paper`), `two3`, the sixty Gaussians (`many3`)
+and the Stokes flow (`flow3`); in 2D the papers' Gaussian (`paper2d`) and the 400
+Gaussians of `docs/boxcode.md` (`many2`).
+
+| problem | `tol` | order | leaves | nodes, ghosts / none | apply, ghosts | none | faster by | downward | near | build |
+|---|---|---|---|---|---|---|---|---|---|---|
+| paper | `1e-03` | 6 | 568 | 1097 / 649 | 0.0081 s | 0.0075 s | 7% | 0.0029 → 0.0025 | 0.0040 → 0.0042 | 0.09 → 0.14 s |
+| paper | `1e-04` | 6 | 1128 | 3593 / 1289 | 0.0405 s | 0.0284 s | 30% | 0.0250 → 0.0149 | 0.0116 → 0.0118 | 0.14 → 0.16 s |
+| paper | `1e-05` | 8 | 736 | 1865 / 841 | 0.0388 s | 0.0365 s | 6% | 0.0141 → 0.0091 | 0.0203 → 0.0232 | 0.27 → 0.34 s |
+| paper | `1e-06` | 8 | 904 | 2249 / 1033 | 0.0700 s | 0.0614 s | 12% | 0.0392 → 0.0273 | 0.0262 → 0.0293 | 0.38 → 0.47 s |
+| two3 | `1e-03` | 6 | 869 | 2545 / 993 | 0.0161 s | 0.0137 s | 15% | 0.0054 → 0.0037 | 0.0083 → 0.0088 | 0.07 → 0.09 s |
+| two3 | `1e-04` | 6 | 2255 | 7241 / 2577 | 0.0809 s | 0.0585 s | 28% | 0.0513 → 0.0325 | 0.0229 → 0.0225 | 0.15 → 0.19 s |
+| two3 | `1e-05` | 8 | 1849 | 5905 / 2113 | 0.1172 s | 0.0983 s | 16% | 0.0421 → 0.0263 | 0.0634 → 0.0667 | 0.27 → 0.34 s |
+| many3 | `1e-03` | 6 | 11698 | 35009 / 13369 | 0.1832 s | 0.1535 s | 16% | 0.0713 → 0.0455 | 0.0956 → 0.1022 | 0.33 → 0.34 s |
+| many3 | `1e-04` | 6 | 21715 | 68089 / 24817 | 0.7777 s | 0.5540 s | 29% | 0.5516 → 0.3246 | 0.2025 → 0.2148 | 0.66 → 0.64 s |
+| many3 | `1e-05` | 8 | 18432 | 56761 / 21065 | 1.1641 s | 0.9720 s | 17% | 0.4674 → 0.2883 | 0.6182 → 0.6749 | 1.28 → 1.28 s |
+| flow3 | `1e-03` | 6 | 876 | 2553 / 1001 | 0.2098 s | 0.1514 s | 28% | 0.1631 → 0.0992 | 0.0399 → 0.0408 | 3.40 → 4.27 s |
+| flow3 | `1e-04` | 6 | 2311 | 7497 / 2641 | 0.7093 s | 0.4533 s | 36% | 0.5806 → 0.3111 | 0.1159 → 0.1279 | 1.59 → 2.42 s |
+| flow3 | `1e-05` | 8 | 1814 | 5897 / 2073 | 1.4322 s | 1.0182 s | 29% | 0.9376 → 0.4737 | 0.4675 → 0.5003 | 4.67 → 7.19 s |
+| paper2d | `1e-04` | 10 | 28 | 85 / 37 | 0.0001 s | 0.0001 s | 0% | 0.0000 → 0.0000 | 0.0001 → 0.0001 | 0.01 → 0.01 s |
+| paper2d | `1e-06` | 12 | 28 | 85 / 37 | 0.0002 s | 0.0002 s | 0% | 0.0000 → 0.0000 | 0.0001 → 0.0002 | 0.01 → 0.04 s |
+| paper2d | `1e-09` | 16 | 28 | 85 / 37 | 0.0007 s | 0.0010 s | -43% | 0.0001 → 0.0001 | 0.0005 → 0.0009 | 0.06 → 0.06 s |
+| many2 | `1e-04` | 10 | 4705 | 9049 / 6273 | 0.0145 s | 0.0141 s | 3% | 0.0050 → 0.0046 | 0.0068 → 0.0080 | 0.23 → 0.22 s |
+| many2 | `1e-06` | 12 | 6202 | 12813 / 8269 | 0.0243 s | 0.0216 s | 11% | 0.0084 → 0.0074 | 0.0135 → 0.0126 | 0.26 → 0.26 s |
+| many2 | `1e-09` | 16 | 7279 | 15085 / 9705 | 0.0487 s | 0.0498 s | -2% | 0.0132 → 0.0113 | 0.0302 → 0.0349 | 0.57 → 0.58 s |
+
+Before the change, by ablation on the same problems (each piece of the ghosts' work
+removed: wrong potentials, right times), the ghosts' prolongation, S2M, near pairs
+and translations were 9 to 32% of a 3D application on the host and 10 to 25% of a
+2D one. Without them a 3D tree has 1.7 to 2.8 times fewer nodes (a 2D one 1.4 to
+2.3), the downward pass loses 14 to 49% of its time and the densities and the
+upward pass most of theirs, and the near field grows by up to 14%: the coarse
+pairs, one product each, against the ghosts' near pairs. In 2D a separated coarse
+source is a `q² × q²` product where the ghosts took two to four M2L of 20 to 44
+coefficients, and the near field of `many2` grows by 16 to 18% at orders 10 and 16
+(it shrinks by 7% at order 12): at order 16 the application is 2% slower, and on the
+28 leaves of `paper2d` 0.3 ms.
+
+The 2D figures are with one host list per class. With a list per level and class,
+the 2D lists of the fine and coarse sources were 70 to 190 columns long on `many2`
+and ran at 50 to 200 GFlop/s, against 160 to 370 for the colleagues' lists of 1400
+to 2000; with those lists the change was 0 to 6% slower on `many2`. One list per class made the
+near field 3 to 24% faster on `many2` and 2 to 21% in 3D.
+
+Metal, alternated the same way:
+
+| problem | `tol` | order | Metal, ghosts | none | faster by | against the host, of `scale` |
+|---|---|---|---|---|---|---|
+| paper | `1e-03` | 6 | 3.5 ms | 3.6 ms | -3% | 2.2e-06 / 1.7e-06 |
+| paper | `1e-04` | 6 | 10.6 ms | 8.5 ms | 20% | 2.1e-06 / 1.9e-06 |
+| paper | `1e-05` | 8 | 8.4 ms | 8.4 ms | 0% | 2.6e-06 / 2.8e-06 |
+| paper | `1e-06` | 8 | 19.6 ms | 14.4 ms | 27% | 2.6e-06 / 2.5e-06 |
+| two3 | `1e-03` | 6 | 5.2 ms | 4.9 ms | 6% | 8.1e-07 / 8.6e-07 |
+| two3 | `1e-04` | 6 | 20.1 ms | 16.2 ms | 19% | 6.1e-07 / 5.5e-07 |
+| two3 | `1e-05` | 8 | 23.9 ms | 21.0 ms | 12% | 8.1e-07 / 7.2e-07 |
+| many3 | `1e-03` | 6 | 44.9 ms | 39.8 ms | 11% | 5.1e-07 / 5.2e-07 |
+| many3 | `1e-04` | 6 | 169.9 ms | 131.0 ms | 23% | 3.2e-07 / 3.2e-07 |
+| many3 | `1e-05` | 8 | 210.8 ms | 185.2 ms | 12% | 5.5e-07 / 5.6e-07 |
+| flow3 | `1e-03` | 6 | 30.3 ms | 23.4 ms | 23% | 1.1e-06 / 9.6e-07 |
+| flow3 | `1e-04` | 6 | 79.5 ms | 64.4 ms | 19% | 1.3e-06 / 1.4e-06 |
+| paper2d | `1e-06` | 12 | 1.7 ms | 2.0 ms | -18% | 3.5e-07 / 3.8e-07 |
+| many2 | `1e-04` | 10 | 3.8 ms | 4.1 ms | -8% | 1.4e-08 / 1.7e-08 |
+| many2 | `1e-06` | 12 | 5.8 ms | 6.0 ms | -3% | 1.5e-08 / 1.4e-08 |
+| many2 | `1e-09` | 16 | 9.0 ms | 8.8 ms | 2% | 1.7e-08 / 1.5e-08 |
+
+On the device the ghosts cost less to begin with (17 to 28% of a 3D application by
+the same ablation, 0 to 11% of a 2D one): in the same-level near field a ghost
+is one more slot of the stack, and what it cost was its prolongation, S2M and
+translations. The coarse pass is one more gather, GEMM and scatter per class of
+slots and chunk, so the trees bound by launches lose: `paper` at `1e-3` and the 2D
+trees, by 0.1 to 0.3 ms. The potentials agree with the host's as before.
+
+The builds: the 3D tables take 2.3 to 2.8 times as long (`Laplace3D` 0.21 → 0.58 s
+at order 8 and 1.6 → 3.6 s at order 12, `Stokeslet3D` 2.7 → 6.7 s at order 8), which
+is most of `flow3`'s builds above; the 2D tables 1.3 to 2.7 times, 0.05 s at order
+16. Tables on disk (What follows for us, 3) make that a first run's cost.
+
+At our points of the PVFMM tables above (`tol:order:p`, high orders on coarse trees,
+where the coarse sources are few), the errors are the same to three digits and the
+application is 0 to 8% faster on the papers' Gaussian, 1 to 10% on `two3`, 10 to
+18% on `flow3` and 5 to 24% on the sixty Gaussians; the builds at orders 8 to 14
+take 12 to 80% longer, the most for the Stokeslet (`flow3` at order 10: 9.4 →
+16.2 s). Those points no longer
+give the trees of the tables, which predate the refinement constants of 3D, so the
+PVFMM tables are not updated here: that wants the grids again.
 
 ## volumential against ours, 2D
 

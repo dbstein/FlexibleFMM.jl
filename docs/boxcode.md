@@ -199,9 +199,15 @@ and the permutation that takes the class's table to it. Of a table only the rows
 target node per orbit of the stabiliser of its centre are computed (for the self
 table, a node in 8 or in 48), and the rest are copies.
 
-A class is applied to all its pairs of a level in one product: for a pair at
-`g·c`, the source's density is gathered as `X[j] = f[π_g(j)]`, `Y = T̂_c·X`, and the
-target takes `u[i] += Y[π_g⁻¹(i)]`. A kernel without the symmetries (none in the
+A class is applied to all its pairs in one product, the leaves of every level
+together: the tables are the unit box's, and a target's width enters as two numbers
+of its column, `w^p` and `C·log w`. For a pair at `g·c`, the source's density is
+gathered as `X[j] = f[π_g(j)]`, `Y = T̂_c·X`, and the target takes `u[i] +=
+Y[π_g⁻¹(i)]`. With a list per level and class, the 2D lists of the fine and coarse
+sources were 70 to 190 columns long on the 400 Gaussians and their products ran at
+50 to 200 GFlop/s, against 160 to 370 for the colleagues'. One list per class
+made the near field 3 to 24% faster there (the application 3 to 16%), and the 3D
+near field 2 to 21% (the application 2 to 8%). A kernel without the symmetries (none in the
 package; `test/test_volume_tables.jl` has one) gets every position as its own
 class.
 
@@ -484,7 +490,12 @@ this section are with the OpenBLAS Julia ships. Under Accelerate (`use_accelerat
 1.5 to 2.3 for the Stokeslet, the near field and the pseudo-inverse transforms being
 products; the 2D ones 1.0 to 1.8 times, more at higher order, none at order 4. The
 device applications do not change, so the device's lead over the host in 3D falls
-from 6–11 times to 3.4–5.
+from 6–11 times to 3.4–5. The rows below were measured on the tree with ghosts:
+without them (The near field, without ghosts) the 3D applications are 6 to 36%
+faster on the host and up to 27% on Metal (two rows of twelve level or 3% slower),
+the 2D ones on the 400 Gaussians 2% slower to 11% faster on the host and 8% slower
+to 2% faster on Metal, and the 3D tables take 2.3 to 2.8 times as long to build
+(`docs/notes/volume_benchmarks.md`, "The coarse tables in place of the ghosts").
 
 Uniform trees (`min_level = max_level`):
 
@@ -593,8 +604,8 @@ list. In a class of slots it occurs once per refined colleague of the class, so
 there the addition is owned by the target: a work-item is an entry of `u` and
 reads the columns of its leaf's pairs, which are contiguous, and a chunk holds
 whole targets; so in the coarse stage, where a work-item is an entry of a child
-of the refined colleague. The host code's lists per level and class (13, or 22 in
-3D) would be as many GEMMs per level here; the batch is one per 4·10⁶ gathered
+of the refined colleague. The host code's lists, one per class of tables (73 in
+2D, 22 in 3D), would be as many GEMMs here; the batch is one per 4·10⁶ gathered
 values. In 3D the tables are `27·q⁶`, `3·8·q⁶` and `3·8·q⁶` numbers, expanded from
 the classes at build time (79 MB together at order 8 in Float32, 0.9 GB at order
 12).
@@ -750,8 +761,7 @@ and the classes of the slots against the tables).
 
 ## Decided against
 
-- **The host's lists on the device** (73 per level in 2D, 22 in 3D, a GEMM
-  each): the launches are what a device application waits for; the tables take
+- **The host's lists on the device** (73 in 2D, 22 in 3D, a GEMM each): the launches are what a device application waits for; the tables take
   all levels in one batched GEMM per chunk of leaves.
 - **All 443 tables in memory**, or the same-level stack on the host: the classes
   are 22 tables; the device expands 27 of them for its stack because a GEMM there

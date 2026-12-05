@@ -4,7 +4,7 @@
 # same tree, complex and dual numbers, Float32, the leaf interpolant); in two and in
 # three dimensions, and for the Stokeslets.
 using FlexibleFMM: BoxWorkspace, VolumeS2M, default_order, method_for_tolerance, method_tolerance, near_tables, expand_table,
-    _near_gather!, _near_add!, basis_integrals, _s2m_degree, _volume_s2m, _fold_s2m, _target_columns, l2t, local_length, operator_eltype,
+    _near_gather!, _near_add!, ColumnScale, basis_integrals, _s2m_degree, _volume_s2m, _fold_s2m, _target_columns, l2t, local_length, operator_eltype,
     TableRules, TableWork3, KernelEntry, DensityRule, _potential_mass, _moments_inside!, _tensor_apply!, _boxcode, _set_densities!,
     _far!, _near!, upward_pass!, downward_pass!, leaf_points, leaf_tensor_nodes,
     nlevels, nnodes, has_children, center, width, level_width, coefficient_set, coefficient_maps, coefficient_tables
@@ -110,6 +110,11 @@ end
         _near_gather!(G, F, [2], nt.nodes, nt.sgn, [nt.perm[t]], n)
         _near_add!(u, nt.reps[nt.class[t]] * G, G, [2], nt.invnodes, nt.invsgn, [nt.perm[t]], ω, α, β)
         e = max(e, maximum(abs, u[:, 2] - ref), maximum(abs, u[:, 1]))
+        # the factors by the target's column, as the near field gives them
+        w = zeros(nt.ncomp * n, 2)
+        _near_add!(w, nt.reps[nt.class[t]] * G, G, [2], nt.invnodes, nt.invsgn, [nt.perm[t]], ω, ColumnScale([0.0, α], 1.0),
+                   ColumnScale([0.0, β / 4], 4.0))
+        e = max(e, maximum(abs, w - u))
         # the loops of the tables in full
         v = zeros(nt.ncomp * n, 2)
         _near_add!(v, T * F[:, 2:2], F[:, 2:2], [1], ω, α, β)
@@ -159,7 +164,7 @@ end
     @test bc.L2T[6] == l2t_by_unit_vectors(m, bc.fmm.ops[6], bc.xhat, width(tree, 6))
     # the tables in full in two dimensions, all of them in use
     @test !bc.tables.permuted && length(bc.tables.reps) == 73
-    @test all(any(!isempty(lists[cl].tgt) for lists in bc.near) for cl in eachindex(bc.tables.reps))
+    @test all(!isempty(nl.tgt) for nl in bc.near)
     u = volume_potential(bc)
     X = box_nodes(bc)
     r = TableRules(q; nodes=nodes)
@@ -279,7 +284,7 @@ function boxcode_threads_and_fold(bc, ws)
     _near!(u1, bc, ws; threaded=false)
     _near!(u2, bc, ws; threaded=true)
     runs(t) = count(i -> i == 1 || t[i] != t[i-1], eachindex(t)) == length(unique(t))
-    contiguous = all(runs(nl.tgt) for lists in bc.near for nl in lists)
+    contiguous = all(runs(nl.tgt) for nl in bc.near)
     f = bc.fmm
     tree = f.tree
     D = length(first(bc.xhat))
@@ -408,7 +413,7 @@ const UNIT_CUBE = (P3(0, 0, 0), 1.0)
     @test bc.L2T[5] == l2t_by_unit_vectors(m, bc.fmm.ops[5], bc.xhat, width(tree, 5))
     # tables of every class occur, the fine and the coarse ones included
     @test bc.tables.permuted && length(bc.tables.reps) == 22
-    @test all(any(!isempty(lists[cl].tgt) for lists in bc.near) for cl in eachindex(bc.tables.reps))
+    @test all(!isempty(nl.tgt) for nl in bc.near)
     u = volume_potential(bc)
     X = box_nodes(bc)
     r = TableRules(q, Val(3))
@@ -668,7 +673,7 @@ end
         err = max(err, abs(u[(a-1)*q^2+j, c] - ref)); umax = max(umax, abs(ref))
     end
     @test err < 5 * method_tolerance(m) * umax
-    @test all(any(!isempty(lists[cl].tgt) for lists in bc.near) for cl in eachindex(bc.tables.reps))
+    @test all(!isempty(nl.tgt) for nl in bc.near)
 end
 
 @testset "2D Stokes: other densities, the interpolant, single precision" begin
@@ -792,7 +797,7 @@ end
     tensor(b) = _boxcode(b.fmm.method, b.fmm.tree, q, b.density, b.tol, 1.0, 0)
     b0 = tensor(b1)
     @test b1.degree == n && b0.degree === nothing && b1.leaves == b0.leaves
-    @test any(any(!isempty(lists[cl].tgt) for lists in b1.near) for cl in findall(b1.tables.coarse))
+    @test any(!isempty(b1.near[cl].tgt) for cl in findall(b1.tables.coarse))
     A, V = coefficient_maps(Val(D), q, n)
     S = coefficient_set(Val(D), q, n)
     @test S[1] == 1 && length(S) == count(I -> sum(Tuple(I)) - D <= n, CartesianIndices(ntuple(_ -> q, D)))
