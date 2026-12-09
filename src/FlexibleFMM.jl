@@ -6,6 +6,7 @@ using SpecialFunctions: besselj0, bessely0, besselj1, bessely1, besselk
 using FFTW: FFTW, fft, fft!, ifft!, plan_fft!, plan_bfft!, plan_rfft, plan_brfft
 import ForwardDiff
 import Adapt
+import TOML
 
 include("util.jl")
 include("blas.jl")
@@ -38,6 +39,8 @@ include("volume/quadrature.jl")
 include("volume/tables.jl")
 include("volume/boxcode.jl")
 include("volume/device_boxcode.jl")
+include("volume/plan.jl")
+include("volume/calibrate.jl")
 
 export Laplace2D, Helmholtz2D, Yukawa2D, LaplaceDipoleTest, Stokeslet2D, pressure_kernel, homogeneity, log_scaling
 export Laplace3D, Helmholtz3D, Yukawa3D, Stokeslet3D, fastmath, PreciseMath, FastMath
@@ -51,6 +54,7 @@ export FMM, FMMState, build_expansions, build_expansions!
 export evaluate, evaluate!, evaluate_at_sources, evaluate_at_sources!
 export DeviceEvaluator, device_state, DevicePlan, device_build_expansions!, device_matvec!, DeviceTree, device_tree
 export BoxCode, BoxWorkspace, box_nodes, volume_potential, volume_potential!, DeviceBoxCode
+export calibrate_boxcode, export_boxcode_wisdom, import_boxcode_wisdom, plan_boxcode, BoxPlan
 export use_accelerate
 
 end

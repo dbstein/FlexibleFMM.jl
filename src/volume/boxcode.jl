@@ -31,8 +31,10 @@ struct NearList
 end
 
 """
-    BoxCode(kernel, f; bbox, tol=1e-6, method=KernelIndependent, order, nodes=:legendre, degree=nothing, min_level=3, max_level=20, threaded=false)
-    BoxCode(method::AbstractMethod, f; bbox, order, nodes=:legendre, degree=nothing, tol, min_level=3, max_level=20, threaded=false)
+    BoxCode(kernel, f; bbox, tol=1e-6, method=KernelIndependent, order, nodes=:legendre, degree=nothing, refine_tol, min_level=3, max_level=20, threaded=false)
+    BoxCode(method::AbstractMethod, f; bbox, order, nodes=:legendre, degree=nothing, tol, refine_tol, min_level=3, max_level=20, threaded=false)
+    BoxCode(kernel, f; bbox, tol=1e-6, plan, ...)
+    BoxCode(plan::BoxPlan)
 
 A box code for the volume potential `u(x) = ∫_Ω K(y, x) f(y) dy` on the square or
 cube `Ω = bbox = (origin, width)`, of the callable density `f(x, y)` or
@@ -60,7 +62,9 @@ children's nodes (so a narrow feature may be resolved less finely in `f` than a
 broad one of the same weight in `u`); `c = √10` in two dimensions and 10 in three,
 the room the tree's error leaves below that bound (`_refinement_slack`). Given a
 method instance instead, `tol` defaults to what that method delivers
-(`method_tolerance`), and `order` to the order for that `tol`.
+(`method_tolerance`), and `order` to the order for that `tol`. `refine_tol` sets
+`c·tol` directly: the tree of another tolerance, with this one's `tol`, order and
+method.
 
 `nodes`: with Gauss–Legendre nodes the moments of a leaf's interpolant are Gauss sums
 of `f`, which the far field sees, so the potential is more accurate on the same tree
@@ -76,6 +80,12 @@ result is that projection of the tensor box code's on the projected density. The
 near field's products shrink from `order^D` to that many coefficients on both sides.
 `nothing`, the default, keeps the tensor basis. The interface is the same either way:
 values at the nodes in and out.
+
+`plan`: `:rule` (the default) takes the order, the method and the refinement from
+`tol` as above; `:estimate` lets `plan_boxcode` choose them, with its other keywords
+(`Laplace3D()` alone), and a `BoxPlan` of this kernel, `f`, `bbox` and `tol` is
+built as planned (`BoxCode(plan)`). A planned box code takes no `method`, `order`,
+`degree`, `refine_tol` or `nodes`.
 
 `min_level`: boxes above that level are always split; a feature of `f` that falls
 between the nodes of every box examined is not seen by any tolerance, and this is
@@ -291,9 +301,12 @@ mutable struct DensityRule{D,T,Tf,Fn}
     const H::Vector{Matrix{T}}            # 1D: coefficients → values at the nodes of the lower and upper half
 end
 
+# `samples` and `err` may be another rule's: `samples` of the same order and nodes, `err` also of the same basis (`_ladder`)
 function DensityRule(f::Fn, ::Type{Tf}, origin::SVector{D,T}, W0::T, q::Int, a::Int, tol::Float64,
                      min_level::Int, max_level::Int, threaded::Bool, ncomp::Int=1;
-                     degree::Union{Nothing,Int}=nothing, nodes::Symbol=:legendre) where {Fn,Tf,D,T}
+                     degree::Union{Nothing,Int}=nothing, nodes::Symbol=:legendre,
+                     samples::Dict{Tuple{Int,SVector{D,Int}},Vector{Tf}}=Dict{Tuple{Int,SVector{D,Int}},Vector{Tf}}(),
+                     err::Dict{Tuple{Int,SVector{D,Int}},T}=Dict{Tuple{Int,SVector{D,Int}},T}()) where {Fn,Tf,D,T}
     VI = leaf_vandermonde_inverse(q, T; nodes=nodes)
     x = leaf_points(q, T; nodes=nodes)
     H = [chebyshev_vandermonde(x ./ 2 .+ (b - T(0.5)), q) for b in 0:1]
@@ -304,12 +317,11 @@ function DensityRule(f::Fn, ::Type{Tf}, origin::SVector{D,T}, W0::T, q::Int, a::
         inS = fill(true, length(ks))
     else
         inS = [sum(k) <= degree for k in ks]
-        tail = [sum(k) >= degree - 1 for k in ks]       # S's last two shells and all outside S
+        tail = [sum(k) >= degree - 1 || any(>=(q - 2), k) for k in ks]   # S's last two shells, all outside S, and the last two per axis
     end
-    K = Tuple{Int,SVector{D,Int}}
     return DensityRule{D,T,Tf,Fn}(f, origin, W0, q, ncomp, a, tol, min_level, max_level, threaded,
                                   leaf_tensor_nodes(Val(D), q, T; nodes=nodes), VI, A, tail, basis_integrals(Val(D), q, T; nodes=nodes),
-                                  Dict{K,Vector{Tf}}(), Dict{K,T}(), Tuple{Int,SVector{D,Int},T}[], false, zero(T), zero(T),
+                                  samples, err, Tuple{Int,SVector{D,Int},T}[], false, zero(T), zero(T),
                                   zero(T), 0, inS, H)
 end
 # m of the first pass's accepted boxes (see above)
@@ -440,20 +452,96 @@ end
     return s
 end
 
+# The tree of a rule: the first pass for m, the second for the tree (`Tree(refine, …)`, level restricted), and η, the
+# largest δ·w^(D+a)/m over the leaves the second pass accepted: where below its tolerance the tree lands (the children
+# of restriction splits, finer than it asked and not examined, are left out). `nothing` once the first pass would
+# examine more than `max_boxes` boxes (the planner's bound on a tree it would not take), before it samples them.
+function _refine(rule::DensityRule{D,T}; max_boxes::Int=typemax(Int)) where {D,T}
+    cells = [zero(SVector{D,Int})]
+    l = 1
+    examined = 0
+    while true
+        examined += length(cells)
+        examined > max_boxes && return nothing
+        which = rule(l, cells)
+        isempty(which) && break
+        cells = [2 * cells[c] + δ for c in which for δ in child_offsets(Val(D))]
+        l += 1
+    end
+    rule.mass = _potential_mass(rule)
+    rule.fixed = true
+    rule.unresolved = 0
+    kept = Dict{Tuple{Int,SVector{D,Int}},T}()
+    tree = Tree(rule.origin, rule.W0; max_levels=rule.max_level, ghosts=false) do l, cells
+        which = rule(l, cells)
+        w = level_width(rule.W0, l)^(D + rule.a)
+        j = 1
+        for c in eachindex(cells)
+            if j <= length(which) && which[j] == c
+                j += 1
+            else
+                δ = rule.err[(l, cells[c])]
+                kept[(l, cells[c])] = iszero(δ) ? zero(T) : δ * w / rule.mass
+            end
+        end
+        return which
+    end
+    η = zero(T)
+    for i in 1:nnodes(tree)
+        tree.leaf[i] && (η = max(η, get(kept, (tree.level[i], tree.cell[i]), zero(T))))
+    end
+    return tree, η
+end
+
+# The trees of order q at several refinement tolerances and in several bases (`nothing` the tensor one, else a total
+# degree), on one sampling of f: the rules share the samples (every basis samples f at the same nodes) and, within a
+# basis, the estimates δ (functions of the samples alone), so each box is sampled and estimated once and each tree is
+# the one BoxCode builds at that `refine_tol`. Tightest first: it examines the most boxes. The rules run one at a
+# time: they write to the shared caches (the sampling within each is threaded with `threaded`).
+function _ladder(f, ::Type{Tf}, origin::SVector{D,T}, W0::T, q::Int, a::Int, tols, degrees; min_level::Int=3,
+                 max_level::Int=20, threaded::Bool=false, ncomp::Int=1, nodes::Symbol=:legendre) where {Tf,D,T}
+    samples = Dict{Tuple{Int,SVector{D,Int}},Vector{Tf}}()
+    rungs = @NamedTuple{degree::Union{Nothing,Int}, refine_tol::Float64, tree::Tree{D,T}, η::T, mass::T, unresolved::Int}[]
+    for n in degrees
+        err = Dict{Tuple{Int,SVector{D,Int}},T}()
+        for t in sort!(collect(Float64, tols))
+            rule = DensityRule(f, Tf, origin, W0, q, a, t, min_level, max_level, threaded, ncomp;
+                               degree=n, nodes=nodes, samples=samples, err=err)
+            tree, η = _refine(rule)
+            push!(rungs, (; degree=n, refine_tol=t, tree, η, mass=rule.mass, unresolved=rule.unresolved))
+        end
+    end
+    return (; rungs, samples)
+end
+
 # ---- the plan ----
 
-function BoxCode(K, f; bbox, tol::Real=1e-6, method=length(bbox[1]) == 3 ? CubeKernelIndependent{3} : KernelIndependent,
-                 kwargs...)
-    return BoxCode(method_for_tolerance(method, K, tol), f; bbox=bbox, tol=tol, kwargs...)
+function BoxCode(K, f; bbox, tol::Union{Nothing,Real}=nothing, method=nothing, plan=:rule, kwargs...)
+    if plan === :rule
+        method === nothing && (method = length(bbox[1]) == 3 ? CubeKernelIndependent{3} : KernelIndependent)
+        tol = something(tol, 1e-6)
+        return BoxCode(method_for_tolerance(method, K, tol), f; bbox=bbox, tol=tol, kwargs...)
+    end
+    owned = [k for k in (:method, :order, :degree, :refine_tol, :nodes, :device, :eltype)
+             if haskey(kwargs, k) || (k === :method && method !== nothing)]
+    isempty(owned) || throw(ArgumentError("a planned box code: $(join(owned, ", ")) not taken (the plan's own, or a device's: DeviceBoxCode(plan))"))
+    plan === :estimate && return BoxCode(plan_boxcode(K, f; bbox=bbox, tol=something(tol, 1e-6), kwargs...))
+    plan isa BoxPlan || throw(ArgumentError("plan must be :rule, :estimate or a BoxPlan"))
+    isempty(kwargs) || throw(ArgumentError("a box code of a plan: $(join(keys(kwargs), ", ")) are the plan's"))
+    (K == plan.kernel && f === plan.f && length(bbox[1]) == 3 && (SVector{3,Float64}(bbox[1]), Float64(bbox[2])) == plan.bbox &&
+     (tol === nothing || tol == plan.tol)) || throw(ArgumentError("the plan is of another kernel, density, box or tol"))
+    return BoxCode(plan)
 end
 function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
                  order::Integer=default_order(tol, Val(dimension(m))), nodes::Symbol=:legendre,
-                 degree::Union{Nothing,Integer}=nothing, min_level::Integer=3, max_level::Integer=20, threaded::Bool=false)
+                 degree::Union{Nothing,Integer}=nothing, refine_tol::Real=_refinement_slack(Val(dimension(m))) * Float64(tol),
+                 min_level::Integer=3, max_level::Integer=20, threaded::Bool=false)
     D = dimension(m)
     K = near_kernel(m)
     T = floattype(K)
     wpow, _ = table_scaling(K, Val(D))       # throws for a kernel without tables, before any evaluation of f
     500 * eps(T) <= tol < 1 || throw(ArgumentError("tol must lie in [$(500 * eps(T)), 1) for $T kernels"))
+    refine_tol > 0 || throw(ArgumentError("refine_tol must be positive"))
     1 <= min_level <= max_level || throw(ArgumentError("expected 1 ≤ min_level ≤ max_level"))
     degree === nothing || degree >= 0 || throw(ArgumentError("degree must be nonnegative"))
     _check_nodes(nodes)
@@ -464,21 +552,9 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
     length(f0) == C || throw(ArgumentError("the density must have $C component" * (C == 1 ? "" : "s")))
     Tf = promote_type(T, eltype(f0))
     Tf <: Number || throw(ArgumentError("the density must be a number, or $C of them"))
-    rule = DensityRule(f, Tf, origin, W, Int(order), wpow - D, _refinement_slack(Val(D)) * Float64(tol), Int(min_level), Int(max_level), threaded, C;
+    rule = DensityRule(f, Tf, origin, W, Int(order), wpow - D, Float64(refine_tol), Int(min_level), Int(max_level), threaded, C;
                        degree=degree === nothing ? nothing : Int(degree), nodes=nodes)
-    # first pass: the levels of the rule alone, for ∫|f|; second pass: the tree, against it
-    cells = [zero(SVector{D,Int})]
-    l = 1
-    while true
-        which = rule(l, cells)
-        isempty(which) && break
-        cells = [2 * cells[c] + δ for c in which for δ in child_offsets(Val(D))]
-        l += 1
-    end
-    rule.mass = _potential_mass(rule)
-    rule.fixed = true
-    rule.unresolved = 0
-    tree = Tree(rule, origin, W; max_levels=max_level, ghosts=false)
+    tree, _ = _refine(rule)
     # the leaves the rule did not sample are the children of restriction splits
     lv = [i for i in 1:nnodes(tree) if tree.leaf[i]]
     density = Matrix{Tf}(undef, C * length(rule.xhat), length(lv))
@@ -497,9 +573,11 @@ function BoxCode(m::AbstractMethod, f; bbox, tol::Real=method_tolerance(m),
                     degree=degree === nothing ? nothing : Int(degree), nodes=nodes)
 end
 
-# the plan of a given tree (built by `Tree(refine, origin, W0; ghosts=false)`) and the densities of its leaves
+# the plan of a given tree (built by `Tree(refine, origin, W0; ghosts=false)`) and the densities of its leaves;
+# `tables`, the near kernel's `near_tables` of order q on these nodes, are shared by the box codes of one order
 function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf}, tol::Float64, mass::Real,
-                  unresolved::Int; degree::Union{Nothing,Int}=nothing, nodes::Symbol=:legendre) where {D,T,Tf}
+                  unresolved::Int; degree::Union{Nothing,Int}=nothing, nodes::Symbol=:legendre,
+                  tables::Union{Nothing,NearTables{Float64}}=nothing) where {D,T,Tf}
     D == dimension(m) || throw(ArgumentError("a $(D)-dimensional tree with a $(dimension(m))-dimensional method"))
     (all(tree.has_source) && !any(tree.ghost)) ||
         throw(ArgumentError("the tree of a box code is built by `Tree(refine, origin, W0; ghosts=false)`"))
@@ -536,7 +614,9 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
     end
     L2T = [l >= 3 ? _volume_l2t(m, ops[l], xhat, width(tree, l)) : Matrix{O}(undef, 0, 0) for l in 1:L]
     wpow, clog = table_scaling(K, Val(D))
-    nt = near_tables(K, Val(D), q; nodes=nodes)
+    tables === nothing || (tables.q == q && tables.ncomp == nk && tables.permuted == covariant(K)) ||
+        throw(ArgumentError("the tables are not those of this kernel at order $q"))
+    nt = tables === nothing ? near_tables(K, Val(D), q; nodes=nodes) : tables
     # the potential of the unit density on the unit box (of a component, in its own direction)
     Ts = nt.reps[nt.class[self_colleague_slot(Val(D))]]
     ghat = maximum(maximum(abs, sum(view(Ts, a+1:a+nq, a+1:a+nq); dims=2)) for a in 0:nq:(nk-1)*nq)

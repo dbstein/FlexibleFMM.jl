@@ -42,6 +42,14 @@
 # major, the stacks end in one row of ω per component, and the permutations of the
 # pairs carry signs (`NearTables`).
 #
+# A degree (`BoxCode(…; degree=n)`): every stage above works on the leaves' Chebyshev
+# coefficients of total degree ≤ n, as the host's does, the rows being that many per
+# component, through the box code's own operators (its tables, S2M and L2T are on the
+# coefficients) and the same signed permutations; the densities are projected on the way
+# in (A) and the potentials evaluated on the way out (V), a GEMM each, so values at the
+# nodes go in and come out as for the tensor basis. The tables' second term, the constant
+# times ωᵀf, falls on the first coefficient of each component alone: the constant's.
+#
 # Measured on Metal (docs/boxcode.md): the near field of 4·10⁶ nodes takes 6 ms; the
 # plan's passes take the rest, and are bound by their number of launches (hence the
 # translations of all levels as one list, `merge_levels`).
@@ -61,15 +69,17 @@ a few `1e-6` of `scale` with the Laplace kernels and `1e-5` with `Stokeslet3D`),
 `chunk` and `merge_levels`
 the plan's (the default chunk is the fastest measured for the short expansions of
 two dimensions), and `near_chunk` the leaves per GEMM of the near field (by default
-about 4·10⁶ gathered values).
+about 4·10⁶ gathered values). `DeviceBoxCode(plan)` builds the box code of a
+`plan_boxcode` for a device, on its device and in its element type.
 
     volume_potential!(u, dbc, fv)
 
-`u` and `fv` are device matrices of `eltype`, `order^D × nleaves`, as on the host.
+`u` and `fv` are device matrices of `eltype`, `order^D × nleaves`, as on the host
+(with a degree too: values at the nodes in and out).
 """
 struct DeviceBoxCode{PL,M,B,VI,MI,V}
     plan::PL
-    nq::Int                               # values per leaf: its nodes, for each component
+    nq::Int                               # rows per leaf: its nodes (with a degree its coefficients), for each component
     ncomp::Int
     nleaves::Int
     level_columns::Vector{UnitRange{Int}}
@@ -100,14 +110,15 @@ struct DeviceBoxCode{PL,M,B,VI,MI,V}
     Y::Dict{Tuple{Int,Int},B}             # per (slots, chunk length): products, (nq + ncomp) × length × slots
     Xc::Dict{Int,M}                       # per chunk length: the coarse pairs' gathered densities, nq × length
     Yc::Dict{Int,M}                       # per chunk length: their products, 2^D·(nq + ncomp) × length
+    nv::Int                               # values per leaf: its nodes, for each component (the densities and potentials)
+    co::Bool                              # a degree: the rows are coefficients
+    A::M; V::M                            # with a degree: a leaf's values → its coefficients, and back (else 0 × 0)
+    C::M                                  # with a degree: the leaves' coefficients, of the densities, then of the potentials
 end
 
 function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_eltype(bc.fmm.method), chunk::Integer=32768,
-                       merge_levels::Bool=true,
-                       near_chunk::Integer=clamp(nextpow(2, (1 << 22) ÷ (3^D * bc.ncomp * length(bc.xhat))), 256,
-                                                 1 << 15)) where {D,T}
+                       merge_levels::Bool=true, near_chunk::Integer=_near_chunk(Val(D), _leaf_rows(bc))) where {D,T}
     near_chunk >= 1 || throw(ArgumentError("near_chunk must be positive"))
-    bc.degree === nothing || throw(ArgumentError("the device box code takes the tensor basis (degree = nothing) for now"))
     f = bc.fmm
     tree = f.tree
     TO = eltype
@@ -118,7 +129,8 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     plan.pinv || throw(ArgumentError("the device box code is written for the kernel-independent methods"))
     L = nlevels(tree)
     nk = bc.ncomp
-    nq = nk * length(bc.xhat)
+    nq = _leaf_rows(bc)
+    co = bc.degree !== nothing
     nleaves = length(bc.leaves)
     nc = 1 << D
     ncol = 3^D
@@ -137,35 +149,10 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         end
         return A
     end
-    # the near lists: a leaf colleague in the stack, a refined one as a pair of its slot's
-    # class, and that pair reversed (the leaf's density to the refined colleague's children)
     nt = bc.tables
     sc = _slot_classes(near_kernel(f.method), Val(D))
     ncl = length(sc.rep)
-    same_src = zeros(Int32, ncol, nleaves)
-    ft = [Int32[] for _ in 1:ncl]                # the targets, their first pairs, the pairs' sources and permutations
-    ff = [Int32[1] for _ in 1:ncl]
-    fs = [Int32[] for _ in 1:ncl]
-    fp = [Int32[] for _ in 1:ncl]
-    cr = [NTuple{3,Int}[] for _ in 1:ncl]        # the reversed pairs: (refined colleague, leaf, slot)
-    for (c, B) in enumerate(bc.leaves), k in 1:ncol
-        C = tree.colleagues[k, B]
-        C == 0 && continue
-        if tree.leaf[C]
-            same_src[k, c] = C
-        else
-            push!(cr[sc.class[k]], (C, B, k))
-            cl = sc.class[k]
-            if isempty(ft[cl]) || ft[cl][end] != c
-                push!(ft[cl], c); push!(ff[cl], ff[cl][end])
-            end
-            ff[cl][end] += 1
-            push!(fp[cl], sc.perm[k])
-            for j in 1:nc
-                push!(fs[cl], tree.child_first[C] + sc.child[j, k] - 1)
-            end
-        end
-    end
+    (; same_src, ft, ff, fs, fp, cr) = _device_near_lists(tree, bc.leaves, sc)
     ωr = kron(Matrix{T}(I, nk, nk), reshape(bc.ω, 1, :))        # a row of ω per component
     table!(S, t, ω) = (S[1:nq, :] .= expand_table(nt, t); S[nq+1:end, :] .= ω; S)     # [T̂ₜ; ω]
     same = up3((S, k) -> table!(S, k, ωr), nq + nk, nq, ncol)
@@ -174,9 +161,6 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     fine = [up3((S, j) -> table!(S, ncol + (j - 1) * ncol + sc.rep[cl], ωf), nq + nk, nq, nc) for cl in used]
     # the reversed pairs by refined colleague; the table of child j of the colleague at the
     # class's slot r of the leaf is that of the leaf at the opposite slot of the child's parent
-    for v in cr
-        sort!(v; by=first)
-    end
     cused = [cl for cl in 1:ncl if !isempty(cr[cl])]
     ωc = ωr .* nc
     coarse = map(cused) do cl
@@ -187,36 +171,21 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         end
         to(S)
     end
-    cfirst = [Int32[1] for _ in cused]; ctgt = [Int32[] for _ in cused]
+    cfirst = [_runs(cr[cl]) for cl in cused]
+    ctgt = [Int32[] for _ in cused]
     cblock = [Int32[] for _ in cused]
     for (ic, cl) in enumerate(cused), (q, (C, B, k)) in enumerate(cr[cl])
         if q == 1 || first(cr[cl][q-1]) != C
-            q == 1 || push!(cfirst[ic], q)
             append!(ctgt[ic], bc.leaf_column[tree.child_first[C]:tree.child_first[C]+nc-1])
         end
         for a in 1:nc
             push!(cblock[ic], findfirst(j -> sc.child[j, k] == a, 1:nc))
         end
     end
-    foreach((f, ic) -> push!(f, length(cr[cused[ic]]) + 1), cfirst, eachindex(cused))
     # the GEMMs of a class: whole targets, at most `pair_chunk` pairs (a target has fewer than 3^D)
     pair_chunk = max(Int(near_chunk), ncol)
-    # (first run, runs, first pair, pairs) of each GEMM of the runs of `first` (run r's pairs first[r]:first[r+1]-1)
-    function cut(first)
-        ch = NTuple{4,Int}[]
-        ta = 1
-        while ta < length(first)
-            tb = ta
-            while tb + 1 < length(first) && first[tb+2] - first[ta] <= pair_chunk
-                tb += 1
-            end
-            push!(ch, (ta, tb - ta + 1, Int(first[ta]), Int(first[tb+1] - first[ta])))
-            ta = tb + 1
-        end
-        return ch
-    end
-    chunks = [cut(ff[cl]) for cl in used]
-    cchunks = [cut(f) for f in cfirst]
+    chunks = [_cut(ff[cl], pair_chunk) for cl in used]
+    cchunks = [_cut(f, pair_chunk) for f in cfirst]
     w = [width(tree, tree.level[i]) for i in bc.leaves]
     # the buffers of the chunks of each list: full chunks, and its padded remainder
     B = typeof(mk3(1, 1, 1))
@@ -247,7 +216,76 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         coarse, [idx([B for (_, B, _) in cr[cl]]) for cl in cused], [idx([sc.perm[k] for (_, _, k) in cr[cl]]) for cl in cused],
         [to(reshape(b, nc, :)) for b in cblock], [to(reshape(t, nc, :)) for t in ctgt], [to(f) for f in cfirst], cchunks,
         to(Int32.(nt.nodes)), to(Int32.(nt.invnodes)), up(nt.sgn), up(nt.invsgn),
-        to(R.(w .^ bc.wpow)), to(R.(bc.clog .* log.(w))), Int(near_chunk), X, Y, Xc, Yc)
+        to(R.(w .^ bc.wpow)), to(R.(bc.clog .* log.(w))), Int(near_chunk), X, Y, Xc, Yc,
+        nk * length(bc.xhat), co, co ? up(bc.A) : mk(0, 0), co ? up(bc.V) : mk(0, 0), co ? mk(nq, nleaves) : mk(0, 0))
+end
+# the rows of a leaf in every stage: its values, or with a degree its coefficients (the host's `BoxWorkspace`)
+_leaf_rows(bc::BoxCode) = bc.degree === nothing ? bc.ncomp * length(bc.xhat) : size(bc.A, 1)
+# the leaves per GEMM of the near field by default: about 4·10⁶ gathered values
+_near_chunk(::Val{D}, rows::Int) where {D} = clamp(nextpow(2, (1 << 22) ÷ (3^D * rows)), 256, 1 << 15)
+
+# The near lists of the leaves (`leaves`, by column) through the slot classes `sc`: a leaf colleague in
+# the stack, a refined one as a pair of its slot's class, and that pair reversed (the leaf's density to
+# the refined colleague's children). Per column and slot the leaf colleague, or 0 (`same_src`); per
+# class the columns with pairs (`ft`), the first pair of each and the end (`ff`), the pairs' sources
+# (the refined colleague's children, permuted, `fs`) and permutations (`fp`), and the reversed pairs
+# (refined colleague, leaf, slot) by refined colleague (`cr`).
+function _device_near_lists(tree::Tree{D}, leaves::AbstractVector{Int}, sc) where {D}
+    nc = 1 << D
+    ncol = 3^D
+    ncl = length(sc.rep)
+    same_src = zeros(Int32, ncol, length(leaves))
+    ft = [Int32[] for _ in 1:ncl]
+    ff = [Int32[1] for _ in 1:ncl]
+    fs = [Int32[] for _ in 1:ncl]
+    fp = [Int32[] for _ in 1:ncl]
+    cr = [NTuple{3,Int}[] for _ in 1:ncl]
+    for (c, B) in enumerate(leaves), k in 1:ncol
+        C = tree.colleagues[k, B]
+        C == 0 && continue
+        if tree.leaf[C]
+            same_src[k, c] = C
+        else
+            push!(cr[sc.class[k]], (C, B, k))
+            cl = sc.class[k]
+            if isempty(ft[cl]) || ft[cl][end] != c
+                push!(ft[cl], c); push!(ff[cl], ff[cl][end])
+            end
+            ff[cl][end] += 1
+            push!(fp[cl], sc.perm[k])
+            for j in 1:nc
+                push!(fs[cl], tree.child_first[C] + sc.child[j, k] - 1)
+            end
+        end
+    end
+    for v in cr
+        sort!(v; by=first)
+    end
+    return (; same_src, ft, ff, fs, fp, cr)
+end
+# the first of each run of reversed pairs with one refined colleague, and the end
+function _runs(v::Vector{NTuple{3,Int}})
+    f = Int32[1]
+    for q in 2:length(v)
+        v[q][1] != v[q-1][1] && push!(f, q)
+    end
+    push!(f, length(v) + 1)
+    return f
+end
+# (first run, runs, first pair, pairs) of each GEMM of the runs of `first` (run r's pairs
+# first[r]:first[r+1]-1): whole runs, at most `pair_chunk` pairs
+function _cut(first::AbstractVector{<:Integer}, pair_chunk::Int)
+    ch = NTuple{4,Int}[]
+    ta = 1
+    while ta < length(first)
+        tb = ta
+        while tb + 1 < length(first) && first[tb+2] - first[ta] <= pair_chunk
+            tb += 1
+        end
+        push!(ch, (ta, tb - ta + 1, Int(first[ta]), Int(first[tb+1] - first[ta])))
+        ta = tb + 1
+    end
+    return ch
 end
 # the real numbers on the device: the plan's (`Tp`), or a lower float precision asked for by
 # the element type (a dual or a complex of the plan's precision keeps it)
@@ -339,14 +377,16 @@ end
 # u[i, t] += α[t]·Σ_p s·Σ_j (Y[k, p−pa+1, j] + β[t]·Y[nq+a, p−pa+1, j]), k = invnodes[i, perm[p]] of
 # component a and s = invsgn[i, perm[p]], over the children j and the pairs p of the leaf
 # t = tgt[ta+c−1], which are first[ta+c−1]:first[ta+c]−1. A work-item owns its entry of u.
-# `nn`: the nodes of a leaf.
+# `nn`: the rows of a leaf per component; `co`: they are coefficients, and the β term
+# falls on the first of each component alone.
 @kernel function _pair_scatter!(u, @Const(Y), @Const(tgt), @Const(first), @Const(perm), @Const(invnodes), @Const(invsgn),
-                                @Const(α), @Const(β), ta::Int32, pa::Int32, nn::Int32)
+                                @Const(α), @Const(β), ta::Int32, pa::Int32, nn::Int32, co::Bool)
     i, c0 = @index(Global, NTuple)
     @inbounds begin
         nq = size(u, 1)
         c = Int(ta) + c0 - 1
         t = Int(tgt[c])
+        b = co && (i - 1) % nn != 0 ? zero(eltype(β)) : β[t]
         acc = zero(eltype(u))
         p = Int(first[c])
         while p < first[c+1]
@@ -355,7 +395,7 @@ end
             r = nq + (k - 1) ÷ nn + 1
             y = zero(eltype(u))
             for j in axes(Y, 3)
-                y += Y[k, col, j] + β[t] * Y[r, col, j]
+                y += Y[k, col, j] + b * Y[r, col, j]
             end
             acc += invsgn[i, perm[p]] * y
             p += 1
@@ -364,16 +404,17 @@ end
     end
 end
 # u[i, t] += α[t]·Σ_k (Y[i, c, k] + β[t]·Y[nq+a, c, k]) for the leaf t = a+c−1 of column c and
-# the component a of row i, over the slots k. `nn`: the nodes of a leaf.
-@kernel function _near_scatter_range!(u, @Const(Y), @Const(α), @Const(β), a::Int32, nn::Int32)
+# the component a of row i, over the slots k. `nn`, `co`: as `_pair_scatter!`.
+@kernel function _near_scatter_range!(u, @Const(Y), @Const(α), @Const(β), a::Int32, nn::Int32, co::Bool)
     i, c = @index(Global, NTuple)
     @inbounds begin
         nq = size(u, 1)
         t = Int(a) + c - 1
         r = nq + (i - 1) ÷ nn + 1
+        b = co && (i - 1) % nn != 0 ? zero(eltype(β)) : β[t]
         y = zero(eltype(u))
         for k in axes(Y, 3)
-            y += Y[i, c, k] + β[t] * Y[r, c, k]
+            y += Y[i, c, k] + b * Y[r, c, k]
         end
         u[i, t] += α[t] * y
     end
@@ -394,22 +435,23 @@ end
 # u[i, t] += α[t]·Σ_p s·(Y[o+k, p−pa+1] + β[t]·Y[o+nq+a, p−pa+1]) for the leaf t = tgt[b, r], child b of the
 # refined colleague of run r = ra+r0−1, over the run's pairs p: o = (block[b, p] − 1)·(nq + ncomp) the block of
 # the stack that reaches child b, k = invnodes[i, perm[p]] of component a and s = invsgn[i, perm[p]]. A
-# work-item owns its entry of u. `nn`: the nodes of a leaf.
+# work-item owns its entry of u. `nn`, `co`: as `_pair_scatter!`.
 @kernel function _coarse_scatter!(u, @Const(Y), @Const(tgt), @Const(first), @Const(block), @Const(perm), @Const(invnodes),
-                                  @Const(invsgn), @Const(α), @Const(β), ra::Int32, pa::Int32, nn::Int32)
+                                  @Const(invsgn), @Const(α), @Const(β), ra::Int32, pa::Int32, nn::Int32, co::Bool)
     i, b, r0 = @index(Global, NTuple)
     @inbounds begin
         nq = size(u, 1)
         rb = size(Y, 1) ÷ size(tgt, 1)
         r = Int(ra) + r0 - 1
         t = Int(tgt[b, r])
+        bt = co && (i - 1) % nn != 0 ? zero(eltype(β)) : β[t]
         acc = zero(eltype(u))
         p = Int(first[r])
         while p < first[r+1]
             col = p - Int(pa) + 1
             o = (Int(block[b, p]) - 1) * rb
             k = Int(invnodes[i, perm[p]])
-            acc += invsgn[i, perm[p]] * (Y[o+k, col] + β[t] * Y[o+nq+(k-1)÷nn+1, col])
+            acc += invsgn[i, perm[p]] * (Y[o+k, col] + bt * Y[o+nq+(k-1)÷nn+1, col])
             p += 1
         end
         u[i, t] += α[t] * acc
@@ -424,6 +466,7 @@ function _zero_gemm_outputs!(dbc::DeviceBoxCode)
     for A in Iterators.flatten((values(dbc.Y), values(dbc.Yc)))
         fill!(A, zero(eltype(A)))
     end
+    fill!(dbc.C, zero(eltype(dbc.C)))
     return dbc
 end
 
@@ -467,7 +510,7 @@ function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
         X, Y = dbc.X[(ncol, len)], dbc.Y[(ncol, len)]
         _stack_gather!(backend, (wg..., 1))(X, dbc.F, dbc.same_src, Int32(a), Int32(n); ndrange=size(X))
         _batched_mul!(Y, dbc.same, X)
-        _near_scatter_range!(backend, wg)(u, Y, dbc.α, dbc.β, Int32(a), nn; ndrange=(nq, n))
+        _near_scatter_range!(backend, wg)(u, Y, dbc.α, dbc.β, Int32(a), nn, dbc.co; ndrange=(nq, n))
     end
     pch = max(ch, ncol)
     for cl in eachindex(dbc.fine)
@@ -478,7 +521,7 @@ function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
             _pair_gather!(backend, (wg..., 1))(X, dbc.F, src, perm, dbc.nodes, dbc.sgn, Int32(pa), Int32(np); ndrange=size(X))
             _batched_mul!(Y, dbc.fine[cl], X)
             _pair_scatter!(backend, wg)(u, Y, dbc.fine_tgt[cl], dbc.fine_first[cl], perm, dbc.invnodes, dbc.invsgn, dbc.α,
-                                        dbc.β, Int32(ta), Int32(pa), nn; ndrange=(nq, ntg))
+                                        dbc.β, Int32(ta), Int32(pa), nn, dbc.co; ndrange=(nq, ntg))
         end
     end
     for cl in eachindex(dbc.coarse)
@@ -489,7 +532,7 @@ function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
             _coarse_gather!(backend, wg)(X, dbc.F, src, perm, dbc.nodes, dbc.sgn, Int32(pa), Int32(np); ndrange=size(X))
             mul!(Y, dbc.coarse[cl], X)
             _coarse_scatter!(backend, (wg[1], 1, wg[2]))(u, Y, dbc.coarse_tgt[cl], dbc.coarse_first[cl], dbc.coarse_block[cl], perm,
-                                                        dbc.invnodes, dbc.invsgn, dbc.α, dbc.β, Int32(ra), Int32(pa), nn;
+                                                        dbc.invnodes, dbc.invsgn, dbc.α, dbc.β, Int32(ra), Int32(pa), nn, dbc.co;
                                                         ndrange=(nq, size(dbc.coarse_tgt[cl], 1), nr))
         end
     end
@@ -497,16 +540,22 @@ function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
 end
 
 function volume_potential!(u::AbstractMatrix, dbc::DeviceBoxCode, fv::AbstractMatrix)
-    sz = (dbc.nq, dbc.nleaves)
+    sz = (dbc.nv, dbc.nleaves)
     size(u) == sz == size(fv) || throw(DimensionMismatch("expected $(sz[1]) × $(sz[2]) densities and potentials"))
     eltype(u) == eltype(dbc.F) == eltype(fv) ||
         throw(ArgumentError("the densities and potentials of this DeviceBoxCode are $(eltype(dbc.F))"))
     backend = get_backend(dbc.F)
     _zero_gemm_outputs!(dbc)
-    _device_volume_densities!(dbc, fv, backend)
+    U = dbc.co ? dbc.C : u                       # the potentials as every stage has them: values, or coefficients
+    dbc.co && mul!(U, dbc.A, fv)                 # the densities' coefficients
+    _device_volume_densities!(dbc, dbc.co ? U : fv, backend)
     _device_passes!(dbc.plan, (l, be) -> _device_volume_s2m!(dbc, l, be), (l, be) -> mul!(dbc.Uf[l], dbc.L2T[l], dbc.plan.pLq[l]))
-    _device_volume_far!(u, dbc, backend)
-    _device_volume_near!(u, dbc, backend)
+    _device_volume_far!(U, dbc, backend)
+    _device_volume_near!(U, dbc, backend)
+    if dbc.co
+        fill!(u, zero(eltype(u)))                # a device GEMM may read its output (Metal's does, at β = 0)
+        mul!(u, dbc.V, U)
+    end
     synchronize(backend)
     return u
 end

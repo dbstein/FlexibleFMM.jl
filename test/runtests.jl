@@ -106,4 +106,7 @@ include("operator_checks.jl")
     @testset "device box code" begin
         include("test_device_boxcode.jl")
     end
+    @testset "box code planner" begin
+        include("test_plan.jl")
+    end
 end

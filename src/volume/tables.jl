@@ -549,13 +549,32 @@ function near_tables(K, ::Val{D}, q::Int; nodes::Symbol=:legendre) where {D}
     C = ncomp(K, Val(D))
     nodes, sgn = row_permutations(Val(D), q, G, C)
     id = findfirst(g -> g.perm == SVector{D,Int}(1:D) && all(==(1), g.sign), G)
+    sym = covariant(K)
+    keys, class, perm = _table_classes(K, Val(D))
+    reps = map(keys) do (kind, c4)
+        stab = sym ? [g for g in eachindex(G) if G[g](c4) == c4] : [id]
+        near_table(K, clog, r, SVector{D,Float64}(c4) ./ 4, (1.0, 0.5, 2.0)[kind+1], nodes[:, stab], sgn[:, stab])
+    end
+    invnodes = similar(nodes)
+    invsgn = similar(sgn)
+    for g in axes(nodes, 2)
+        invnodes[view(nodes, :, g), g] = 1:C*q^D
+        invsgn[view(nodes, :, g), g] = view(sgn, :, g)
+    end
+    return NearTables{Float64}(q, C, reps, first.(keys) .== 1, first.(keys) .== 2, class, perm, nodes, sgn, invnodes, invsgn, sym)
+end
+# The classes of the tables, by geometry alone (no order): per class its key, the source's width (0 the same, 1 half,
+# 2 twice) and its centre in quarters of the target's width; per table its class (0 for none) and the element of the
+# group that takes the class's key to it
+function _table_classes(K, ::Val{D}) where {D}
+    G = hyperoctahedral_group(Val(D))
+    id = findfirst(g -> g.perm == SVector{D,Int}(1:D) && all(==(1), g.sign), G)
     cols = colleague_offsets(Val(D))
     chs = child_offsets(Val(D))
     self = self_colleague_slot(Val(D))
     ncol = 3^D
     sym = covariant(K)
     nc = length(chs)
-    # per class: the source's width (0 the same, 1 half, 2 twice), and its centre in quarters of the target's width
     keys = Tuple{Int,SVector{D,Int}}[]
     class = zeros(Int, ncol * (1 + 2nc))
     perm = fill(id, length(class))
@@ -572,17 +591,7 @@ function near_tables(K, ::Val{D}, q::Int; nodes::Symbol=:legendre) where {D}
         class[t] = cl
         sym && (perm[t] = findfirst(g -> g(key[2]) == c4, G))
     end
-    reps = map(keys) do (kind, c4)
-        stab = sym ? [g for g in eachindex(G) if G[g](c4) == c4] : [id]
-        near_table(K, clog, r, SVector{D,Float64}(c4) ./ 4, (1.0, 0.5, 2.0)[kind+1], nodes[:, stab], sgn[:, stab])
-    end
-    invnodes = similar(nodes)
-    invsgn = similar(sgn)
-    for g in axes(nodes, 2)
-        invnodes[view(nodes, :, g), g] = 1:C*q^D
-        invsgn[view(nodes, :, g), g] = view(sgn, :, g)
-    end
-    return NearTables{Float64}(q, C, reps, first.(keys) .== 1, first.(keys) .== 2, class, perm, nodes, sgn, invnodes, invsgn, sym)
+    return keys, class, perm
 end
 
 """

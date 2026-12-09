@@ -5,7 +5,7 @@
 # three dimensions, and for the Stokeslets.
 using FlexibleFMM: BoxWorkspace, VolumeS2M, default_order, method_for_tolerance, method_tolerance, near_tables, expand_table,
     _near_gather!, _near_add!, ColumnScale, basis_integrals, _s2m_degree, _volume_s2m, _fold_s2m, _target_columns, l2t, local_length, operator_eltype,
-    TableRules, TableWork3, KernelEntry, DensityRule, _potential_mass, _moments_inside!, _tensor_apply!, _boxcode, _set_densities!,
+    TableRules, TableWork3, KernelEntry, DensityRule, _potential_mass, _ladder, _moments_inside!, _tensor_apply!, _boxcode, _set_densities!,
     _far!, _near!, upward_pass!, downward_pass!, leaf_points, leaf_tensor_nodes,
     nlevels, nnodes, has_children, center, width, level_width, coefficient_set, coefficient_maps, coefficient_tables
 
@@ -242,6 +242,51 @@ end
     @test_throws ArgumentError BoxCode(K, (x, y) -> P2(x, y); bbox=UNIT_BOX, tol=1e-6)
     @test_throws ArgumentError BoxCode(K, box_f; bbox=UNIT_BOX, tol=1e-6, method=SphericalHarmonics)
     @test_throws ArgumentError BoxCode(K, box_f; bbox=UNIT_BOX, tol=1e-6, nodes=:lobatto)
+end
+
+@testset "a refinement tolerance of its own, and the tolerance ladder" begin
+    K = Laplace3D()
+    g(x, y, z) = exp(-40 * ((x - 0.4)^2 + (y - 0.55)^2 + (z - 0.5)^2)) + 0.5 * exp(-300 * ((x - 0.7)^2 + (y - 0.3)^2 + (z - 0.6)^2))
+    bb = (P3(0, 0, 0), 1.0)
+    # the default is c·tol; another refine_tol moves the tree and nothing else
+    b = BoxCode(K, g; bbox=bb, tol=1e-5, order=6)
+    b10 = BoxCode(K, g; bbox=bb, tol=1e-5, order=6, refine_tol=10 * 1e-5)
+    @test b10.fmm.tree.cell == b.fmm.tree.cell && b10.density == b.density && b10.scale == b.scale
+    bl = BoxCode(K, g; bbox=bb, tol=1e-5, order=6, refine_tol=1e-2)
+    @test bl.tol == b.tol && typeof(bl.fmm.method) == typeof(b.fmm.method) && bl.fmm.method.p == b.fmm.method.p
+    @test length(bl.leaves) < length(b.leaves)
+    @test_throws ArgumentError BoxCode(K, g; bbox=bb, tol=1e-5, refine_tol=0.0)
+    @test_throws ArgumentError BoxCode(K, g; bbox=bb, tol=1e-5, refine_tol=NaN)
+    # each rung is BoxCode's tree at its refine_tol, leaf for leaf, in either basis (BoxCode unthreaded, the ladder
+    # threaded), and f is evaluated once per node of each box sampled
+    nev = Threads.Atomic{Int}(0)
+    gcount(x, y, z) = (Threads.atomic_add!(nev, 1); g(x, y, z))
+    q = 6
+    lad = _ladder(gcount, Float64, P3(0, 0, 0), 1.0, q, -1, (1e-4, 1e-2, 1e-3), (nothing, q + 2); threaded=true)
+    @test nev[] == q^3 * length(lad.samples)
+    @test [(r.degree, r.refine_tol) for r in lad.rungs] == [(n, t) for n in (nothing, q + 2) for t in (1e-4, 1e-3, 1e-2)]
+    ĝ = Dict{Any,Float64}()
+    for r in lad.rungs
+        bt = BoxCode(K, g; bbox=bb, tol=1e-5, order=q, degree=r.degree, refine_tol=r.refine_tol)
+        t = bt.fmm.tree
+        @test t.cell == r.tree.cell && t.level == r.tree.level && t.leaf == r.tree.leaf
+        @test r.unresolved == bt.unresolved == 0
+        @test bt.scale / r.mass ≈ get!(ĝ, r.degree, bt.scale / r.mass) rtol = 4eps()
+        @test 0 < r.η <= r.refine_tol              # an accepted leaf has δ·w² ≤ refine_tol·m
+    end
+    # a polynomial both bases hold: no box has a tail or an interpolation error, so every rung is the uniform tree of
+    # min_level (level 3: 64 leaves) and η is rounding
+    pl = _ladder((x, y, z) -> 1 + x * y - z^2, Float64, P3(0, 0, 0), 1.0, q, -1, (1e-10, 1e-4), (nothing, q + 2))
+    for r in pl.rungs
+        @test count(r.tree.leaf) == 64 && all(i -> !r.tree.leaf[i] || r.tree.level[i] == 3, 1:nnodes(r.tree))
+        @test r.η < 1e-13
+    end
+    # two dimensions (a log kernel: a = 0, m = ∫|f|)
+    l2 = _ladder(box_f, Float64, P2(0, 0), 1.0, 8, 0, (1e-5, 1e-3), (nothing,))
+    for r in l2.rungs
+        t = BoxCode(Laplace2D(), box_f; bbox=UNIT_BOX, tol=1e-6, order=8, refine_tol=r.refine_tol).fmm.tree
+        @test t.cell == r.tree.cell && t.level == r.tree.level && t.leaf == r.tree.leaf && 0 < r.η <= r.refine_tol
+    end
 end
 
 @testset "the leaves' nodes, Gauss–Legendre or Chebyshev" begin
@@ -813,8 +858,9 @@ end
     ud = volume_potential(b1, ForwardDiff.Dual{Nothing}.(b1.density, g))
     @test ForwardDiff.value.(ud) ≈ u1 rtol = 1e-12
     @test ForwardDiff.partials.(ud, 1) ≈ ug rtol = 1e-12
-    # all the coefficients: the tensor box code
+    # all the coefficients: the tensor box code, on the tensor code's tree
     bf = BoxCode(K, f; bbox=box, order=q, degree=D * (q - 1), kw...)
+    @test bf.leaves == BoxCode(K, f; bbox=box, order=q, kw...).leaves
     u0 = volume_potential(tensor(bf))
     @test maximum(abs, volume_potential(bf) - u0) <= 1e-12 * maximum(abs, u0)
     # no allocations in the stages, nor in the last product
@@ -831,8 +877,35 @@ end
     _near!(U1, b1, ws; threaded=false)
     _near!(U2, b1, ws; threaded=true)
     @test U1 == U2
-    @test_throws ArgumentError DeviceBoxCode(b1)
+    # on a device (KernelAbstractions' CPU backend): every stage on the coefficients, values in and out, the host's
+    # to rounding; every list in several chunks; in single precision; after a non-finite density, the clean result
+    dbc = DeviceBoxCode(b1)
+    @test dbc.co && dbc.nq == size(b1.A, 1) < dbc.nv == size(u1, 1)
+    ud = similar(u1)
+    @test mrd(volume_potential!(ud, dbc, b1.density), u1) < 1e-13
+    @test mrd(volume_potential!(ud, dbc, g), ug) < 1e-13
+    dch = DeviceBoxCode(b1; chunk=64, near_chunk=8)
+    @test mrd(volume_potential!(ud, dch, g), ug) < 1e-13
+    d32 = DeviceBoxCode(b1; eltype=Float32)
+    @test mrd(volume_potential!(Matrix{Float32}(undef, size(g)), d32, Float32.(g)), ug) < 1e-5
+    bad = copy(g); bad[2, 3] = NaN
+    @test any(!isfinite, volume_potential!(ud, dbc, bad))
+    @test mrd(volume_potential!(ud, dbc, g), ug) < 1e-13
+    @test_throws DimensionMismatch volume_potential!(ud, dbc, ws.U)
     @test_throws ArgumentError BoxCode(K, f; bbox=box, order=q, degree=-1, kw...)
+end
+
+# A density of one variable has Chebyshev coefficients on that axis only, all of which a
+# degree n ≥ q - 1 keeps: its tail is then the tensor code's, the last two per axis, and
+# so is its tree (with S's shells alone, n ≥ q saw none of them)
+@testset "a degree n ≥ q refines on the axes" begin
+    slab(x, y, z) = exp(-(x - 0.3)^2 / 0.004)
+    for q in (5, 6)
+        t = BoxCode(Laplace3D(), slab; bbox=UNIT_CUBE, tol=1e-4, order=q).leaves
+        for n in (q, q + 2)
+            @test BoxCode(Laplace3D(), slab; bbox=UNIT_CUBE, tol=1e-4, order=q, degree=n).leaves == t
+        end
+    end
 end
 
 # the tables on the coefficients: every table, the permuted ones included, is A·T·V of
