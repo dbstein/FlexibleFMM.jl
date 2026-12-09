@@ -4,7 +4,7 @@
     julia bench/volume/compare/calibration/metal/rules3d_metal.jl <host logs> -- <Metal logs>
     julia --project=bench/gpu -t 12 bench/volume/compare/calibration/metal/floor.jl
     julia --project=bench/gpu -t 12 bench/volume/compare/calibration/metal/sweep2d_metal.jl <problem> <ki|sq>
-    julia bench/volume/compare/calibration/metal/rules2d_metal.jl logs/*2_*_metal.log
+    julia --project=. bench/volume/compare/calibration/metal/rules2d_metal.jl <logs/*2_*_metal.log, decompressed>
 
 The device is reached through the package's Metal extension: `bench/gpu`'s Manifest
 must list it (`julia --project=bench/gpu -e 'using Pkg; Pkg.resolve()'`).

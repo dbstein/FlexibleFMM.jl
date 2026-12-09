@@ -533,11 +533,11 @@ sets it, ten times higher with `Stokeslet3D` than with `Laplace3D`. The rule's
 runs of the Stokes flow at `1e-5`, `3.2e-6` and `1e-6` are 1.3, 4.5 and 15 times
 `tol`.
 
-**2D.** On the device the rule (`s + 4` within 8:16, `c = √10`) is 1.32 times
-(circles) and 1.37 times (squares) slower than each problem's fastest run; the best
-alternatives, order 12 or 16 throughout, gain 4 to 13%, and no rule goes over `T`.
+**2D.** On the device the rule (`s + 4` within 8:16, `c = √10`) is 1.31 times
+(circles) and 1.34 times (squares) slower than each problem's fastest run; the best
+alternatives, order 12 or 16 throughout, gain 6 to 15%, and no rule goes over `T`.
 These applications take 1 to 8 ms, mostly launches. At the rule the circles are 1.7
-to 2.7 times slower than the squares on the device: an operator per far offset (40)
+to 2.8 times slower than the squares on the device: an operator per far offset (40)
 against one per class. That was before the circles had classes on the device (the
 commit after these notes): with them they take the squares' time on the trees of
 `docs/boxcode.md`'s Metal tables. The 2D sweep was not rerun.
