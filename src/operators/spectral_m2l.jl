@@ -245,13 +245,43 @@ function SpectralWorkspace(::Type{R}, ::Val{D}, p::Int, ncp::Int, nboxes::Int, :
 end
 # box b of a lattice array (…, ncp, nboxes)
 @inline _slab(A::AbstractArray, b::Int) = selectdim(A, ndims(A), b)
-# the transform of every box of a level, threaded over the boxes
-function _transform_boxes!(f, nl::Int)
-    Threads.@threads :dynamic for b in 1:nl
-        f(b)
+# f(i) for i in 1:n over the threads: every task owns the contiguous share `@threads` would give it, cut in 8 chunks,
+# and claims them from its own counter (one per cache line); a task done with its share takes the chunks the others
+# have not yet claimed. With every thread at speed this is the static split; a thread that runs slowly (an efficiency
+# core, a share of its core) has its share's tail taken by the others, where `@threads` waits for it.
+mutable struct _Claims
+    @atomic next::Int
+    pad::NTuple{15,Int}
+end
+function _balanced(f, n::Int)
+    nt = min(Threads.nthreads(), n)
+    if nt <= 1
+        for i in 1:n
+            f(i)
+        end
+        return nothing
+    end
+    nch = min(n, 8 * nt)
+    cl = [_Claims(0, ntuple(_ -> 0, Val(15))) for _ in 1:nt]
+    Threads.@threads :dynamic for t in 1:nt
+        for s in 0:nt-1
+            v = mod1(t + s, nt)                         # own chunks first, then the next tasks'
+            c0 = (v - 1) * nch ÷ nt
+            m = v * nch ÷ nt - c0
+            while true
+                k = @atomic cl[v].next += 1
+                k > m && break
+                c = c0 + k
+                for i in (c - 1) * n ÷ nch + 1:c * n ÷ nch
+                    f(i)
+                end
+            end
+        end
     end
     return nothing
 end
+# the transform of every box of a level, threaded over the boxes
+_transform_boxes!(f, nl::Int) = _balanced(f, nl)
 
 # One block of one pair for all component pairs at once, on linear indices:
 # Ub[a] += Σ_b T_ab ⊙ Sb[b] for a, b in 1:nc, where column a of the target starts at
@@ -360,7 +390,7 @@ function _hadamard_level!(Ub::Array{R,3}, Sb::Array{R,3}, il::InteractionList, M
                           off::Int, B::Int, np::Int, NC::Val{nc}, SYM::Val, WV::Val{W}, RPV::Val) where {R,nc,W}
     ncols = size(Ub, 2)
     ncp = nc * np
-    Threads.@threads :dynamic for blk in 1:size(Ub, 3)
+    _balanced(size(Ub, 3)) do blk
         @inbounds begin
             cbase = (blk - 1) * ncols * 2B          # linear offset of this block's columns
             # columns no pair writes (targets without far pairs, ghosts) stay zero
@@ -396,7 +426,7 @@ end
 function _to_blocked!(Sb::Array{R,3}, Z::AbstractMatrix{Complex{R}}, B::Int) where {R}
     nb = size(Sb, 3)
     ncols = size(Z, 2)
-    Threads.@threads :dynamic for blk in 1:nb
+    _balanced(nb) do blk
         q0 = (blk - 1) * B
         @inbounds for c in 1:ncols, q in 1:B
             z = Z[q0 + q, c]
@@ -409,7 +439,7 @@ end
 # back for the columns of the level's targets only (box torder[g] - off, ncp columns each)
 function _from_blocked!(Z::AbstractMatrix{Complex{R}}, Ub::Array{R,3}, B::Int, torder::Vector{Int}, off::Int, ncp::Int) where {R}
     nb = size(Ub, 3)
-    Threads.@threads :dynamic for blk in 1:nb
+    _balanced(nb) do blk
         q0 = (blk - 1) * B
         @inbounds for g in eachindex(torder), k in 1:ncp
             c = (torder[g] - off - 1) * ncp + k
@@ -450,7 +480,7 @@ function _spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::Abstr
     if RP
         X = ws.X
         fill!(X, zero(R))
-        Threads.@threads :dynamic for j in 1:nl
+        _balanced(nl) do j
             @inbounds for b in 1:nc, k in 1:np
                 col = (b - 1) * np + k
                 for i in 1:N
@@ -464,7 +494,7 @@ function _spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::Abstr
         end
     else
         fill!(Σ̂, zero(Complex{R}))
-        Threads.@threads :dynamic for j in 1:nl
+        _balanced(nl) do j
             @inbounds for b in 1:nc, k in 1:np
                 col = (b - 1) * np + k
                 for i in 1:N
@@ -488,7 +518,7 @@ function _spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::Abstr
     # over the level's by-target view in one thread region (the tasks own targets;
     # a region per offset, 316 per level, cost 48 s on a 96-core node)
     if any(op -> !(isempty(op.pin_row) && isempty(op.src_col)), ops.M2L)
-        Threads.@threads :dynamic for g in eachindex(il.torder)
+        _balanced(length(il.torder)) do g
             @inbounds begin
                 t = il.torder[g] - off
                 for q in il.tptr[g]:il.tptr[g+1]-1
@@ -522,7 +552,7 @@ function _spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::Abstr
             b = tord[g] - off
             mul!(_slab(Yr, b), ws.bwd, _slab(Ûh, b))
         end
-        Threads.@threads :dynamic for g in eachindex(tord)
+        _balanced(length(tord)) do g
             j = tord[g] - off
             @inbounds for a in 1:nc, i in 1:N
                 pL[(a - 1) * N + i, j] += β * _cassemble(S, ntuple(k -> Y[embed[i], (a - 1) * np + k, j], np))
@@ -533,7 +563,7 @@ function _spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::Abstr
         _transform_boxes!(length(tord)) do g
             ws.bwd * _slab(Ûr, tord[g] - off)
         end
-        Threads.@threads :dynamic for g in eachindex(tord)
+        _balanced(length(tord)) do g
             j = tord[g] - off
             @inbounds for a in 1:nc, i in 1:N
                 pL[(a - 1) * N + i, j] += β * _cassemble(S, ntuple(k -> Û[embed[i], (a - 1) * np + k, j], np))

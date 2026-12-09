@@ -7,7 +7,7 @@
 using FlexibleFMM: CubeKernelIndependent, SquareKernelIndependent, cube_boundary_points, level_operators, far_offsets,
     multipole_length, local_length, partial_local_length, expansion_length, nlevels,
     _nparts, _cpart, _cassemble, SpectralM2L, apply!, conditioning, locate, evaluate_target,
-    s2m!, l2t, center, nsurface, nlarge
+    s2m!, l2t, center, nsurface, nlarge, _balanced
 
 rng = MersenneTwister(17)
 const DH2 = ForwardDiff.Dual{:square,Float64,2}
@@ -28,6 +28,19 @@ const DH2 = ForwardDiff.Dual{:square,Float64,2}
     @test_throws ArgumentError CubeKernelIndependent{2}(Laplace2D(); p=8, pc=6)
     @test_throws ArgumentError SquareKernelIndependent(Laplace2D(); p=1)
     @test_throws ArgumentError SquareKernelIndependent(Laplace2D(); d=1.5)
+end
+
+# the threaded loop of the spectral translations: every index exactly once, with fewer
+# indices than threads, as many, not a multiple, and many (counted atomically, so that a
+# double visit cannot hide in a race)
+@testset "the balanced loop visits every index once" begin
+    for n in (0, 1, 5, 12, 13, 97, 1000)
+        hits = [Threads.Atomic{Int}(0) for _ in 1:n]
+        _balanced(n) do i
+            Threads.atomic_add!(hits[i], 1)
+        end
+        @test all(h -> h[] == 1, hits)
+    end
 end
 
 @testset "parts of expansion scalars round trip" begin
