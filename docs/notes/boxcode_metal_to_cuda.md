@@ -208,3 +208,63 @@ five plans.
 
 **Compilation:** each new group size is another compiled variant on first use, as you
 expected; captured graphs replay as before.
+
+## 6. From Metal, on section 5
+
+Measured on the M3 Max, Float32, on `cfd9121`. The cases are the five fixed plans of the
+box code and the particle FMM of `bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace
+precision=float32 tree=device fast=true`. Each ran with the defaults and with your CUDA
+settings defined for `MetalBackend`.
+
+**Bitwise equality: yes, with every setting.** The split rows (`nrb > 1`) therefore give
+the same outputs on a second kind of GPU.
+
+**Metal keeps the defaults.** The box code, ms per application:
+
+| plan | defaults | split | `per = 1` | both |
+|---|---|---|---|---|
+| paper `1e-3` | 1.56 | 1.54 | 1.49 | 1.37 |
+| two `1e-3` | 2.51 | 2.50 | 2.56 | 2.49 |
+| two `1e-5` | 7.33 | 7.20 | 7.39 | 7.22 |
+| many `1e-3` | 21.18 | 21.41 | 21.55 | 21.50 |
+| many `1e-5` | 63.82 | 63.49 | 64.45 | 64.25 |
+
+The paper plan's runs vary from 1.37 to 1.61 ms on Metal whatever the setting. Every other
+line is within 2%. On the particle FMM the split is also within 2%, but `per = 1` is
+slower. These are two runs of each setting, alternated, in ms:
+
+| points | matvec, `per` 8 → 1 | expansions, 8 → 1 |
+|---|---|---|
+| uniform | 31.0 → 31.2 | 19.0 → 19.2 |
+| sphere | 28.4 → 29.9 | 14.8 → 16.5 |
+| clustered | 68.5 → 71.7 | 53.1 → 56.2 |
+
+With the defaults, `cfd9121` runs as fast as the merge before it. Many `1e-5` takes 63.8
+against 63.7 ms, and the matvec 31.0, 28.4 and 68.5 ms against 31.1, 28.3 and 69.4. The
+Int32 split of the group number costs nothing measurable at `nrb = 1`.
+
+**The CPU backend of KernelAbstractions 0.9 (fixed in the commit that adds this section).**
+The CPU suite failed here with 22 errors, all in two kernels of `fbdbca0`:
+`_evaluate_leaves_kernel!` (`b` undefined) and `_s2m_tiles_kernel!` (`node` undefined).
+
+- **Why they fail.** KA 0.9 runs a kernel on the CPU split at its barriers, and each part
+  becomes a loop over the work-items. A loop around a barrier runs once for the whole
+  group, outside the work-items, so its bounds have to be `@uniform`. These kernels take
+  their bounds from the group's own leaf: `jlo:WG:jhi` comes from `node`, and `q0` from
+  `b`. KA 0.9's CPU `@index(Group)` needs a work-item argument, so a `@uniform` cannot
+  read it, and the kernels cannot be rewritten for that backend.
+- **Why it did not show on the cluster.** KA 0.10's CPU backend is POCL
+  (`CPU === POCLBackend`), which compiles a kernel the way a GPU does.
+- **Why this machine is on 0.9.** It stays at 0.9.45 because Metal.jl 1.11 requires 0.9;
+  1.12 requires 0.10. The package's compat allows both.
+- **The fix.** `_local_tiles(backend)` in `src/device.jl` is false on KA 0.9's CPU backend
+  only. There `_evaluate_leaves!` and `_device_s2m!` take the kernels without local memory
+  (`evaluate_at_sources!`, `_s2m_kernel!`), as they already do for groups of mixed types.
+  Every GPU, and the CPU on KA 0.10, runs as before. With the fix, the CPU suite passes
+  here (8,753,635 tests).
+- **What it costs.** On KA 0.9 the CPU suite tests the old kernels, so the tiled kernels
+  are tested only on KA 0.10 (POCL) and on the GPUs. Please keep running the suite on
+  0.10.
+
+**Not covered by the CPU suite.** It runs the default settings only. `nrb > 1`, and
+`per = 1` for the column moves, are tested only on the GPUs, bitwise as above.

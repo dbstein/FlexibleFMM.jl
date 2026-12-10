@@ -6,7 +6,7 @@
 # array types are not dependencies of the package. The same body runs on every
 # backend; on the CPU backend it reproduces the threaded evaluation to rounding.
 
-using KernelAbstractions: @kernel, @index, @Const, @localmem, @synchronize, @groupsize, get_backend, synchronize
+using KernelAbstractions: KernelAbstractions, @kernel, @index, @Const, @localmem, @synchronize, @groupsize, CPU, get_backend, synchronize
 
 """
     DeviceEvaluator(fmm, to=identity; fast=false)
@@ -325,6 +325,14 @@ end
 # whether the groups' sources and densities are arrays of one type each, as the kernels by tiles take them
 _homogeneous_groups(sources::Tuple, τ::Tuple) =
     all(x -> typeof(x) === typeof(sources[1]), sources) && all(x -> typeof(x) === typeof(τ[1]), τ) && τ[1] isa AbstractVector
+# whether a backend runs the kernels by tiles in local memory (`_evaluate_leaves_kernel!`, `_s2m_tiles_kernel!`).
+# KernelAbstractions 0.9 runs a kernel on the CPU split at its barriers, each part a loop over the work-items: a loop
+# around a barrier runs once for the group, outside the work-items, where these kernels cannot read the group index
+# their leaf's range of points comes from. There the kernels without local memory serve (`evaluate_at_sources!`,
+# `_s2m_kernel!`); the CPU backend of 0.10 (POCL) compiles them as a GPU does.
+const _KA_POCL = pkgversion(KernelAbstractions) >= v"0.10"
+_local_tiles(backend) = true
+_local_tiles(::CPU) = _KA_POCL
 # a workgroup of one warp (its barriers are cheap) and 4 targets a work-item (a staged source serves 4): on the
 # bench's trees of 10⁶ points (uniform, circle, clustered) the evaluation took 6.5, 6.9, 9.1 ms on an RTX A6000
 # against 7.3, 8.0, 10.5 at 64 × 2, and 3.0, 3.1, 3.9 against 3.1, 3.2, 4.2 on an RTX PRO 6000 Blackwell
@@ -333,11 +341,11 @@ const _LEAF_TPT = 4
 function _evaluate_leaves!(out::AbstractVector, dev::DeviceEvaluator{D}, items, ds, g::Int; output=Potential()) where {D}
     sources = _group_tuple(ds.sources)
     τ = _group_tuple(ds.τ)
-    (_homogeneous_groups(sources, τ) && !(dev.far isa DeviceHarmonic && D != 3)) ||
+    backend = get_backend(out)
+    (_local_tiles(backend) && _homogeneous_groups(sources, τ) && !(dev.far isa DeviceHarmonic && D != 3)) ||
         return evaluate_at_sources!(out, dev, ds, g; output=output)
     n = length(sources[g])
     length(out) == n || throw(DimensionMismatch("expected $n outputs for group $g"))
-    backend = get_backend(out)
     nc = dev.far isa DeviceHarmonic ? dev.far.nb : ncomp(dev.kernel, Val(D))
     ileaf, iq0 = items
     Ku, cK = _unit_kernel(dev.kernel, eltype(τ[1]))

@@ -772,7 +772,7 @@ function _device_s2m!(plan::DevicePlan{D}, ds, l::Int, backend) where {D}
         pM = plan.pM[l]
         ysoa = dev.far.ysoa
         nc = ncomp(K, Val(D))
-        if _homogeneous_groups(ds.sources, ds.τ)
+        if _local_tiles(backend) && _homogeneous_groups(ds.sources, ds.τ)
             nblk = cld(size(ysoa, 1), _LEAF_WG * _LEAF_TPT)
             _s2m_tiles_kernel!(backend, _LEAF_WG)(pM, plan.s2m_nodes[l], dev.centers, ysoa, l, dev.gplo, dev.gphi, ds.sources,
                                                   ds.τ, K, nblk, Val(D), Val(nc), Val(_LEAF_WG), Val(_LEAF_TPT);
