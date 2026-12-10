@@ -24,7 +24,7 @@ const KDS = Stokeslet3D()
     @test maximum(abs, plan.multipoles .- st.multipoles) < 1e-13 * maximum(abs, st.multipoles)
     @test maximum(abs, plan.locals .- st.locals) < 1e-11 * maximum(abs, st.locals)
     out = zeros(N)
-    device_matvec!(out, plan, ds; sorted=true)
+    device_matvec!(out, plan, ds; sorted=true, empty_leaves=true)   # with the locals of the leaves without points
     @test mrd(out, evaluate_at_sources(f, st)) < 1e-11
     nodes = Int32.(locate(f.tree, targets))
     dsl = (locals=plan.locals, sources=ds.sources, τ=ds.τ)
@@ -59,6 +59,7 @@ end
     out = zeros(P3, N)
     device_matvec!(out, plan, ds; sorted=true)
     @test mrd(out, evaluate_at_sources(f, st)) < 1e-11
+    device_build_expansions!(plan, ds; sorted=true)        # the matvec leaves the empty leaves' locals out
     nodes = Int32.(locate(f.tree, targets))
     dsl = (locals=plan.locals, sources=ds.sources, τ=ds.τ)
     for (output, T) in ((Potential(), P3), (Pressure(), Float64), (Gradient(), SMatrix{3,3,Float64,9}))

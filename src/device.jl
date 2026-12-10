@@ -6,7 +6,7 @@
 # array types are not dependencies of the package. The same body runs on every
 # backend; on the CPU backend it reproduces the threaded evaluation to rounding.
 
-using KernelAbstractions: @kernel, @index, @Const, get_backend, synchronize
+using KernelAbstractions: @kernel, @index, @Const, @localmem, @synchronize, get_backend, synchronize
 
 """
     DeviceEvaluator(fmm, to=identity; fast=false)
@@ -179,6 +179,172 @@ function _launch_far!(far::DeviceHarmonic, backend, workgroupsize, out, oidx, ta
     kern = _evaluate_harmonic_kernel!(backend, workgroupsize)
     kern(out, oidx, targets, nodes, skip, ds.locals, far, dev.level, dev.centers, dev.colleagues, dev.gplo, dev.gphi,
          ds.sources, ds.τ, Int32(sg), dev.kernel, output, Val(far.nb); ndrange=length(targets))
+    return out
+end
+
+# The self evaluation of group `sg` by leaves, for groups whose sources and densities are arrays of one type
+# each: a workgroup a pass of TPT·WG of a leaf's targets (the items `ileaf`, `iq0`: the leaf, its first
+# target; `_eval_items`), TPT to a work-item; the far field of the leaf's local expansion at them; and the
+# near field over the colleagues and the groups, in tiles of WG sources that the workgroup stages in local
+# memory and every work-item reads for its TPT targets. The far field of the kernel-independent methods is
+# a near field too, of the leaf's local densities on its level's large surface (1352 points for the cube
+# at p = 8, a quarter of the work of a uniform tree of 10⁶ points at ppl 800), in the same tiles: read by
+# each work-item from global memory it took 26 instructions an interaction against 12. Against a
+# work-item per target that reads every source from global memory (`_evaluate_kernel!`): the targets of a
+# workgroup share their colleagues, so no warp diverges, and a source read once from memory serves WG·TPT
+# targets. The own point is skipped in the leaf's own tile only.
+@kernel function _evaluate_leaves_kernel!(out, @Const(oidx), @Const(targets), @Const(ileaf), @Const(iq0), @Const(locals), far,
+                                          @Const(level), @Const(centers), @Const(colleagues), @Const(gplo),
+                                          @Const(gphi), sources, τ, sg::Int32, Kk, cK, output, ::Val{D}, ::Val{nc},
+                                          ::Val{WG}, ::Val{TPT}) where {D,nc,WG,TPT}
+    K = _kernel_value(Kk)
+    b = @index(Group, Linear)
+    t = @index(Local, Linear)
+    # a staged source as one element, point and density (16 bytes for a scalar density in 3D in Float32: one
+    # load of the local memory, which is 32-byte aligned, where separate arrays took four)
+    st_t = @localmem Tuple{eltype(eltype(sources)),eltype(eltype(τ))} (WG,)
+    ft_t = @localmem Tuple{_far_point_type(far, Val(D)),_far_density_type(locals, Val(nc))} (WG,)
+    @inbounds begin
+        i = Int(ileaf[b])
+        s = Int(sg)
+        hi = Int(gphi[s, i])
+        let q0 = Int(iq0[b])
+            qs = _leaf_slots(q0, t, Val(WG), Val(TPT))
+            xs = _leaf_points(targets, qs, hi)                          # past the leaf: one of its points, not stored
+            accs = _leaf_zeros(eltype(out), Val(TPT))
+            if far isa DeviceSurface                                    # in tiles, relative to the center
+                l = Int(level[i])
+                xr = _leaf_relative(xs, centers[i])
+                N = size(far.ysoa, 1)
+                for k0 in 1:WG:N
+                    k = k0 + t - 1
+                    if k <= N
+                        ft_t[t] = (_far_point(far.ysoa, k, l, Val(D)), _prescale(cK, _load_col(locals, k, i, N, Val(nc))))
+                    end
+                    @synchronize()
+                    accs = _tile_near(accs, K, ft_t, xr, min(WG, N - k0 + 1), output, Val(WG))
+                    @synchronize()
+                end
+            else
+                accs = _leaf_far(far, locals, i, level, centers, xs, accs, K, output, Val(D), Val(nc))
+            end
+            for c in 1:3^D
+                node = Int(colleagues[c, i])
+                for g in 1:length(sources)
+                    jlo = node == 0 ? 1 : Int(gplo[g, node])
+                    jhi = node == 0 ? 0 : Int(gphi[g, node])
+                    own = g == s && node == i
+                    src = sources[g]
+                    den = τ[g]
+                    for j0 in jlo:WG:jhi
+                        j = j0 + t - 1
+                        if j <= jhi
+                            st_t[t] = (src[j], _prescale(cK, den[j]))
+                        end
+                        @synchronize()
+                        m = min(WG, jhi - j0 + 1)
+                        if own
+                            for jj in 1:m
+                                p = st_t[jj]
+                                accs = _near_own(accs, K, p[1], xs, p[2], output, j0 + jj - 1, qs)
+                            end
+                        else
+                            accs = _tile_near(accs, K, st_t, xs, m, output, Val(WG))
+                        end
+                        @synchronize()
+                    end
+                end
+            end
+            for a in 1:TPT
+                qs[a] <= hi && (out[oidx[qs[a]]] = accs[a])
+            end
+        end
+    end
+end
+# (helpers, so that no closure in the kernel's body captures its locals: KernelAbstractions' transform of the
+# body assigns them in several places, and a captured variable assigned twice is boxed, which a device rejects)
+# the targets of work-item t in a pass from q0, their points (past the leaf's last, its last), zeros for them
+@inline _leaf_slots(q0, t, ::Val{WG}, ::Val{TPT}) where {WG,TPT} = ntuple(@inline(a -> q0 + (a - 1) * WG + t - 1), Val(TPT))
+@inline _leaf_points(targets, qs, hi) = map(@inline(q -> @inbounds(targets[min(q, hi)])), qs)
+@inline _leaf_zeros(::Type{T}, ::Val{TPT}) where {T,TPT} = ntuple(@inline(_ -> zero(T)), Val(TPT))
+# the far field's tiles: the targets relative to the leaf's center, point k of level l's large surface, and the
+# types of the points and densities (placeholders for the harmonic methods, which take no tiles)
+@inline _leaf_relative(xs, c0) = map(@inline(x -> x - c0), xs)
+@inline _far_point(ysoa, k, l, ::Val{D}) where {D} = SVector(ntuple(@inline(d -> @inbounds(ysoa[k, d, l])), Val(D)))
+_far_point_type(::DeviceSurface{AR}, ::Val{D}) where {AR,D} = SVector{D,eltype(AR)}
+_far_point_type(far, ::Val{D}) where {D} = SVector{D,Float32}
+_far_density_type(locals, ::Val{1}) = eltype(locals)
+_far_density_type(locals, ::Val{nc}) where {nc} = SVector{nc,eltype(locals)}
+# one source (y, w) at the targets xs, onto accs; in the target's own leaf, not at the target itself (jg == q)
+@inline _near_one(accs, K, y, xs, w, output) = map(@inline((acc, x) -> acc + target_field(K, y, x, w, output)), accs, xs)
+@inline _near_own(accs, K, y, xs, w, output, jg, qs) =
+    map(@inline((acc, x, q) -> (v = target_field(K, y, x, w, output); acc + ifelse(jg == q, zero(v), v))), accs, xs, qs)
+# A kernel whose fields are a constant c times those of the kernel with c = 1 (Laplace's in 3D, for scalar
+# densities): the tiles stage c·τ and evaluate the unit kernel, a multiplication less an interaction (of 10).
+# The unit kernel goes in a type parameter (`Val`), so that the compiler sees its c = 1.
+_unit_kernel(K, ::Type) = (K, nothing)
+_unit_kernel(K::Laplace3D{T,P}, ::Type{<:Number}) where {T,P} = (Val(Laplace3D{T,P}(one(T))), K.c)
+@inline _kernel_value(::Val{K}) where {K} = K
+@inline _kernel_value(K) = K
+@inline _prescale(::Nothing, w) = w
+@inline _prescale(c, w) = c * w
+# the m staged sources of a tile at the targets xs, onto accs; a full tile in steps of four, unrolled (a loop of
+# one source a step spent 6 of its 43 instructions on the loop at four targets a work-item)
+@inline function _tile_near(accs, K, tile, xs, m, output, ::Val{WG}) where {WG}
+    if WG % 4 == 0 && m == WG
+        for j0 in 1:4:WG
+            Base.Cartesian.@nexprs 4 u -> begin
+                p = @inbounds tile[j0 + u - 1]
+                accs = _near_one(accs, K, p[1], xs, p[2], output)
+            end
+        end
+    else
+        for jj in 1:m
+            p = @inbounds tile[jj]
+            accs = _near_one(accs, K, p[1], xs, p[2], output)
+        end
+    end
+    return accs
+end
+# the far field of leaf i at the targets xs, onto accs, for the harmonic methods (`nb` in the place of the
+# components, the scalar expansions per box; the kernel-independent ones' is the kernel's tiles)
+@inline function _leaf_far(far::DeviceHarmonic, locals, i, level, centers, xs, accs, K, output, ::Val{D}, ::Val{nb}) where {D,nb}
+    @inbounds begin
+        s = far.scales[Int(level[i])]
+        c0 = centers[i]
+        L = view(locals, :, i)
+        accs = map((acc, x) -> acc + convert(typeof(acc), _harmonic_far(L, (x - c0) * s, s, far.p, far.tb, output, Val(nb))),
+                   accs, xs)
+    end
+    return accs
+end
+
+# The self evaluation of a plan's group g: by leaves where its groups' sources and densities are arrays of one
+# type each (`_evaluate_leaves_kernel!`, over the work items `items = (ileaf, iq0)` of `_eval_items`), else by
+# targets (`evaluate_at_sources!`)
+# whether the groups' sources and densities are arrays of one type each, as the kernels by tiles take them
+_homogeneous_groups(sources::Tuple, τ::Tuple) =
+    all(x -> typeof(x) === typeof(sources[1]), sources) && all(x -> typeof(x) === typeof(τ[1]), τ) && τ[1] isa AbstractVector
+# a workgroup of one warp (its barriers are cheap) and 4 targets a work-item (a staged source serves 4): on the
+# bench's trees of 10⁶ points (uniform, circle, clustered) the evaluation took 6.5, 6.9, 9.1 ms on an RTX A6000
+# against 7.3, 8.0, 10.5 at 64 × 2, and 3.0, 3.1, 3.9 against 3.1, 3.2, 4.2 on an RTX PRO 6000 Blackwell
+const _LEAF_WG = 32
+const _LEAF_TPT = 4
+function _evaluate_leaves!(out::AbstractVector, dev::DeviceEvaluator{D}, items, ds, g::Int; output=Potential()) where {D}
+    sources = _group_tuple(ds.sources)
+    τ = _group_tuple(ds.τ)
+    (_homogeneous_groups(sources, τ) && !(dev.far isa DeviceHarmonic && D != 3)) ||
+        return evaluate_at_sources!(out, dev, ds, g; output=output)
+    n = length(sources[g])
+    length(out) == n || throw(DimensionMismatch("expected $n outputs for group $g"))
+    backend = get_backend(out)
+    nc = dev.far isa DeviceHarmonic ? dev.far.nb : ncomp(dev.kernel, Val(D))
+    ileaf, iq0 = items
+    Ku, cK = _unit_kernel(dev.kernel, eltype(τ[1]))
+    isempty(ileaf) || _evaluate_leaves_kernel!(backend, _LEAF_WG)(
+        out, dev.gperm[g], sources[g], ileaf, iq0, ds.locals, dev.far, dev.level, dev.centers, dev.colleagues, dev.gplo,
+        dev.gphi, sources, τ, Int32(g), Ku, cK, output, Val(D), Val(nc), Val(_LEAF_WG), Val(_LEAF_TPT);
+        ndrange=_LEAF_WG * length(ileaf))
     return out
 end
 

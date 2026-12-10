@@ -36,6 +36,15 @@ function FlexibleFMM._batched_mul!(Y::CuArray{T,3}, A::CuArray{T,3}, X::CuArray{
     return Y
 end
 
+# The relaxed kernels' 1/√r² in Float32 as the device's one reciprocal-root instruction (`rsqrt.approx.ftz.f32`,
+# MUFU.RSQ, relative error below 2⁻²²): `@fastmath 1/sqrt(r²)` compiles to a root and a reciprocal there, two
+# instructions of the special-function unit that bounds the near field. Flushed to zero: without, a guard
+# rescales subnormal r² (three more instructions an interaction); r² below 1.2e-38 is then 0, and 1/√r² infinite
+# as at r = 0. Device code only; Float64 keeps its root and division (the approximate double root is
+# single-precision accurate).
+CUDA.@device_override @inline FlexibleFMM._rinv(::FlexibleFMM.FastMath, r2::Float32) =
+    ccall("llvm.nvvm.rsqrt.approx.ftz.f", llvmcall, Cfloat, (Cfloat,), r2)
+
 # cuBLAS does not read C at β = 0, so the buffers a GEMM writes need no zeroing
 FlexibleFMM._gemm_reads_output(::CuArray) = false
 
@@ -43,6 +52,12 @@ FlexibleFMM._gemm_reads_output(::CuArray) = false
 # with refined colleagues are then GEMMs of a few waves of tiles, not one. On an RTX A6000, 8% off an application of
 # 1.2·10⁷ values (2048 leaves a chunk against 512) and 3% off one of 3·10⁶ (8192 against 2048).
 FlexibleFMM._near_values(::Type{<:CuArray}) = 1 << 24
+
+# The particle plans' translations in GEMMs of up to 16384 pairs, four times the default: at 4096 a GEMM of the cube
+# method at p = 8 (296 × 296 by 296 × 4096) is about one tile per SM of an RTX PRO 6000 Blackwell (188 SMs) and runs
+# at 25 TFLOP/s. The matvec of 10⁶ points (ppl 800) takes 14 to 17% less there (uniform 13.4 → 11.5 ms, clustered
+# 26.7 → 22.2), 0 to 4% less on an RTX A6000.
+FlexibleFMM._m2l_chunk(::Type{<:CuArray}) = 16384
 
 # An application is the same launches on the same arrays every time, so it is captured
 # in a graph and the graph launched: one launch for the few hundred to few thousand of the

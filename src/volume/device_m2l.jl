@@ -232,3 +232,24 @@ function _block_m2l!(bm::BlockM2L, plan::DevicePlan, backend)
     return plan
 end
 _zero_gemm_outputs!(bm::BlockM2L) = (foreach(A -> fill!(A, zero(eltype(A))), values(bm.Yc)); bm)
+
+# The translations by parent pairs of a particle plan (`DevicePlan`), from its device tree: the pairs (P, Q) of
+# `_by_parents` (`bflag`, `_block_flags!`; `fill`), the rest of a tree's pairs left to the plan's lists. The
+# operators and the permutations live in the operator cache, by the width of level 3.
+function BlockM2L(dt::DeviceTree{D}, bflag, fill::Int, m, ops::Vector, m2l_scale, to, ::Type{TO}, chunk::Int;
+                  cache::Union{Nothing,OperatorCache}=nothing) where {D,TO}
+    K = m.kernel
+    e = ops[3].extra
+    n = multipole_length(m)
+    reps, class = _parent_classes(Val(D))
+    B, idx, inv, sgn = _device_memo(cache, (:block_ops, Float64(ops[3].width), to, TO)) do
+        idx, sgn, inv = _block_permutations(K, e.p, e.embed, n, Val(D))
+        ([to(Matrix{TO}(A)) for A in _block_operators(K, e, ops[3].width, reps)], to(idx), to(inv), to(sgn))
+    end
+    li, chunks, rscale = _device_block_lists(dt, dt.colleagues, bflag, fill, to(Int32.(class)), length(reps), chunk, m2l_scale, Val(D))
+    mk(r, c) = fill!(similar(B[1], r, c), zero(TO))
+    nb = size(idx, 1)
+    lens = unique(ch.len for ch in chunks)
+    return BlockM2L(B, idx, inv, sgn, li.src, li.f, li.rtgt, li.rptr, rscale, chunks,
+                    Dict(len => mk(nb, len) for len in lens), Dict(len => mk(nb, len) for len in lens))
+end

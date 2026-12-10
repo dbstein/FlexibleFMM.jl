@@ -292,7 +292,7 @@ for a group whose output is not wanted, and one output type per group.
   target side, verified against every offset in the tests), the pairs of each class grouped by target (the classes rest on the kernel's
   covariance under the signed axis permutations, `covariant(K)`, true for the radial
   kernels and the Stokeslets; a merely translation-invariant kernel takes one dense
-  operator per offset) in chunks of at most 4096 pairs, each padded to the power of two above its own
+  operator per offset) in chunks of at most 4096 pairs (16384 on CUDA, `_m2l_chunk`), each padded to the power of two above its own
   size (padding every chunk to 4096 cost the 34-class harmonic methods 5× and the
   cube method 4× the real gather and GEMM volume), and exact-size work buffers
   per chunk size. Where the levels share their operators (a homogeneous kernel, by
@@ -385,9 +385,58 @@ for a group whose output is not wanted, and one output type per group.
   instead of one: Stokes 0.095 → 0.064 s on Metal at the same Float32 accuracy
   (at `1e-8` the factors keep Float32 noise and the path is slower; Laplace gains
   little, its matvec being elsewhere). The plan (`docs/notes/gpu_plan.md`,
-  `gpu_plan_delta.md`) has the CUDA side, which is untested here, and the
-  remaining items: dual numbers through the device passes and chunking the
-  operators at 10⁶ points.
+  `gpu_plan_delta.md`) has the remaining items: dual numbers through the device
+  passes and chunking the operators at 10⁶ points.
+
+  On CUDA the particle matvec was tuned on an RTX A6000 and an RTX PRO 6000
+  Blackwell (`bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace device=cuda
+  precision=float32 tree=device fast=true`, Laplace cube `p = 8`, ms):
+
+  | points | A6000 before | A6000 after | Blackwell before | Blackwell after |
+  |---|---|---|---|---|
+  | uniform (5 levels) | 36.2 | 13.1 | 17.7 | 6.2 |
+  | circle (6 levels) | 36.2 | 12.2 | 18.1 | 5.9 |
+  | clustered (9 levels) | 67.1 | 28.3 | 34.1 | 12.4 |
+
+  The errors against direct sums stay where they were (Blackwell: 4.9e-6, 2.3e-6,
+  6.8e-6 against 4.7e-6, 2.3e-6, 6.3e-6). What changed, in the order of its gain:
+  - *The self evaluation by leaves* (`_evaluate_leaves!`, `src/device.jl`): a
+    workgroup of 32 work-items takes 128 targets of one leaf, four to a work-item,
+    and stages the far-field points and each colleague's sources with their
+    densities in local memory, tile by tile; the work is a list of (leaf, first
+    target) passes sorted by the leaf's colleague points, the costliest first
+    (`_eval_items`, built once per plan). The fast-math Laplace kernel takes the
+    hardware `rsqrt.approx` through the CUDA extension, and its constant is taken
+    out of the loop (the densities scaled as they are staged). The inner loop issues
+    8.6 instructions per interaction, about the floor of the `rsqrt` unit. One
+    work-item per target, reading its colleagues' sources from global memory
+    (`evaluate_at_sources!`), takes 2.6–4× as long.
+  - *The translations by parent pairs* (`BlockM2L`, `src/volume/device_m2l.jl`, as
+    the box code's): a pair of colleague parents P, Q whose children have points
+    and sources enough (the product of their counts 32 at least of 64,
+    `_BLOCK_FILL`; an empty child's multipole is zero) exchanges the translations of
+    all their children in one GEMM column of inner dimension `8n`, instead of about
+    58 child pairs of inner dimension `n` each; the gathers and scatters move a
+    seventh of the data and the GEMMs run at nearly twice the rate. They take all
+    the pairs of the uniform points, 93% of the clustered and 48% of the circle's;
+    the rest stays in the lists (`_by_parents` leaves the parent pairs' out of them). `block_m2l=false`
+    turns them off.
+  - *The empty leaves' lists apart* (`elists`): the pairs whose target has no
+    points (52% of the pairs of a million points on a circle, 20% clustered) are
+    lists of their own, which `device_matvec!` skips, marking those leaves' locals
+    with a NaN; `device_matvec!(…; empty_leaves=true)` and `device_build_expansions!`
+    translate them too, for an evaluation away from the points (`evaluate!` at
+    targets).
+  - *The S2M by tiles* (`_s2m_tiles_kernel!`): a node's sources staged in local
+    memory, four check points to a work-item, as the evaluation.
+  - *Chunks of 16384 pairs on CUDA*: 14–17% on the Blackwell against 4096, neutral
+    to 4% better on the A6000.
+  The leaf size of the bench is about the best now: at `ppl` 200, 400 or 3200 the
+  matvec is as fast or slower on all three, at 1600 as fast (uniform, circle) or 8%
+  faster (clustered). What is left is near the hardware: on the Blackwell the
+  uniform case is 2.0 ms of evaluation (about 3·10¹² interactions per second) and
+  2.4 ms of GEMMs (125 GFLOP, about 50 TFLOP/s in FP32 without tensor cores). Metal takes the same kernels and has not
+  been measured with them.
 - **Reverse-mode AD**: the FMM is linear in `τ`, so the pullback with respect to `τ`
   is the FMM with sources and targets swapped and the kernel transposed; position
   pullbacks need the gradient kernel in `s2m!`/`l2t`/near field.

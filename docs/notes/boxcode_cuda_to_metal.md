@@ -384,3 +384,34 @@ Reading the output:
   the small trees.
 - **The issue time against the run**, together with the per-launch cost and a trace,
   shows how much is host-bound (step 2).
+
+## 7. The particle FMM (`DevicePlan`) on CUDA, and Metal
+
+A second round made the particle matvec 2.7–3.1× faster on CUDA (`bench/bench.jl
+dim=3 N=1000000 ppl=800 kernel=laplace device=cuda precision=float32 tree=device
+fast=true`; on the Blackwell 17.7 / 18.1 / 34.1 ms → 6.2 / 5.9 / 12.4 ms for
+uniform / circle / clustered). `docs/framework.md` (the GPU item of "Where extensions
+plug in") lists the changes and their measurements. All of them are
+KernelAbstractions code that Metal runs too, except two that live in the CUDA
+extension: the hardware `rsqrt.approx` for the fast-math kernels and chunks of 16384
+pairs (`_m2l_chunk`; Metal keeps 4096). None was run on Metal.
+
+What to check on the M3 Max, against the commit before this round:
+- **The bench above with `device=metal`**: the matvec, and `vs direct` (CUDA:
+  4.9e-6 / 2.3e-6 / 6.8e-6).
+- **Parent pairs** (`BlockM2L` in a particle plan, on for the cube method with a
+  homogeneous kernel; `DevicePlan(…; block_m2l=false)` turns them off): their GEMMs
+  have an inner dimension of 2368 at `p = 8`, so the accuracy concern of section 3
+  applies here too. Compare `vs direct` with them on and off.
+- **The leaf evaluation** (`_evaluate_leaves!`, `src/device.jl`): workgroups of
+  `_LEAF_WG = 32` work-items with `_LEAF_TPT = 4` targets each, staging tuples in
+  `@localmem` between `@synchronize`s. These sizes were tuned on NVIDIA GPUs; sweep
+  both on Metal. The old kernel,
+  `evaluate_at_sources!`, is still there for comparison.
+- **The fast inverse square root**: the Metal extension has no override of
+  `_rinv(::FastMath, ::Float32)`, so the kernel computes `@fastmath 1 / sqrt(r2)`.
+  Check whether the compiled loop uses `rsqrt`. If not, an override in
+  `ext/FlexibleFMMMetalExt.jl` (as in the CUDA extension) may help.
+- **Behaviour change**: `device_matvec!` now skips the translations to leaves
+  without points and leaves a NaN in their locals. For `evaluate!` at other targets
+  afterwards, pass `empty_leaves=true` (or call `device_build_expansions!`).

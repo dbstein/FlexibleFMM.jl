@@ -33,6 +33,19 @@ rng = MersenneTwister(45)
     device_matvec!(u, plan, ds; sorted=true)
     @test mrd(u, evaluate_at_sources(f, st)) < tol
     @test mrd(u, direct_self(K, pts, τ)) < 1e-4
+    # the matvec skips the translations to the nodes without points (`elists`, which the
+    # comparison of all locals above covers): the locals of the others as before, those
+    # of the empty leaves marked
+    hs = f.tree.has_source
+    empty = [i for i in eachindex(hs) if f.tree.leaf[i] && !hs[i]]
+    @test !isempty(empty) && sum(x -> length(x.src), plan.elists) > 0
+    @test mrd(vec(plan.locals[:, hs]), vec(st.locals[:, hs])) < 100tol
+    @test all(isnan, plan.locals[1, empty])
+    # with `empty_leaves`, all of them, and the same potentials
+    u2 = similar(u)
+    device_matvec!(u2, plan, ds; sorted=true, empty_leaves=true)
+    @test mrd(vec(plan.locals), vec(st.locals)) < 100tol
+    @test mrd(u2, u) < 1e-13
 end
 
 @testset "device passes with low-rank class operators, $(name)" for (name, K, dens, m, tol, errtol) in (
@@ -124,7 +137,7 @@ end
 end
 
 @testset "the device-built lists equal the host's, and inputs in the original order" begin
-    using FlexibleFMM: class_lists, far_offsets, pair_range
+    using FlexibleFMM: class_lists, far_offsets, pair_range, is_far_offset
     rng = MersenneTwister(31)
     pts = mixed_points3(rng, 20000)
     box = (P3(0, 0, 0), 1.0)
@@ -139,27 +152,33 @@ end
         nclass = length(sc.reps)
         for l in 3:FlexibleFMM.nlevels(f)
             il = tree.ilists[l]
-            li = plan.lists[l]
+            li, le = plan.lists[l], plan.elists[l]
             lo = first(tree.level_range[l])
             # the (target, source, offset) triples
             host = sort!([(il.tgt[q], il.src[q], fi) for fi in eachindex(sc.class) for q in pair_range(il, fi)])
-            dev = sort!([(lo + Int(li.rtgt[r]) - 1, Int(li.src[p]), Int(li.f[p])) for r in 1:length(li.rtgt) for p in li.rptr[r]:li.rptr[r+1]-1])
+            # the pairs of the targets with points and of those without (empty leaves)
+            triples(x) = [(lo + Int(x.rtgt[r]) - 1, Int(x.src[p]), Int(x.f[p])) for r in 1:length(x.rtgt) for p in x.rptr[r]:x.rptr[r+1]-1]
+            dev = sort!(vcat(triples(li), triples(le)))
             @test host == dev
+            hs = tree.has_source
+            @test all(hs[t] for (t, _, _) in triples(li)) && !any(hs[t] for (t, _, _) in triples(le))
             # the class lists: the same pairs per class (the device orders a class's targets
-            # by node, the host by Morton key; each target's pairs are consecutive in both)
+            # by node, the host by Morton key; each target's pairs are consecutive in both),
+            # a class's pairs those of its chunks in the two lists
             cl = class_lists(il, sc.class, nclass, lo)
-            pos = 1
+            byclass = [Tuple{Int,Int}[] for _ in 1:nclass]
+            for (x, chs) in ((li, plan.chunks[l]), (le, plan.echunks[l])), ch in chs, p in ch.a:ch.a+ch.npk-1
+                push!(byclass[ch.class], (Int(x.src[p]), Int(x.f[p])))
+            end
             for c in 1:nclass
-                n = length(cl[c])
-                @test sort(collect(zip(Int.(li.src[pos:pos+n-1]), Int.(li.f[pos:pos+n-1])))) == sort(collect(zip(Int.(cl[c].src), Int.(cl[c].f))))
-                pos += n
+                @test sort(byclass[c]) == sort(collect(zip(Int.(cl[c].src), Int.(cl[c].f))))
             end
             # the chunks cover each class's pairs once, with the runs of their pairs
-            for ch in plan.chunks[l]
+            for (x, chs) in ((li, plan.chunks[l]), (le, plan.echunks[l])), ch in chs
                 @test ch.npk <= ch.len && ch.r1 <= ch.r2
-                @test li.rptr[ch.r1] <= ch.a && (ch.r2 == length(li.rtgt) || li.rptr[ch.r2+1] > ch.a + ch.npk - 1)
+                @test x.rptr[ch.r1] <= ch.a && (ch.r2 == length(x.rtgt) || x.rptr[ch.r2+1] > ch.a + ch.npk - 1)
             end
-            @test sum(ch.npk for ch in plan.chunks[l]; init=0) == length(il.tgt)
+            @test sum(ch.npk for ch in plan.chunks[l]; init=0) + sum(ch.npk for ch in plan.echunks[l]; init=0) == length(il.tgt)
         end
         # the matvec from inputs in the original order equals the one from the tree's order
         τ = randn(rng, length(pts))
@@ -170,16 +189,43 @@ end
         @test mrd(u2, evaluate_at_sources(f, st)) < 1e-10
         # merged (the default for a homogeneous kernel): the pairs of all levels as one
         # list in the slot of level 3, and the same potentials
-        pm = DevicePlan(f)
-        @test pm.merged && all(isempty, pm.chunks[4:end])
-        lm = pm.lists[3]
+        pm = DevicePlan(f; block_m2l=false)
+        @test pm.merged && all(isempty, pm.chunks[4:end]) && pm.blocks === nothing
+        lm, lme = pm.lists[3], pm.elists[3]
         lo3 = first(tree.level_range[3])
         host = sort!([(tree.ilists[l].tgt[q], tree.ilists[l].src[q], fi) for l in 3:FlexibleFMM.nlevels(f) for fi in eachindex(sc.class)
                       for q in pair_range(tree.ilists[l], fi)])
-        dev = sort!([(lo3 + Int(lm.rtgt[r]) - 1, Int(lm.src[p]), Int(lm.f[p])) for r in 1:length(lm.rtgt) for p in lm.rptr[r]:lm.rptr[r+1]-1])
+        triples3(x) = [(lo3 + Int(x.rtgt[r]) - 1, Int(x.src[p]), Int(x.f[p])) for r in 1:length(x.rtgt) for p in x.rptr[r]:x.rptr[r+1]-1]
+        dev = sort!(vcat(triples3(lm), triples3(lme)))
         @test host == dev
-        @test sum(ch.npk for ch in pm.chunks[3]) == length(host)
+        @test sum(ch.npk for ch in pm.chunks[3]; init=0) + sum(ch.npk for ch in pm.echunks[3]; init=0) == length(host)
         @test mrd(device_matvec!(similar(τ), pm, (sources=pts, τ=τ)), u2) < 1e-13
+        # by parent pairs (the default for the cube method): a parent pair (P, Q) is the
+        # pairs of P's children (all targets, with points or not) and Q's children with
+        # sources at a far offset; with the lists, the host's pairs once each
+        pb = DevicePlan(f)
+        if m isa CubeKernelIndependent
+            bm = pb.blocks
+            @test bm !== nothing && !isempty(bm.chunks)
+            fidx = Dict(o => i for (i, o) in enumerate(far_offsets(Val(3))))
+            hs, cf, cell = tree.has_source, tree.child_first, tree.cell
+            blocks = Tuple{Int,Int,Int}[]
+            for r in 1:length(bm.rtgt), p in bm.rptr[r]:bm.rptr[r+1]-1, a in 0:7, b in 0:7
+                t, s = Int(bm.rtgt[r]) + a, Int(bm.src[p]) + b
+                o = cell[s] - cell[t]
+                hs[s] && is_far_offset(o) && push!(blocks, (t, s, fidx[o]))
+            end
+            @test !isempty(blocks) && length(blocks) < length(host)
+            @test host == sort!(vcat(blocks, triples3(pb.lists[3]), triples3(pb.elists[3])))
+            # a parent pair takes some children without points (on the targets' side) or sources
+            @test any(!hs[t] for (t, _, _) in blocks) && any(!hs[Int(s) + b] for s in bm.src for b in 0:7)
+            # the matvec, and the expansions with the empty leaves' locals
+            @test mrd(device_matvec!(similar(τ), pb, (sources=pts, τ=τ)), u2) < 1e-13
+            device_build_expansions!(pb, (sources=pts, τ=τ)); device_build_expansions!(pm, (sources=pts, τ=τ))
+            @test mrd(vec(pb.plocals), vec(pm.plocals)) < 1e-13
+        else
+            @test pb.blocks === nothing
+        end
     end
 end
 

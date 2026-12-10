@@ -26,9 +26,12 @@ the class operators of the cube method are replaced by their low-rank factors
 chunk instead of one, `4·n·k` flops per pair instead of `2·n²`; `tol` should sit
 below the accuracy of the order used (`1e-8` for Laplace at `p = 8`, `1e-6` for
 Stokes). `verbose` prints the build's stages (evaluator, operators, pair lists, buffers
-and uploads). `chunk` is the most pairs of one class a translation GEMM takes.
+and uploads). `chunk` is the most pairs of one class a translation GEMM takes (4096; the
+CUDA extension's 16384, `_m2l_chunk`). With `block_m2l` (the default) the translations
+between parents whose children all have points go by parent pairs where the method
+allows (`BlockM2L`: a homogeneous covariant cube method, the levels merged).
 """
-struct DevicePlan{D,E,M,V,VI,MI,MB,VO}
+struct DevicePlan{D,E,M,V,VI,MI,MB,VO,BL}
     dev::E
     nlevels::Int
     lo::Vector{Int}               # first node of each level
@@ -57,6 +60,10 @@ struct DevicePlan{D,E,M,V,VI,MI,MB,VO}
     pinv::Bool                                               # kernel-independent: pseudo-inverse stages
     lists::Vector{DeviceLevelLists{VI}}                      # per level: the class lists and their runs, on the device
     chunks::Vector{Vector{ClassChunk}}                       # per level: the pieces of the class lists the GEMMs take
+    elists::Vector{DeviceLevelLists{VI}}                     # per level: those of the targets without points (empty leaves:
+    echunks::Vector{Vector{ClassChunk}}                      # their locals serve an evaluation away from the points only)
+    blocks::BL                                               # the translations by parent pairs (`BlockM2L`; their pairs are
+                                                             # in no list), or nothing
     chunk::Int
     multipoles::M; plocals::M; locals::M                     # global, one column per node
     pM::Vector{M}; tup::Vector{M}; Mup::Vector{M}            # per level: S2M check data and pinv work
@@ -89,13 +96,20 @@ DeviceEvaluator(f::FMM, to=identity; fast::Bool=false) = DeviceEvaluator(DeviceT
 # the array mover of the points' array type (`CuArray`, `MtlArray`; `identity` for `Array`s)
 _mover(::Array) = identity
 _mover(xs::AbstractArray) = typeof(xs).name.wrapper
+# the most pairs of one class a translation GEMM of a particle plan takes by default, for a device of mover `to`
+_m2l_chunk(to) = 4096
+# the least product of a parent pair's children with points (target) and with sources (source) for its translations to
+# go by parent pairs, out of 64 in 3D (`_by_parents`; a 2D tree's 16 scaled): a parent pair's GEMM runs at about
+# twice the rate of the pairs' (Blackwell, A6000), so it pays from half its child pairs on (measured: 64, 48, 32,
+# 24, 16 alike within 6% on uniform and circle points; on clustered ones 32 is 6% faster than 64 on the Blackwell)
+const _BLOCK_FILL = 32
 
 function DevicePlan(f::FMM{D,T}, to=identity; tol::Real=0, fast::Bool=false, eltype::Type=operator_eltype(f.method),
-                    verbose::Bool=false, chunk::Integer=4096, merge_levels::Bool=true) where {D,T}
+                    verbose::Bool=false, chunk::Integer=_m2l_chunk(to), merge_levels::Bool=true, block_m2l::Bool=true) where {D,T}
     dt = DeviceTree(f.tree, to)
     return _device_plan(dt, f.method, f.ops, [to(Int32.(f.s2m_nodes[l])) for l in 1:nlevels(dt)],
                         [to(Int32.(f.leaf_nodes[l])) for l in 1:nlevels(dt)], to; cache=f.cache, tol=tol, fast=fast, eltype=eltype,
-                        verbose=verbose, chunk=chunk, merge_levels=merge_levels)
+                        verbose=verbose, chunk=chunk, merge_levels=merge_levels, block_m2l=block_m2l)
 end
 
 """
@@ -115,7 +129,8 @@ pass one cache to the plans of a time-stepping loop.
 DevicePlan(m::AbstractMethod, xs::AbstractVector{<:SVector}; kwargs...) = DevicePlan(m, (xs,); kwargs...)
 function DevicePlan(m::AbstractMethod, groups::Tuple{Vararg{AbstractVector{SVector{D,T}}}}; ppl::Integer=50, bbox,
                     cache::OperatorCache=OperatorCache(m), max_levels::Integer=30, tol::Real=0, fast::Bool=false,
-                    eltype::Type=operator_eltype(m), verbose::Bool=false) where {D,T}
+                    eltype::Type=operator_eltype(m), verbose::Bool=false, chunk::Union{Nothing,Integer}=nothing,
+                    block_m2l::Bool=true) where {D,T}
     cache.method === m || throw(ArgumentError("the cache was built for a different method"))
     D == dimension(m) || throw(ArgumentError("$(D)-dimensional points with a $(dimension(m))-dimensional method"))
     isempty(groups) && throw(ArgumentError("no groups"))
@@ -133,7 +148,8 @@ function DevicePlan(m::AbstractMethod, groups::Tuple{Vararg{AbstractVector{SVect
         leaf_nodes = [_compact(leaf_flag[r])[1] .+ Int32(first(r) - 1) for r in dt.level_range]
     end
     verbose && println("DevicePlan: tree ", round(t_tree, digits=3), " s (", L, " levels, ", nnodes(dt), " nodes)")
-    return _device_plan(dt, m, ops, s2m_nodes, leaf_nodes, to; cache=cache, tol=tol, fast=fast, eltype=eltype, verbose=verbose)
+    return _device_plan(dt, m, ops, s2m_nodes, leaf_nodes, to; cache=cache, tol=tol, fast=fast, eltype=eltype, verbose=verbose,
+                        chunk=chunk === nothing ? _m2l_chunk(to) : chunk, block_m2l=block_m2l)
 end
 
 # Device copies of the operators live in the operator cache (`cache.device`) and are
@@ -158,7 +174,8 @@ _pad_cols(n::Integer) = n <= 16 ? 16 : (s = 1 << (60 - leading_zeros(Int64(n)));
 function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, leaf_nodes::Vector, to;
                       cache::Union{Nothing,OperatorCache}=nothing, tol::Real=0, fast::Bool=false,
                       eltype::Type=operator_eltype(m), verbose::Bool=false, chunk::Integer=4096,
-                      merge_levels::Bool=true, real::Type=floattype(m.kernel), class_lists::Bool=true) where {D,T}
+                      merge_levels::Bool=true, real::Type=floattype(m.kernel), class_lists::Bool=true,
+                      block_m2l::Bool=true) where {D,T}
     t_start = time()
     m isa AbstractKernelIndependent || m isa HarmonicMethod ||
         throw(ArgumentError("the device passes are written for the kernel-independent and harmonic methods"))
@@ -293,21 +310,42 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     # the lists, the class lists and the chunks of every level, built on the device
     # from the tree's flat arrays (device_lists.jl); levels 1 and 2 have no far pairs.
     # None without `class_lists`, for a caller that translates by its own lists (the
-    # box code's parent pairs, `m2l!` of `_device_passes!`).
+    # box code's parent pairs, `m2l!` of `_device_passes!`). The pairs whose targets
+    # have no points (empty leaves: 52% of the pairs of a million points on a circle,
+    # 20% clustered) in lists of their own, which only an evaluation away from the
+    # points needs (`device_build_expansions!`; `device_matvec!` skips them). The pairs
+    # of parents whose children all have points (targets) and sources go by parent
+    # pairs where the method allows (`BlockM2L`, device_m2l.jl): a pair of parents
+    # moves eight multipoles and takes eight children's 57.6 pairs (3D) in GEMMs
+    # whose inner dimension is eight times a multipole's length.
     nclass = length(sc.reps)
     chunk = Int(chunk)
     VI = typeof(to(Int32[]))
+    m2l_d = to(R.(m2l_scale))
+    blocks = class_lists && block_m2l && merged && _block_m2l_applies(m, L, merge_levels) &&
+             _block_m2l_bytes(m, Val(D), TO) <= 1 << 29
     t_lists = @elapsed begin
         far_index_d = to(Int32.(far_index_table(Val(D))))
         class_d = to(Int32.(sc.class))
-        lists = Vector{DeviceLevelLists{VI}}(undef, L)
-        chunks = Vector{Vector{ClassChunk}}(undef, L)
+        bflag = nothing
+        bfill = max(1, _BLOCK_FILL * (1 << (2D)) ÷ 64)
+        if blocks
+            bflag = similar(dt.ghost, UInt8, 2, nnodes(dt))
+            _block_flags!(get_backend(bflag), 256)(bflag, dt.child_first, dt.ghost, dt.has_source, Val(D); ndrange=nnodes(dt))
+        end
+        bm = blocks ? BlockM2L(dt, bflag, bfill, m, ops, m2l_d, to, TO, max(1, chunk >> D); cache=cache) : nothing
+        lists = Vector{DeviceLevelLists{VI}}(undef, L); elists = similar(lists)
+        chunks = Vector{Vector{ClassChunk}}(undef, L); echunks = similar(chunks)
         for l in 1:L
             if class_lists && l >= 3 && (!merged || l == 3)        # merged: the nodes of the levels from 3 on, as one range
-                lists[l], chunks[l] = _device_level_lists(dt, dev.colleagues, lo[l], merged ? nnodes(dt) - lo[3] + 1 : nl[l],
-                                                          far_index_d, class_d, nclass, chunk, Val(D))
+                nlist = merged ? nnodes(dt) - lo[3] + 1 : nl[l]
+                lists[l], chunks[l] = _device_level_lists(dt, dev.colleagues, lo[l], nlist, far_index_d, class_d, nclass, chunk, Val(D);
+                                                          sel=1, bflag=bflag, fill=bfill)
+                elists[l], echunks[l] = _device_level_lists(dt, dev.colleagues, lo[l], nlist, far_index_d, class_d, nclass, chunk, Val(D);
+                                                            sel=2, bflag=bflag, fill=bfill)
             else
                 lists[l], chunks[l] = DeviceLevelLists(to(Int32[])), ClassChunk[]
+                elists[l], echunks[l] = DeviceLevelLists(to(Int32[])), ClassChunk[]
             end
         end
     end
@@ -325,10 +363,10 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
         end
     end
     mops = [m2m_l2l(l) for l in 1:L]
-    lens = unique([ch.len for l in 1:L for ch in chunks[l]])
+    lens = unique([ch.len for l in 1:L for ch in Iterators.flatten((chunks[l], echunks[l]))])
     isempty(lens) && push!(lens, 64)
     zranks = Dict{Tuple{Int,Int},Int}()             # per (class, chunk length): the rank over the levels
-    for l in 1:L, ch in chunks[l]
+    for l in 1:L, ch in Iterators.flatten((chunks[l], echunks[l]))
         r = isempty(rankl[l]) ? 1 : rankl[l][ch.class]
         key = (ch.class, ch.len)
         zranks[key] = max(get(zranks, key, 0), r)
@@ -340,7 +378,8 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     rdn(l) = pinv ? rank(ops[l].extra.P_down) : 1
     nq(l) = length(leaf_nodes[l])
     pc(n) = _pad_cols(max(1, n))
-    plan = DevicePlan{D,typeof(dev),typeof(to(zeros(TO, 1, 1))),typeof(to(zeros(R, 1))),VI,typeof(to(idx)),typeof(to(sgn)),typeof(offs)}(
+    plan = DevicePlan{D,typeof(dev),typeof(to(zeros(TO, 1, 1))),typeof(to(zeros(R, 1))),VI,typeof(to(idx)),typeof(to(sgn)),typeof(offs),
+                      typeof(bm)}(
         dev, L, lo, nl, Nm, pml, pll, Nl,
         s2m_nodes, leaf_nodes, dt.group_parent,
         [mops[l][1] for l in 1:L], [Float64(ops[l].m2m_scale) for l in 1:L],
@@ -348,9 +387,9 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
         pm(e -> e.P_up.Uh), pv(e -> e.P_up.invS), pm(e -> e.P_up.V),
         pm(e -> e.P_down.Uh), pv(e -> e.P_down.invS), pm(e -> e.P_down.V),
         pinv ? [Float64(ops[l].extra.pinv_scale) for l in 1:L] : ones(L),
-        M2Lc, merged, to(R.(m2l_scale)), to(R.(level_log)), mk(1, loglaw ? nnodes(dt) : 1), M2Lb,
+        M2Lc, merged, m2l_d, to(R.(level_log)), mk(1, loglaw ? nnodes(dt) : 1), M2Lb,
         Dict(key => mk(max(1, r), nb * key[2]) for (key, r) in zranks),
-        to(idx), to(inv), to(sgn), to(sgn_t), nb, offs, pinv, lists, chunks, chunk,
+        to(idx), to(inv), to(sgn), to(sgn_t), nb, offs, pinv, lists, chunks, elists, echunks, bm, chunk,
         mk(Nm, nnodes(dt)), mk(pll, nnodes(dt)), mk(Nl, nnodes(dt)),
         [mk(pml, pc(length(s2m_nodes[l]))) for l in 1:L],
         [mk(rup(l), pc(length(s2m_nodes[l]))) for l in 1:L],
@@ -433,6 +472,53 @@ end
     return _s2m_groups_device(K, Base.tail(sources), Base.tail(τ), gplo, gphi, node, c, y, acc, g + 1)
 end
 @inline _s2m_groups_device(K, ::Tuple{}, ::Tuple{}, gplo, gphi, node, c, y, acc, g::Int) = acc
+# The same by tiles, for groups whose sources and densities are arrays of one type each: a workgroup per
+# (node, block of TPT·WG check points), TPT to a work-item, the node's sources staged in local memory
+# relative to its center, WG at a time (as the evaluation by leaves, `_evaluate_leaves_kernel!`). A
+# work-item per check point reading the sources from global memory ran at half the evaluation's rate of
+# interactions (2.6 ms for 10⁶ points and 1352 check points a leaf on an RTX A6000).
+@kernel function _s2m_tiles_kernel!(pM, @Const(nodes), @Const(centers), @Const(ysoa), lvl, @Const(gplo), @Const(gphi),
+                                    sources, τ, K, nblk::Int, ::Val{D}, ::Val{nc}, ::Val{WG}, ::Val{TPT}) where {D,nc,WG,TPT}
+    b = @index(Group, Linear)
+    t = @index(Local, Linear)
+    st_t = @localmem Tuple{eltype(eltype(sources)),eltype(eltype(τ))} (WG,)       # point and density, one element
+    @inbounds begin
+        q = (b - 1) ÷ nblk + 1
+        k0 = ((b - 1) % nblk) * WG * TPT + 1
+        N = size(ysoa, 1)
+        node = Int(nodes[q])
+        c = centers[node]
+        ks = _leaf_slots(k0, t, Val(WG), Val(TPT))
+        ys = _check_points(ysoa, ks, N, lvl, Val(D))
+        accs = _leaf_zeros(_field_type(eltype(pM), Val(nc)), Val(TPT))
+        for g in 1:length(sources)
+            src = sources[g]
+            den = τ[g]
+            jlo = Int(gplo[g, node])
+            jhi = Int(gphi[g, node])
+            for j0 in jlo:WG:jhi
+                j = j0 + t - 1
+                if j <= jhi
+                    st_t[t] = (src[j] - c, den[j])
+                end
+                @synchronize()
+                m = min(WG, jhi - j0 + 1)
+                for jj in 1:m
+                    p = st_t[jj]
+                    accs = _s2m_one(accs, K, p[1], ys, p[2])
+                end
+                @synchronize()
+            end
+        end
+        for a in 1:TPT
+            ks[a] <= N && _store!(view(pM, :, q), ks[a], N, accs[a])
+        end
+    end
+end
+# the check points ks of level l (past the last, the last), one source at them onto accs, and the type of a check value
+@inline _check_points(ysoa, ks, N, l, ::Val{D}) where {D} = map(@inline(k -> _far_point(ysoa, min(k, N), l, Val(D))), ks)
+@inline _s2m_one(accs, K, x, ys, w) = map(@inline((acc, y) -> acc + source_field(K, x, y, w)), accs, ys)
+_field_type(::Type{T}, ::Val{nc}) where {T,nc} = typeof(_field_zero(T, Val(nc)))
 # columns of `src` (scaled) into the columns `cols` (global node indices) of `dst`
 @kernel function _scatter_cols!(dst, @Const(src), @Const(cols), α)
     g = @index(Global, Linear)
@@ -567,6 +653,7 @@ function _zero_gemm_outputs!(plan::DevicePlan)
     for A in values(plan.Zc)
         fill!(A, zero(eltype(A)))
     end
+    plan.blocks === nothing || _zero_gemm_outputs!(plan.blocks)
     return plan
 end
 
@@ -588,9 +675,14 @@ The upward and downward passes on the device from the device state `ds`
 """
 function device_build_expansions!(plan::DevicePlan, ds; sorted::Bool=false)
     ds = sorted ? (sources=_group_tuple(ds.sources), τ=_group_tuple(ds.τ)) : _sorted_inputs(plan, ds)
+    return _device_build_expansions!(plan, ds, true)
+end
+# from inputs in the tree's order; `empty`: the translations to the targets without
+# points too (the empty leaves' locals are needed only away from the points)
+function _device_build_expansions!(plan::DevicePlan, ds, empty::Bool)
     fill!(plan.locals, zero(eltype(plan.locals)))
     return _device_passes!(plan, (l, backend) -> _device_s2m!(plan, ds, l, backend),
-                           (l, backend) -> _device_leaf_locals!(plan, l, backend))
+                           (l, backend) -> _device_leaf_locals!(plan, l, backend); empty=empty)
 end
 # the leaf step of the upward pass from point sources: the multipoles of the
 # childless nodes of level l into plan.Mup[l]
@@ -601,8 +693,16 @@ function _device_s2m!(plan::DevicePlan{D}, ds, l::Int, backend) where {D}
     if plan.pinv
         pM = plan.pM[l]
         ysoa = dev.far.ysoa
-        _s2m_kernel!(backend, 256)(pM, plan.s2m_nodes[l], dev.centers, ysoa, l, dev.gplo, dev.gphi,
-                                   ds.sources, ds.τ, K, Val(D), Val(ncomp(K, Val(D))); ndrange=nq * size(ysoa, 1))
+        nc = ncomp(K, Val(D))
+        if _homogeneous_groups(ds.sources, ds.τ)
+            nblk = cld(size(ysoa, 1), _LEAF_WG * _LEAF_TPT)
+            _s2m_tiles_kernel!(backend, _LEAF_WG)(pM, plan.s2m_nodes[l], dev.centers, ysoa, l, dev.gplo, dev.gphi, ds.sources,
+                                                  ds.τ, K, nblk, Val(D), Val(nc), Val(_LEAF_WG), Val(_LEAF_TPT);
+                                                  ndrange=_LEAF_WG * nblk * nq)
+        else
+            _s2m_kernel!(backend, 256)(pM, plan.s2m_nodes[l], dev.centers, ysoa, l, dev.gplo, dev.gphi,
+                                       ds.sources, ds.τ, K, Val(D), Val(nc); ndrange=nq * size(ysoa, 1))
+        end
         _pinv_apply!(plan.Mup[l], plan.Uh_up[l], plan.invS_up[l], plan.V_up[l], pM, plan.tup[l], plan.pinv_scale[l])
     else
         _s2m_harmonic_kernel!(backend, 256)(plan.Mup[l], plan.s2m_nodes[l], dev.centers, dev.level, dev.far, dev.gplo, dev.gphi,
@@ -630,9 +730,10 @@ end
 # `sync`: wait for the device after each pass; the stream orders the passes without,
 # and a backend that captures the launches to replay them (CUDA's graphs) must not wait.
 # `m2l!(backend)`: the translations of all levels in place of the plan's own merged
-# ones (the box code's by parent pairs, `BlockM2L`).
+# ones (the box code's by parent pairs, `BlockM2L`). `empty`: also the plan's
+# translations to targets without points (`elists`).
 function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!::LL; sync::Bool=true,
-                         m2l!::M2=nothing) where {D,LM,LL,M2}
+                         m2l!::M2=nothing, empty::Bool=true) where {D,LM,LL,M2}
     backend = get_backend(plan.multipoles)
     nch = 1 << D
     L = plan.nlevels
@@ -664,7 +765,7 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
     # (one list, where the levels share their operators); L2L then adds each level's
     # finished partial locals to its children's.
     if plan.merged
-        m2l! === nothing ? _device_m2l!(plan, 3, backend) : m2l!(backend)
+        m2l! === nothing ? _device_m2l!(plan, 3, backend, empty) : m2l!(backend)
     end
     for l in 3:L
         if l > 3
@@ -674,7 +775,7 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
             _device_l2l!(plan, l, G, ng, backend)
             _add_children!(backend, 256)(Pl, plan.Y[l], pll, nch, plan.lo[l] - 1, eltype(Pl)(plan.l2l_scale[l-1]); ndrange=nch * pll * ng)
         end
-        plan.merged || _device_m2l!(plan, l, backend)
+        plan.merged || _device_m2l!(plan, l, backend, empty)
         # the densities of the level's real leaves only (the propagation runs on the partials)
         nq = length(plan.leaf_nodes[l])
         if nq > 0
@@ -688,11 +789,15 @@ end
 # the dense translations of the list in the slot of level l (all levels' if merged):
 # per chunk of a class, the signed-permutation gather, one GEMM (two with low-rank
 # factors) and the target-owned scatter into the partial locals
-function _device_m2l!(plan::DevicePlan, l::Int, backend)
+function _device_m2l!(plan::DevicePlan, l::Int, backend, empty::Bool=true)
+    plan.blocks === nothing || _block_m2l!(plan.blocks, plan, backend)      # (merged: l is 3)
+    _device_m2l!(plan, l, plan.lists[l], plan.chunks[l], backend)
+    empty && _device_m2l!(plan, l, plan.elists[l], plan.echunks[l], backend)
+    return plan
+end
+function _device_m2l!(plan::DevicePlan, l::Int, li::DeviceLevelLists, chunks::Vector{ClassChunk}, backend)
     Mp, Pl = plan.multipoles, plan.plocals
-    Ns = plan.nm ÷ plan.nb
-    li = plan.lists[l]
-    for ch in plan.chunks[l]
+    for ch in chunks
         Gc, Yc = plan.Gc[ch.len], plan.Yc[ch.len]
         _class_gather!(backend, 256)(Gc, Mp, li.src, li.f, Int32(ch.a), Int32(ch.npk), plan.idx, plan.sgn, plan.mlog, Val(plan.nb);
                                      ndrange=length(Gc))
@@ -725,32 +830,101 @@ _device_l2l!(plan::DevicePlan, l::Int, G, ng::Int, backend) = (_gemm!(plan.Y[l],
 end
 
 """
-    device_matvec!(out, plan::DevicePlan, ds; output=Potential(), sorted=false)
+    device_matvec!(out, plan::DevicePlan, ds; output=Potential(), sorted=false, empty_leaves=false)
 
 Expansions on the device and the self evaluation at the sources, `out` in the
-original order.
+original order. The translations to the leaves without points, whose locals only an
+evaluation away from the points reads, are skipped (half the pairs of points on a
+curve), and those locals hold a NaN. With `empty_leaves=true` the matvec computes
+them too, so that `plan.locals` serve `evaluate!` at other targets afterwards, as
+after `device_build_expansions!`.
 """
-function device_matvec!(out::AbstractVector, plan::DevicePlan, ds; output=Potential(), sorted::Bool=false)
+function device_matvec!(out::AbstractVector, plan::DevicePlan, ds; output=Potential(), sorted::Bool=false,
+                        empty_leaves::Bool=false)
     ngroups(plan.dev) == 1 || throw(ArgumentError("several groups: pass one output vector per group (a tuple)"))
-    return device_matvec!((out,), plan, ds; outputs=(output,), sorted=sorted)[1]
+    return device_matvec!((out,), plan, ds; outputs=(output,), sorted=sorted, empty_leaves=empty_leaves)[1]
 end
 """
-    device_matvec!(outs::Tuple, plan, ds; outputs=(Potential(), …), sorted=false)
+    device_matvec!(outs::Tuple, plan, ds; outputs=(Potential(), …), sorted=false, empty_leaves=false)
 
 With groups: `ds = (sources=(xs₁, …), τ=(τ₁, …))` (a group with `nothing` densities
 is targets only), one output array per group (`nothing` for a group whose output
 is not wanted), one output type per group.
 """
-function device_matvec!(outs::Tuple, plan::DevicePlan, ds; outputs::Tuple=ntuple(_ -> Potential(), length(outs)), sorted::Bool=false)
+function device_matvec!(outs::Tuple, plan::DevicePlan, ds; outputs::Tuple=ntuple(_ -> Potential(), length(outs)), sorted::Bool=false,
+                        empty_leaves::Bool=false)
     G = ngroups(plan.dev)
     length(outs) == G == length(outputs) || throw(DimensionMismatch("expected $G outputs"))
     ds = sorted ? (sources=_group_tuple(ds.sources), τ=_group_tuple(ds.τ)) : _sorted_inputs(plan, ds)
-    device_build_expansions!(plan, ds; sorted=true)
+    _device_build_expansions!(plan, ds, empty_leaves)
     dsl = (locals=plan.locals, sources=ds.sources, τ=ds.τ)
+    leaves = _eval_leaves(plan)
+    !empty_leaves && any(!isempty, plan.echunks) && _mark_empty!(get_backend(plan.locals), 256)(plan.locals, leaves, plan.dev.gplo, plan.dev.gphi;
+                                                                             ndrange=length(leaves))
     for g in 1:G
-        outs[g] === nothing || evaluate_at_sources!(outs[g], plan.dev, dsl, g; output=outputs[g])
+        outs[g] === nothing || _evaluate_leaves!(outs[g], plan.dev, _eval_items(plan, g), dsl, g; output=outputs[g])
     end
+    synchronize(get_backend(plan.multipoles))
     return outs
+end
+# The locals of the leaves without points after a matvec, which skipped their translations:
+# a NaN in each, so that an evaluation away from the points from them shows it
+@kernel function _mark_empty!(locals, @Const(leaves), @Const(gplo), @Const(gphi))
+    k = @index(Global, Linear)
+    @inbounds begin
+        i = Int(leaves[k])
+        empty = true
+        for g in 1:size(gplo, 1)
+            empty &= gphi[g, i] < gplo[g, i]
+        end
+        empty && (locals[1, i] = eltype(locals)(NaN))
+    end
+end
+# the plan's real leaves of all levels, for the evaluation by leaves (kept with the plan's buffers)
+_eval_leaves(plan::DevicePlan) = get!(() -> reduce(vcat, plan.leaf_nodes), plan.scratch, :eval_leaves)
+# The work items of the self evaluation of group g (kept with the plan's buffers): the passes of
+# WG·TPT targets of the leaves with targets of the group, as (leaf, first target), the heaviest first
+# (by the points of the leaf's colleagues). A workgroup a leaf left the leaves beside refined
+# regions, whose colleagues hold many leaves' points, to run alone at the end: the heaviest
+# 6.8 times the mean leaf's work for 10⁶ points on a circle at ppl 800, 13 times clustered, their
+# passes 3.3 and 3.0 times the mean pass's.
+function _eval_items(plan::DevicePlan, g::Int)
+    return get!(plan.scratch, (:eval_items, g)) do
+        dev = plan.dev
+        leaves = _eval_leaves(plan)
+        n = length(leaves)
+        cost, nt, q1 = similar(leaves, n), similar(leaves, n), similar(leaves, n)
+        n > 0 && _leaf_costs!(get_backend(leaves), 256)(cost, nt, q1, leaves, dev.colleagues, dev.gplo, dev.gphi, Int32(g);
+                                                        ndrange=n)
+        c, t, f, lv = Array(cost), Array(nt), Array(q1), Array(leaves)
+        P = _LEAF_WG * _LEAF_TPT
+        order = sortperm(c; rev=true)
+        ileaf = Int32[]; iq0 = Int32[]
+        for k in order, q0 in f[k]:P:f[k]+t[k]-1
+            push!(ileaf, lv[k]); push!(iq0, q0)
+        end
+        di, dq = similar(leaves, length(ileaf)), similar(leaves, length(iq0))
+        copyto!(di, ileaf); copyto!(dq, iq0)
+        (di, dq)
+    end
+end
+# per leaf: the points of its colleagues over the groups, its targets in group g and the first of them
+@kernel function _leaf_costs!(cost, nt, q1, @Const(leaves), @Const(colleagues), @Const(gplo), @Const(gphi), g::Int32)
+    k = @index(Global, Linear)
+    @inbounds begin
+        i = Int(leaves[k])
+        c = Int32(0)
+        for a in 1:size(colleagues, 1)
+            node = Int(colleagues[a, i])
+            node == 0 && continue
+            for h in 1:size(gplo, 1)
+                c += max(Int32(0), Int32(gphi[h, node]) - Int32(gplo[h, node]) + Int32(1))
+            end
+        end
+        cost[k] = c
+        nt[k] = max(Int32(0), Int32(gphi[g, i]) - Int32(gplo[g, i]) + Int32(1))
+        q1[k] = Int32(gplo[g, i])
+    end
 end
 # the sources and densities gathered into the tree's order by `perm`, into buffers
 # the plan keeps per element type (`sorted=true` on the entry points takes inputs
