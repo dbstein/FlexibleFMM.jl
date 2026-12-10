@@ -357,116 +357,204 @@ function _batched_mul!(Y::AbstractArray{<:Any,3}, A::AbstractArray{<:Any,3}, X::
     return Y
 end
 
+# The near field's kernels run a workgroup per column, its work-items striding down the
+# column's rows, so that no work-item divides: the GPUs have no integer division, and a
+# 64-bit one is a long sequence (the tuple index of a 3-D range, which divides to split
+# the work-item's number, made the colleagues' gather up to 5 times slower on Metal). A
+# workgroup's number is split in Int32, bounded as it is by the columns of a chunk; the
+# addresses are Int64.
+
 # X[j, c, k] = F[j, src[k, a+c−1]]: the densities of the sources of entry a+c−1, by
-# slot k; zero for a missing source and for the padding columns c > n
+# slot k; zero for a missing source and for the padding columns c > n. A workgroup per
+# column (c, k) of X.
 @kernel function _stack_gather!(X, @Const(F), @Const(src), a::Int32, n::Int32)
-    j, c, k = @index(Global, NTuple)
+    g = @index(Group, Linear) % Int32 - Int32(1)          # c − 1 + (k − 1)·len
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
     @inbounds begin
-        v = zero(eltype(X))
-        if c <= n
-            s = src[k, a+c-1]
-            if s != 0
-                v = F[j, s]
-            end
+        nq = size(X, 1)
+        len = size(X, 2) % Int32
+        c = g % len + Int32(1)
+        k = g ÷ len + Int32(1)
+        s = c <= n ? Int(src[k, a+c-Int32(1)]) : 0
+        o = Int(g) * nq
+        j = l
+        while j <= nq
+            X[o+j] = s != 0 ? F[j, s] : zero(eltype(X))
+            j += gs
         end
-        X[j, c, k] = v
     end
 end
 # X[i, c, j] = sgn[i, perm[p]]·F[nodes[i, perm[p]], src[j, p]] for the pair p = a+c−1: the
 # densities of the refined colleague's children, in the order and through the signed
-# permutation of the pair; zero for the padding columns c > n
+# permutation of the pair; zero for the padding columns c > n. A workgroup per column
+# (c, j) of X.
 @kernel function _pair_gather!(X, @Const(F), @Const(src), @Const(perm), @Const(nodes), @Const(sgn), a::Int32, n::Int32)
-    i, c, j = @index(Global, NTuple)
+    g = @index(Group, Linear) % Int32 - Int32(1)          # c − 1 + (j − 1)·len
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
     @inbounds begin
-        v = zero(eltype(X))
+        nq = size(X, 1)
+        len = size(X, 2) % Int32
+        c = g % len + Int32(1)
+        j = g ÷ len + Int32(1)
+        o = Int(g) * nq
+        i = l
         if c <= n
-            p = Int(a) + c - 1
-            v = sgn[i, perm[p]] * F[nodes[i, perm[p]], src[j, p]]
+            p = Int(a) + Int(c) - 1
+            h = Int(perm[p])
+            s = Int(src[j, p])
+            while i <= nq
+                X[o+i] = sgn[i, h] * F[nodes[i, h], s]
+                i += gs
+            end
+        else
+            while i <= nq
+                X[o+i] = zero(eltype(X))
+                i += gs
+            end
         end
-        X[i, c, j] = v
     end
 end
 # u[i, t] += α[t]·Σ_p s·Σ_j (Y[k, p−pa+1, j] + β[t]·Y[nq+a, p−pa+1, j]), k = invnodes[i, perm[p]] of
 # component a and s = invsgn[i, perm[p]], over the children j and the pairs p of the leaf
-# t = tgt[ta+c−1], which are first[ta+c−1]:first[ta+c]−1. A work-item owns its entry of u.
+# t = tgt[ta+c−1], which are first[ta+c−1]:first[ta+c]−1. A work-item owns its entries of u.
 # `nn`: the rows of a leaf per component; `co`: they are coefficients, and the β term
-# falls on the first of each component alone.
+# falls on the first of each component alone. A workgroup per leaf t, its work-items along
+# each component's rows in turn.
 @kernel function _pair_scatter!(u, @Const(Y), @Const(tgt), @Const(first), @Const(perm), @Const(invnodes), @Const(invsgn),
                                 @Const(α), @Const(β), ta::Int32, pa::Int32, nn::Int32, co::Bool)
-    i, c0 = @index(Global, NTuple)
+    c0 = @index(Group, Linear)
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
     @inbounds begin
         nq = size(u, 1)
+        nc = (nq % Int32) ÷ nn                            # the components
         c = Int(ta) + c0 - 1
         t = Int(tgt[c])
-        b = co && (i - 1) % nn != 0 ? zero(eltype(β)) : β[t]
-        acc = zero(eltype(u))
-        p = Int(first[c])
-        while p < first[c+1]
-            col = p - Int(pa) + 1
-            k = Int(invnodes[i, perm[p]])
-            r = nq + (k - 1) ÷ nn + 1
-            y = zero(eltype(u))
-            for j in axes(Y, 3)
-                y += Y[k, col, j] + b * Y[r, col, j]
+        αt = α[t]
+        βt = β[t]
+        p0 = Int(first[c])
+        p1 = Int(first[c+1]) - 1
+        for m in 1:Int(nc)
+            o = (m - 1) * Int(nn)
+            jj = l
+            while jj <= nn
+                i = o + jj
+                b = co && jj != 1 ? zero(βt) : βt
+                acc = zero(eltype(u))
+                for p in p0:p1
+                    col = p - Int(pa) + 1
+                    k = Int(invnodes[i, perm[p]])
+                    r = nc == 1 ? nq + 1 : nq + Int(((k - 1) % Int32) ÷ nn) + 1
+                    y = zero(eltype(u))
+                    for j in axes(Y, 3)
+                        y += Y[k, col, j] + b * Y[r, col, j]
+                    end
+                    acc += invsgn[i, perm[p]] * y
+                end
+                u[i, t] += αt * acc
+                jj += gs
             end
-            acc += invsgn[i, perm[p]] * y
-            p += 1
         end
-        u[i, t] += α[t] * acc
     end
 end
 # u[i, t] += α[t]·Σ_k (Y[i, c, k] + β[t]·Y[nq+a, c, k]) for the leaf t = a+c−1 of column c and
-# the component a of row i, over the slots k. `nn`, `co`: as `_pair_scatter!`.
+# the component a of row i, over the slots k. `nn`, `co`: as `_pair_scatter!`. A workgroup per
+# column c, its work-items along each component's rows in turn.
 @kernel function _near_scatter_range!(u, @Const(Y), @Const(α), @Const(β), a::Int32, nn::Int32, co::Bool)
-    i, c = @index(Global, NTuple)
+    c = @index(Group, Linear)
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
     @inbounds begin
         nq = size(u, 1)
         t = Int(a) + c - 1
-        r = nq + (i - 1) ÷ nn + 1
-        b = co && (i - 1) % nn != 0 ? zero(eltype(β)) : β[t]
-        y = zero(eltype(u))
-        for k in axes(Y, 3)
-            y += Y[i, c, k] + b * Y[r, c, k]
+        αt = α[t]
+        βt = β[t]
+        for m in 1:Int((nq % Int32) ÷ nn)                 # the components
+            r = nq + m
+            o = (m - 1) * Int(nn)
+            j = l
+            while j <= nn
+                i = o + j
+                b = co && j != 1 ? zero(βt) : βt
+                y = zero(eltype(u))
+                for k in axes(Y, 3)
+                    y += Y[i, c, k] + b * Y[r, c, k]
+                end
+                u[i, t] += αt * y
+                j += gs
+            end
         end
-        u[i, t] += α[t] * y
     end
 end
 # X[i, c] = sgn[i, perm[p]]·F[nodes[i, perm[p]], src[p]] for the reversed pair p = a+c−1: the leaf's
-# density through the pair's signed permutation; zero for the padding columns c > n
+# density through the pair's signed permutation; zero for the padding columns c > n. A workgroup
+# per column c of X.
 @kernel function _coarse_gather!(X, @Const(F), @Const(src), @Const(perm), @Const(nodes), @Const(sgn), a::Int32, n::Int32)
-    i, c = @index(Global, NTuple)
+    c = @index(Group, Linear)
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
     @inbounds begin
-        v = zero(eltype(X))
+        nq = size(X, 1)
+        o = (c - 1) * nq
+        i = l
         if c <= n
             p = Int(a) + c - 1
-            v = sgn[i, perm[p]] * F[nodes[i, perm[p]], src[p]]
+            h = Int(perm[p])
+            s = Int(src[p])
+            while i <= nq
+                X[o+i] = sgn[i, h] * F[nodes[i, h], s]
+                i += gs
+            end
+        else
+            while i <= nq
+                X[o+i] = zero(eltype(X))
+                i += gs
+            end
         end
-        X[i, c] = v
     end
 end
 # u[i, t] += α[t]·Σ_p s·(Y[o+k, p−pa+1] + β[t]·Y[o+nq+a, p−pa+1]) for the leaf t = tgt[b, r], child b of the
 # refined colleague of run r = ra+r0−1, over the run's pairs p: o = (block[b, p] − 1)·(nq + ncomp) the block of
 # the stack that reaches child b, k = invnodes[i, perm[p]] of component a and s = invsgn[i, perm[p]]. A
-# work-item owns its entry of u. `nn`, `co`: as `_pair_scatter!`.
+# work-item owns its entries of u. `nn`, `co`: as `_pair_scatter!`. A workgroup per leaf (b, r0), its
+# work-items along each component's rows in turn.
 @kernel function _coarse_scatter!(u, @Const(Y), @Const(tgt), @Const(first), @Const(block), @Const(perm), @Const(invnodes),
                                   @Const(invsgn), @Const(α), @Const(β), ra::Int32, pa::Int32, nn::Int32, co::Bool)
-    i, b, r0 = @index(Global, NTuple)
+    g = @index(Group, Linear) % Int32 - Int32(1)          # b − 1 + (r0 − 1)·2^D
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
     @inbounds begin
         nq = size(u, 1)
-        rb = size(Y, 1) ÷ size(tgt, 1)
-        r = Int(ra) + r0 - 1
+        nc = (nq % Int32) ÷ nn                            # the components
+        nb = size(tgt, 1) % Int32
+        rb = Int((size(Y, 1) % Int32) ÷ nb)
+        b = Int(g % nb) + 1
+        r = Int(ra) + Int(g ÷ nb)
         t = Int(tgt[b, r])
-        bt = co && (i - 1) % nn != 0 ? zero(eltype(β)) : β[t]
-        acc = zero(eltype(u))
-        p = Int(first[r])
-        while p < first[r+1]
-            col = p - Int(pa) + 1
-            o = (Int(block[b, p]) - 1) * rb
-            k = Int(invnodes[i, perm[p]])
-            acc += invsgn[i, perm[p]] * (Y[o+k, col] + bt * Y[o+nq+(k-1)÷nn+1, col])
-            p += 1
+        αt = α[t]
+        βt = β[t]
+        p0 = Int(first[r])
+        p1 = Int(first[r+1]) - 1
+        for m in 1:Int(nc)
+            o0 = (m - 1) * Int(nn)
+            jj = l
+            while jj <= nn
+                i = o0 + jj
+                bt = co && jj != 1 ? zero(βt) : βt
+                acc = zero(eltype(u))
+                for p in p0:p1
+                    col = p - Int(pa) + 1
+                    o = (Int(block[b, p]) - 1) * rb
+                    k = Int(invnodes[i, perm[p]])
+                    w = nc == 1 ? nq + 1 : nq + Int(((k - 1) % Int32) ÷ nn) + 1
+                    acc += invsgn[i, perm[p]] * (Y[o+k, col] + bt * Y[o+w, col])
+                end
+                u[i, t] += αt * acc
+                jj += gs
+            end
         end
-        u[i, t] += α[t] * acc
     end
 end
 
@@ -508,23 +596,20 @@ function _device_volume_far!(u, dbc::DeviceBoxCode, backend)
     end
     return u
 end
-# the workgroups of the near field's kernels, over (a leaf's values, columns[, slices]): a
-# leaf's values first (a group of 256 along them alone would leave the most idle at q^D < 256)
-_near_groups(nq::Int) = (m = min(nq, 256); (m, max(1, 256 ÷ m)))
-
 function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
     nq = dbc.nq
     nn = Int32(nq ÷ dbc.ncomp)
     ch = dbc.near_chunk
     ncol = size(dbc.same_src, 1)
-    wg = _near_groups(nq)
+    gv = min(nq, 256)                            # the work-items of a workgroup: along a column of X
+    gu = min(Int(nn), 256)                       # along a component's rows of u
     for a in 1:ch:dbc.nleaves
         n = min(ch, dbc.nleaves - a + 1)
         len = _near_len(ch, dbc.nleaves - a + 1)
         X, Y = dbc.X[(ncol, len)], dbc.Y[(ncol, len)]
-        _stack_gather!(backend, (wg..., 1))(X, dbc.F, dbc.same_src, Int32(a), Int32(n); ndrange=size(X))
+        _stack_gather!(backend, gv)(X, dbc.F, dbc.same_src, Int32(a), Int32(n); ndrange=gv * size(X, 2) * size(X, 3))
         _batched_mul!(Y, dbc.same, X)
-        _near_scatter_range!(backend, wg)(u, Y, dbc.α, dbc.β, Int32(a), nn, dbc.co; ndrange=(nq, n))
+        _near_scatter_range!(backend, gu)(u, Y, dbc.α, dbc.β, Int32(a), nn, dbc.co; ndrange=gu * n)
     end
     pch = max(ch, ncol)
     for cl in eachindex(dbc.fine)
@@ -532,10 +617,11 @@ function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
         for (k, (ta, ntg, pa, np)) in enumerate(chunks)
             len = _fine_len(pch, chunks, k)
             X, Y = dbc.X[(size(src, 1), len)], dbc.Y[(size(src, 1), len)]
-            _pair_gather!(backend, (wg..., 1))(X, dbc.F, src, perm, dbc.nodes, dbc.sgn, Int32(pa), Int32(np); ndrange=size(X))
+            _pair_gather!(backend, gv)(X, dbc.F, src, perm, dbc.nodes, dbc.sgn, Int32(pa), Int32(np);
+                                       ndrange=gv * size(X, 2) * size(X, 3))
             _batched_mul!(Y, dbc.fine[cl], X)
-            _pair_scatter!(backend, wg)(u, Y, dbc.fine_tgt[cl], dbc.fine_first[cl], perm, dbc.invnodes, dbc.invsgn, dbc.α,
-                                        dbc.β, Int32(ta), Int32(pa), nn, dbc.co; ndrange=(nq, ntg))
+            _pair_scatter!(backend, gu)(u, Y, dbc.fine_tgt[cl], dbc.fine_first[cl], perm, dbc.invnodes, dbc.invsgn, dbc.α,
+                                        dbc.β, Int32(ta), Int32(pa), nn, dbc.co; ndrange=gu * ntg)
         end
     end
     for cl in eachindex(dbc.coarse)
@@ -543,11 +629,11 @@ function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
         for (k, (ra, nr, pa, np)) in enumerate(chunks)
             len = _fine_len(pch, chunks, k)
             X, Y = dbc.Xc[len], dbc.Yc[len]
-            _coarse_gather!(backend, wg)(X, dbc.F, src, perm, dbc.nodes, dbc.sgn, Int32(pa), Int32(np); ndrange=size(X))
+            _coarse_gather!(backend, gv)(X, dbc.F, src, perm, dbc.nodes, dbc.sgn, Int32(pa), Int32(np); ndrange=gv * size(X, 2))
             _gemm!(Y, dbc.coarse[cl], X)
-            _coarse_scatter!(backend, (wg[1], 1, wg[2]))(u, Y, dbc.coarse_tgt[cl], dbc.coarse_first[cl], dbc.coarse_block[cl], perm,
-                                                        dbc.invnodes, dbc.invsgn, dbc.α, dbc.β, Int32(ra), Int32(pa), nn, dbc.co;
-                                                        ndrange=(nq, size(dbc.coarse_tgt[cl], 1), nr))
+            _coarse_scatter!(backend, gu)(u, Y, dbc.coarse_tgt[cl], dbc.coarse_first[cl], dbc.coarse_block[cl], perm,
+                                          dbc.invnodes, dbc.invsgn, dbc.α, dbc.β, Int32(ra), Int32(pa), nn, dbc.co;
+                                          ndrange=gu * size(dbc.coarse_tgt[cl], 1) * nr)
         end
     end
     return u

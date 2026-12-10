@@ -6,7 +6,7 @@
 # array types are not dependencies of the package. The same body runs on every
 # backend; on the CPU backend it reproduces the threaded evaluation to rounding.
 
-using KernelAbstractions: @kernel, @index, @Const, get_backend, synchronize
+using KernelAbstractions: @kernel, @index, @Const, @groupsize, get_backend, synchronize
 
 """
     DeviceEvaluator(fmm, to=identity; fast=false)

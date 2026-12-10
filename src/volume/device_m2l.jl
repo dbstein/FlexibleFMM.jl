@@ -187,33 +187,58 @@ function BlockM2L(tree::Tree{D}, m, ops::Vector, m2l_scale::Vector{Float64}, to,
 end
 
 # Gc[r, c] = sgn[r, f]·M[(src[p] − 1)·n + idx[r, f]], the pair p = a+c−1 of offset f = fs[p]: the source parent's
-# children through Π_gᵀ (M's columns of consecutive nodes as one vector, n = size(M, 1)); zero for padding columns
+# children through Π_gᵀ (M's columns of consecutive nodes as one vector, n = size(M, 1)); zero for padding columns.
+# A workgroup per column c, its work-items along the rows r (as the near field's kernels, without division).
 @kernel function _block_gather!(Gc, @Const(M), @Const(src), @Const(fs), a::Int32, npk::Int32, @Const(idx), @Const(sgn))
-    r, c = @index(Global, NTuple)
+    c = @index(Group, Linear)
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
     @inbounds begin
-        v = zero(eltype(Gc))
+        nb = size(Gc, 1)
+        o = (c - 1) * nb
+        r = l
         if c <= npk
             p = Int(a) + c - 1
             f = Int(fs[p])
-            v = sgn[r, f] * M[(Int(src[p]) - 1) * size(M, 1) + Int(idx[r, f])]
+            m0 = (Int(src[p]) - 1) * size(M, 1)
+            while r <= nb
+                Gc[o+r] = sgn[r, f] * M[m0+Int(idx[r, f])]
+                r += gs
+            end
+        else
+            while r <= nb
+                Gc[o+r] = zero(eltype(Gc))
+                r += gs
+            end
         end
-        Gc[r, c] = v
     end
 end
 # Pl[(rtgt[u] − 1)·n + e] += rscale[u]·Σ_p sgn[i, f]·Yc[i, p − a + 1], i = inv[e, f], over the pairs p of run u = r1+t−1
-# within the chunk a:a+npk−1: Π_g of the products, into the target parent's children. A work-item owns its entry.
+# within the chunk a:a+npk−1: Π_g of the products, into the target parent's children. A work-item owns its entries;
+# a workgroup per run, its work-items along the entries e.
 @kernel function _block_scatter!(Pl, @Const(Yc), @Const(rtgt), @Const(rptr), @Const(rscale), @Const(fs), a::Int32, npk::Int32,
                                  r1::Int32, @Const(inv), @Const(sgn))
-    e, t = @index(Global, NTuple)
+    t = @index(Group, Linear)
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
     @inbounds begin
+        nb = size(inv, 1)
         u = Int(r1) + t - 1
-        acc = zero(eltype(Pl))
-        for p in max(Int(rptr[u]), Int(a)):min(Int(rptr[u+1]) - 1, Int(a) + Int(npk) - 1)
-            f = Int(fs[p])
-            i = Int(inv[e, f])
-            acc += sgn[i, f] * Yc[i, p-Int(a)+1]
+        q0 = max(Int(rptr[u]), Int(a))
+        q1 = min(Int(rptr[u+1]) - 1, Int(a) + Int(npk) - 1)
+        o = (Int(rtgt[u]) - 1) * size(Pl, 1)
+        su = rscale[u]
+        e = l
+        while e <= nb
+            acc = zero(eltype(Pl))
+            for p in q0:q1
+                f = Int(fs[p])
+                i = Int(inv[e, f])
+                acc += sgn[i, f] * Yc[i, p-Int(a)+1]
+            end
+            Pl[o+e] += su * acc
+            e += gs
         end
-        Pl[(Int(rtgt[u]) - 1) * size(Pl, 1) + e] += rscale[u] * acc
     end
 end
 
@@ -221,13 +246,13 @@ end
 function _block_m2l!(bm::BlockM2L, plan::DevicePlan, backend)
     Mp, Pl = plan.multipoles, plan.plocals
     nb = size(bm.idx, 1)
-    wg = (min(nb, 256), max(1, 256 ÷ min(nb, 256)))
+    gb = min(nb, 256)
     for ch in bm.chunks
         Gc, Yc = bm.Gc[ch.len], bm.Yc[ch.len]
-        _block_gather!(backend, wg)(Gc, Mp, bm.src, bm.f, Int32(ch.a), Int32(ch.npk), bm.idx, bm.sgn; ndrange=size(Gc))
+        _block_gather!(backend, gb)(Gc, Mp, bm.src, bm.f, Int32(ch.a), Int32(ch.npk), bm.idx, bm.sgn; ndrange=gb * size(Gc, 2))
         _gemm!(Yc, bm.B[ch.class], Gc)
-        _block_scatter!(backend, wg)(Pl, Yc, bm.rtgt, bm.rptr, bm.rscale, bm.f, Int32(ch.a), Int32(ch.npk), Int32(ch.r1),
-                                     bm.inv, bm.sgn; ndrange=(nb, ch.r2 - ch.r1 + 1))
+        _block_scatter!(backend, gb)(Pl, Yc, bm.rtgt, bm.rptr, bm.rscale, bm.f, Int32(ch.a), Int32(ch.npk), Int32(ch.r1),
+                                     bm.inv, bm.sgn; ndrange=gb * (ch.r2 - ch.r1 + 1))
     end
     return plan
 end
