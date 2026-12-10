@@ -574,13 +574,15 @@ end
 
 function _device_volume_densities!(dbc::DeviceBoxCode, fv, backend)
     nq = dbc.nq
-    _scatter_cols!(backend, 256)(dbc.F, fv, dbc.leaves, one(eltype(dbc.F)); ndrange=nq * dbc.nleaves)
+    tl, gs, nr = _column_tiles(nq, dbc.nleaves)
+    _scatter_cols!(backend, gs)(dbc.F, fv, dbc.leaves, one(eltype(dbc.F)), tl; ndrange=nr)
     return dbc
 end
 # the leaf step of the plan's upward pass
 function _device_volume_s2m!(dbc::DeviceBoxCode, l::Int, backend)
     plan = dbc.plan
-    _gather_cols!(backend, 256)(dbc.Fs[l], dbc.F, plan.s2m_nodes[l]; ndrange=dbc.nq * length(plan.s2m_nodes[l]))
+    tl, gs, nr = _column_tiles(dbc.nq, length(plan.s2m_nodes[l]))
+    _gather_cols!(backend, gs)(dbc.Fs[l], dbc.F, plan.s2m_nodes[l], tl; ndrange=nr)
     _gemm_reads_output(plan.Mup[l]) && fill!(plan.Mup[l], zero(eltype(plan.Mup[l])))
     _gemm!(plan.Mup[l], dbc.S2M[l], dbc.Fs[l])
     return plan
