@@ -519,27 +519,72 @@ end
 @inline _check_points(ysoa, ks, N, l, ::Val{D}) where {D} = map(@inline(k -> _far_point(ysoa, min(k, N), l, Val(D))), ks)
 @inline _s2m_one(accs, K, x, ys, w) = map(@inline((acc, y) -> acc + source_field(K, x, y, w)), accs, ys)
 _field_type(::Type{T}, ::Val{nc}) where {T,nc} = typeof(_field_zero(T, Val(nc)))
+# The kernels that move columns run over tiles of columns (`ColumnTiles`), so that no
+# work-item divides at 64 bits and each moves several entries: the GPUs have no integer
+# division, and a 64-bit one is a long sequence; and a work-item that moves a single entry
+# caps a gather near 100 GB/s on Metal whatever its index arithmetic, where one that moves
+# about 8 reaches 300-345 (a gather of columns of 24 to 256 rows, the M3 Max). A workgroup
+# holds `cpg` columns side by side, `rs` work-items along each, which stride down its rows;
+# a work-item takes `K` columns, `cpg` apart. Its local number is split in Int32 (at most
+# 256); the column numbers and addresses are Int64. A work-item of the class scatter, whose
+# entry is a sum over its run's pairs, takes one column: there more columns per work-item
+# measured slower (81 ms with the entry's own work-item, 57 with one column, 150 with 8;
+# the class gathers 238, 133 and 56; the M2L of Laplace3D, CubeKernelIndependent p = 8, 10⁶
+# points, the M3 Max).
+struct ColumnTiles
+    rs::Int32                                   # work-items along a column
+    cpg::Int32                                  # columns side by side in a workgroup
+    K::Int32                                    # columns per work-item
+    ncol::Int                                   # the columns
+end
+# the tiles of `ncol` columns of `n` rows, about `per` entries per work-item, the
+# workgroup's size and the range of the launch
+function _column_tiles(n::Int, ncol::Int, per::Int=8)
+    passes = cld(max(n, 1), 256)                # rows of a column per work-item
+    rs = cld(max(n, 1), passes)
+    cpg = 256 ÷ rs
+    K = max(1, per ÷ passes)
+    gs = cpg * rs
+    return ColumnTiles(Int32(rs), Int32(cpg), Int32(K), ncol), gs, gs * cld(ncol, cpg * K)
+end
+# a work-item's first column and its first row
+@inline function _tile_start(G, l, tl::ColumnTiles)
+    l0 = l % Int32 - Int32(1)
+    lc = l0 ÷ tl.rs
+    return (G - 1) * Int(tl.cpg) * Int(tl.K) + Int(lc) + 1, Int(l0 - lc * tl.rs) + 1
+end
+
 # columns of `src` (scaled) into the columns `cols` (global node indices) of `dst`
-@kernel function _scatter_cols!(dst, @Const(src), @Const(cols), α)
-    g = @index(Global, Linear)
+@kernel function _scatter_cols!(dst, @Const(src), @Const(cols), α, tl::ColumnTiles)
+    q, i0 = _tile_start(@index(Group, Linear), @index(Local, Linear), tl)
     @inbounds begin
         n = size(src, 1)
-        q = (g - 1) ÷ n + 1
-        i = (g - 1) % n + 1
-        dst[i, Int(cols[q])] = α * src[i, q]
+        for _ in 1:Int(tl.K)
+            q > tl.ncol && break
+            c = Int(cols[q])
+            i = i0
+            while i <= n
+                dst[i, c] = α * src[i, q]
+                i += Int(tl.rs)
+            end
+            q += Int(tl.cpg)
+        end
     end
 end
 # the stacked children output of L2L (scaled) added to the partial locals of the level
-# whose nodes follow column `off`
-@kernel function _add_children!(Pl, @Const(Y), pll::Int, nc::Int, off::Int, α)
-    g = @index(Global, Linear)
-    @inbounds begin
-        r = size(Y, 1)
-        gi = (g - 1) ÷ r + 1
-        i = (g - 1) % r + 1
-        k = (i - 1) ÷ pll + 1                 # child slot
-        e = (i - 1) % pll + 1
-        Pl[e, off + (gi - 1) * nc + k] += α * Y[i, gi]
+# whose nodes follow column `off`: the children of a column of Y are consecutive, and so
+# are their columns in Pl, so column q of Y's pll × (2^D·ng) view goes to column off + q
+@kernel function _add_children!(Pl, @Const(Y), pll::Int, off::Int, α, tl::ColumnTiles)
+    q, i0 = _tile_start(@index(Group, Linear), @index(Local, Linear), tl)
+    @inbounds for _ in 1:Int(tl.K)
+        q > tl.ncol && break
+        o = (q - 1) * pll
+        i = i0
+        while i <= pll
+            Pl[i, off+q] += α * Y[o+i]
+            i += Int(tl.rs)
+        end
+        q += Int(tl.cpg)
     end
 end
 # dst[doff + g] = src[soff + g], linear indices: a range copy as a kernel (a backend's
@@ -552,28 +597,37 @@ end
 # gather P_sᵀ·m_s for the pairs of a class, the nb scalar expansions of a pair as
 # consecutive columns: Gc[i, (q−1)nb + a] = sgn[i, f] · M[(a−1)n + idx[i, f], src[q]].
 # With the log law Gc has a row more: the log term of the multipole (`mlog`; the
-# source's level is the target's).
+# source's level is the target's). Over tiles of Gc's columns.
 @kernel function _class_gather!(Gc, @Const(M), @Const(src), @Const(fs), a::Int32, npk::Int32, @Const(idx), @Const(sgn),
-                                @Const(mlog), ::Val{nb}) where {nb}
-    g = @index(Global, Linear)
+                                @Const(mlog), ::Val{nb}, tl::ColumnTiles) where {nb}
+    col, i0 = _tile_start(@index(Group, Linear), @index(Local, Linear), tl)
     @inbounds begin
         n = size(idx, 1)
         r = size(Gc, 1)
-        col = (g - 1) ÷ r + 1
-        i = (g - 1) % r + 1
-        q = (col - 1) ÷ nb + 1
-        blk = (col - 1) % nb + 1
-        v = zero(eltype(Gc))
-        if q <= npk                             # else a padding column
-            s = Int(src[a + q - 1])
-            if i <= n
-                f = Int(fs[a + q - 1])
-                v = sgn[i, f] * M[(blk - 1) * n + Int(idx[i, f]), s]
-            else
-                v = mlog[s]
+        for _ in 1:Int(tl.K)
+            col > tl.ncol && break
+            c0 = (col - 1) % Int32                      # (q − 1)·nb + blk − 1
+            q = c0 ÷ Int32(nb) + Int32(1)
+            blk = Int(c0 % Int32(nb)) + 1
+            o = (col - 1) * r
+            i = i0
+            if q <= npk
+                p = Int(a) + Int(q) - 1
+                s = Int(src[p])
+                f = Int(fs[p])
+                m0 = (blk - 1) * n
+                while i <= r
+                    Gc[o+i] = i <= n ? sgn[i, f] * M[m0+Int(idx[i, f]), s] : mlog[s]
+                    i += Int(tl.rs)
+                end
+            else                                        # a padding column
+                while i <= r
+                    Gc[o+i] = zero(eltype(Gc))
+                    i += Int(tl.rs)
+                end
             end
+            col += Int(tl.cpg)
         end
-        Gc[i, col] = v
     end
 end
 # mlog[i] = logs[level of i] · Σₖ M[k, i]
@@ -587,34 +641,47 @@ end
         mlog[i] = logs[Int(level[i])] * s
     end
 end
-# scatter P_t·y_q into the targets (the nodes `off + rtgt`), one work-item per (run of
-# the chunk, block a, entry j): (P_t y)[j] = sgn_t[inv[j]] · y[inv[j]] over the run's
-# pairs that fall in the chunk, times the scale of the target's level; the fourth
-# block of the Stokes method also takes the coupling o·Φ of the pair's offset
+# scatter P_t·y_q into the targets (the nodes `off + rtgt`): (P_t y)[j] = sgn_t[inv[j]] ·
+# y[inv[j]] over the run's pairs that fall in the chunk, times the scale of the target's
+# level; the fourth block of the Stokes method also takes the coupling o·Φ of the pair's
+# offset. A work-item owns its entries; over tiles of the columns (run of the chunk t,
+# block blk), (t − 1)·nb + blk, of n = size(Yc, 1) entries j.
 @kernel function _class_scatter!(Pl, @Const(Yc), @Const(rtgt), @Const(rptr), @Const(fs), a::Int32, npk::Int32, r1::Int32,
-                                 @Const(inv), @Const(sgn), @Const(offs), @Const(level), @Const(scale), off::Int, ::Val{nb}) where {nb}
-    g = @index(Global, Linear)
+                                 @Const(inv), @Const(sgn), @Const(offs), @Const(level), @Const(scale), off::Int, ::Val{nb},
+                                 tl::ColumnTiles) where {nb}
+    g, j0 = _tile_start(@index(Group, Linear), @index(Local, Linear), tl)
     @inbounds begin
         n = size(Yc, 1)
-        t = (g - 1) ÷ (n * nb) + 1
-        r = (g - 1) % (n * nb)
-        blk = r ÷ n + 1
-        j = r % n + 1
-        run = Int(r1) + t - 1
-        node = off + Int(rtgt[run])
-        acc = zero(eltype(Pl))
-        for p in max(Int(rptr[run]), Int(a)):min(Int(rptr[run+1]) - 1, Int(a) + Int(npk) - 1)
-            f = Int(fs[p])
-            i = Int(inv[j, f])
-            col = (p - Int(a)) * nb + blk
-            v = Yc[i, col]
-            if nb == 4 && blk == 4
-                o = offs[f]
-                v += o[1] * Yc[i, col-3] + o[2] * Yc[i, col-2] + o[3] * Yc[i, col-1]
+        for _ in 1:Int(tl.K)
+            g > tl.ncol && break
+            g0 = (g - 1) % Int32
+            t = Int(g0 ÷ Int32(nb)) + 1
+            blk = Int(g0 % Int32(nb)) + 1
+            run = Int(r1) + t - 1
+            node = off + Int(rtgt[run])
+            sc = scale[Int(level[node])]
+            p0 = max(Int(rptr[run]), Int(a))
+            p1 = min(Int(rptr[run+1]) - 1, Int(a) + Int(npk) - 1)
+            o = (blk - 1) * n
+            j = j0
+            while j <= n
+                acc = zero(eltype(Pl))
+                for p in p0:p1
+                    f = Int(fs[p])
+                    i = Int(inv[j, f])
+                    col = (p - Int(a)) * nb + blk
+                    v = Yc[i, col]
+                    if nb == 4 && blk == 4
+                        w = offs[f]
+                        v += w[1] * Yc[i, col-3] + w[2] * Yc[i, col-2] + w[3] * Yc[i, col-1]
+                    end
+                    acc += sgn[i, f] * v
+                end
+                Pl[o+j, node] += sc * acc
+                j += Int(tl.rs)
             end
-            acc += sgn[i, f] * v
+            g += Int(tl.cpg)
         end
-        Pl[(blk - 1) * n + j, node] += scale[Int(level[node])] * acc
     end
 end
 
@@ -717,9 +784,11 @@ function _device_leaf_locals!(plan::DevicePlan, l::Int, backend)
     Lc = plan.locals
     if plan.pinv
         _pinv_apply!(plan.Ldn[l], plan.Uh_dn[l], plan.invS_dn[l], plan.V_dn[l], plan.pLq[l], plan.tdn[l], plan.pinv_scale[l])
-        _scatter_cols!(backend, 256)(Lc, plan.Ldn[l], plan.leaf_nodes[l], one(eltype(Lc)); ndrange=plan.nloc * nq)
+        tl, gs, nr = _column_tiles(plan.nloc, nq)
+        _scatter_cols!(backend, gs)(Lc, plan.Ldn[l], plan.leaf_nodes[l], one(eltype(Lc)), tl; ndrange=nr)
     else                                # the locals are the partial locals
-        _scatter_cols!(backend, 256)(Lc, plan.pLq[l], plan.leaf_nodes[l], one(eltype(Lc)); ndrange=plan.pll * nq)
+        tl, gs, nr = _column_tiles(plan.pll, nq)
+        _scatter_cols!(backend, gs)(Lc, plan.pLq[l], plan.leaf_nodes[l], one(eltype(Lc)), tl; ndrange=nr)
     end
     return plan
 end
@@ -746,14 +815,16 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
         nq = length(plan.s2m_nodes[l])
         if nq > 0
             leaf_multipoles!(l, backend)
-            _scatter_cols!(backend, 256)(Mp, plan.Mup[l], plan.s2m_nodes[l], one(eltype(Mp)); ndrange=Nm * nq)
+            tl, gs, nr = _column_tiles(Nm, nq)
+            _scatter_cols!(backend, gs)(Mp, plan.Mup[l], plan.s2m_nodes[l], one(eltype(Mp)), tl; ndrange=nr)
         end
         if l < L
             ng = plan.nl[l+1] ÷ nch
             B = plan.B[l]
             _copy_range!(backend, 256)(B, Mp, 0, (plan.lo[l+1] - 1) * Nm; ndrange=nch * Nm * ng)
             _device_m2m!(plan, l, B, ng, backend)
-            _scatter_cols!(backend, 256)(Mp, plan.tM[l], plan.group_parent[l+1], eltype(Mp)(plan.m2m_scale[l]); ndrange=Nm * ng)
+            tl, gs, nr = _column_tiles(Nm, ng)
+            _scatter_cols!(backend, gs)(Mp, plan.tM[l], plan.group_parent[l+1], eltype(Mp)(plan.m2m_scale[l]), tl; ndrange=nr)
         end
     end
     sync && synchronize(backend)
@@ -771,15 +842,18 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
         if l > 3
             ng = plan.nl[l] ÷ nch
             G = plan.G[l]
-            _gather_cols!(backend, 256)(G, Pl, plan.group_parent[l]; ndrange=pll * ng)
+            tl, gs, nr = _column_tiles(pll, ng)
+            _gather_cols!(backend, gs)(G, Pl, plan.group_parent[l], tl; ndrange=nr)
             _device_l2l!(plan, l, G, ng, backend)
-            _add_children!(backend, 256)(Pl, plan.Y[l], pll, nch, plan.lo[l] - 1, eltype(Pl)(plan.l2l_scale[l-1]); ndrange=nch * pll * ng)
+            tl, gs, nr = _column_tiles(pll, nch * ng)
+            _add_children!(backend, gs)(Pl, plan.Y[l], pll, plan.lo[l] - 1, eltype(Pl)(plan.l2l_scale[l-1]), tl; ndrange=nr)
         end
         plan.merged || _device_m2l!(plan, l, backend, empty)
         # the densities of the level's real leaves only (the propagation runs on the partials)
         nq = length(plan.leaf_nodes[l])
         if nq > 0
-            _gather_cols!(backend, 256)(plan.pLq[l], Pl, plan.leaf_nodes[l]; ndrange=pll * nq)
+            tl, gs, nr = _column_tiles(pll, nq)
+            _gather_cols!(backend, gs)(plan.pLq[l], Pl, plan.leaf_nodes[l], tl; ndrange=nr)
             leaf_locals!(l, backend)
         end
     end
@@ -799,8 +873,9 @@ function _device_m2l!(plan::DevicePlan, l::Int, li::DeviceLevelLists, chunks::Ve
     Mp, Pl = plan.multipoles, plan.plocals
     for ch in chunks
         Gc, Yc = plan.Gc[ch.len], plan.Yc[ch.len]
-        _class_gather!(backend, 256)(Gc, Mp, li.src, li.f, Int32(ch.a), Int32(ch.npk), plan.idx, plan.sgn, plan.mlog, Val(plan.nb);
-                                     ndrange=length(Gc))
+        tl, gs, nr = _column_tiles(size(Gc, 1), size(Gc, 2))
+        _class_gather!(backend, gs)(Gc, Mp, li.src, li.f, Int32(ch.a), Int32(ch.npk), plan.idx, plan.sgn, plan.mlog, Val(plan.nb), tl;
+                                    ndrange=nr)
         if isempty(plan.M2Lb[l])
             _gemm!(Yc, plan.M2Lc[l][ch.class], Gc)
         else                                    # low-rank: A·(Bt·Gc)
@@ -809,8 +884,9 @@ function _device_m2l!(plan::DevicePlan, l::Int, li::DeviceLevelLists, chunks::Ve
             _gemm!(Yc, plan.M2Lc[l][ch.class], Z)
         end
         nt = ch.r2 - ch.r1 + 1
-        _class_scatter!(backend, 256)(Pl, Yc, li.rtgt, li.rptr, li.f, Int32(ch.a), Int32(ch.npk), Int32(ch.r1), plan.inv, plan.sgn_t,
-                                      plan.offs, plan.dev.level, plan.m2l_scale, plan.lo[l] - 1, Val(plan.nb); ndrange=plan.pll * nt)
+        tl, gs, nr = _column_tiles(size(Yc, 1), plan.nb * nt, 1)
+        _class_scatter!(backend, gs)(Pl, Yc, li.rtgt, li.rptr, li.f, Int32(ch.a), Int32(ch.npk), Int32(ch.r1), plan.inv, plan.sgn_t,
+                                     plan.offs, plan.dev.level, plan.m2l_scale, plan.lo[l] - 1, Val(plan.nb), tl; ndrange=nr)
     end
     return plan
 end
@@ -819,13 +895,20 @@ end
 _device_m2m!(plan::DevicePlan, l::Int, B, ng::Int, backend) = (_gemm!(plan.tM[l], plan.M2M[l], B); plan)
 _device_l2l!(plan::DevicePlan, l::Int, G, ng::Int, backend) = (_gemm!(plan.Y[l], plan.L2L[l-1], G); plan)
 # columns `cols` (global) of `src` into the columns of `dst`
-@kernel function _gather_cols!(dst, @Const(src), @Const(cols))
-    g = @index(Global, Linear)
+@kernel function _gather_cols!(dst, @Const(src), @Const(cols), tl::ColumnTiles)
+    q, i0 = _tile_start(@index(Group, Linear), @index(Local, Linear), tl)
     @inbounds begin
         n = size(dst, 1)
-        q = (g - 1) ÷ n + 1
-        i = (g - 1) % n + 1
-        dst[i, q] = src[i, Int(cols[q])]
+        for _ in 1:Int(tl.K)
+            q > tl.ncol && break
+            c = Int(cols[q])
+            i = i0
+            while i <= n
+                dst[i, q] = src[i, c]
+                i += Int(tl.rs)
+            end
+            q += Int(tl.cpg)
+        end
     end
 end
 
