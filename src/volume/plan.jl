@@ -134,7 +134,7 @@ end
 # The device box code (`DeviceBoxCode`) with `rows` rows per leaf and method m: the tree's counts, the near field's
 # GEMMs (of the colleagues' chunks, the pairs with a refined colleague and the pairs reversed) and their columns,
 # padded as its buffers are, by part (`same`, of 3^D slices; `fine`, of 2^D; `coarse`, of a stack of 2^D tables)
-function _device_counts(tree::Tree{D}, m::AbstractMethod, rows::Int; near_chunk::Int=_near_chunk(Val(D), rows)) where {D}
+function _device_counts(tree::Tree{D}, m::AbstractMethod, rows::Int, to=identity; near_chunk::Int=_near_chunk(Val(D), rows, to)) where {D}
     t = _tree_counts(tree)
     leaves = [i for l in 1:nlevels(tree) for i in tree.level_range[l] if tree.leaf[i]]    # by column, as `_boxcode`
     lists = _device_near_lists(tree, leaves, _slot_classes(near_kernel(m), Val(D)))
@@ -634,7 +634,7 @@ function plan_boxcode(K, f; bbox, tol::Real, device=nothing, eltype::Type=Float6
             uS = umax / (_GHAT6 * rule.mass)
             rows = _basis_rows(q, b)
             build = t * nnodes(tree) / length(samples) + _predicted_build(w, q, b)
-            dc = host ? nothing : _device_counts(tree, CubeKernelIndependent{3}(K; p=first(ps)), rows)
+            dc = host ? nothing : _device_counts(tree, CubeKernelIndependent{3}(K; p=first(ps)), rows, device)
             for p in ps
                 e = _predicted_error(q, b, η, p, uS, T; aggressive=aggressive)
                 e <= tol || continue

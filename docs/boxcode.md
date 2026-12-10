@@ -606,7 +606,7 @@ reads the columns of its leaf's pairs, which are contiguous, and a chunk holds
 whole targets; so in the coarse stage, where a work-item is an entry of a child
 of the refined colleague. The host code's lists, one per class of tables (73 in
 2D, 22 in 3D), would be as many GEMMs here; the batch is one per 4·10⁶ gathered
-values. In 3D the tables are `27·q⁶`, `3·8·q⁶` and `3·8·q⁶` numbers, expanded from
+values (1.6·10⁷ on CUDA, On CUDA below). In 3D the tables are `27·q⁶`, `3·8·q⁶` and `3·8·q⁶` numbers, expanded from
 the classes at build time (79 MB together at order 8 in Float32, 0.9 GB at order
 12).
 
@@ -619,7 +619,9 @@ at `6e-7` and the same product as 27 sums of a slot each is at `6e-7`; on signed
 random data it hides (`3e-7` at every size), which is how a first look missed it
 (`bench/gpu/metal_gemm_sums.jl`). The batch is one MPS call
 (`ext/FlexibleFMMMetalExt.jl`) and as fast as the stacked GEMM at these shapes; the
-sum of the slices is in the scatter. Other backends take a GEMM per slice.
+sum of the slices is in the scatter. On CUDA it is one strided-batched cuBLAS call
+(`ext/FlexibleFMMCUDAExt.jl`), whose sums are blocked; other backends take a GEMM
+per slice.
 
 For this `device_passes.jl` changed in three places. The leaf steps of the passes,
 where the data enter and leave, are arguments of `_device_passes!`: the point code's
@@ -758,6 +760,81 @@ potentials to `1e-13` (`test/test_device_boxcode.jl`: adaptive and uniform trees
 two and three dimensions, the Stokeslets in both, every list cut into several
 chunks, complex and dual densities, a non-finite density followed by a clean one,
 and the classes of the slots against the tables).
+
+### Translations by parent pairs
+
+With the cube method and a homogeneous kernel, the merged translations go by pairs
+of parents (`src/volume/device_m2l.jl`; `DeviceBoxCode(…; block_m2l=false)` keeps
+the plan's). The far pairs of a box are the children of its parent's colleagues
+that are not its neighbours, so every pair belongs to a pair (P, Q) of colleagues
+with children, and `Pl[children of P] += B_O · M[children of Q]`: `B_O` holds the
+`2^D × 2^D` translations between the children (`n × n`, the multipole length),
+zero where two children are neighbours (16 of 64 blocks for a face, 4 for an
+edge, 1 for a corner; 9% of the products). Under the cube's symmetries
+`B_O = Π_g·B_{O_c}·Π_gᵀ`, `Π_g` the permutation of the children times the signed
+permutation of a multipole's entries. So there is one operator per class of
+colleague offsets (a face, an edge and a corner in 3D, an edge and a corner in 2D),
+applied as the plan's classes are: a gather through `Π_gᵀ`, one GEMM, and a
+target-owned scatter through `Π_g`. A node's children are consecutive, so a source
+block is one stretch of the multipoles. Against the pairs of children, a pair moves
+`2^D·n` values for about 7 child pairs in 3D, so the gather and the scatter move a
+seventh of the data. The GEMM's inner dimension is `8n` (1216 at `p = 6`), where
+cuBLAS runs at 18 to 20 TFLOP/s on an RTX A6000, against 13 at `n`. The translations
+of the 60 Gaussians at `tol = 1e-5` (`p = 6`, 1.2·10⁷ values; table below) went
+from 17.0 to 6.6 ms on the A6000, and those of the two Gaussians at `1e-5` (`p = 8`)
+from 2.2 to 1.1 ms. On the CPU backend an application of 3·10⁵ values went from
+0.110 to 0.072 s. The operators are `3·(8n)²` numbers, 18 MB at `p = 6` in Float32;
+above 512 MB the box code keeps the plan's classes. They need a tree without ghosts
+whose nodes all have sources, as a box code's: a ghost takes no translations, and a
+sourceless node gives none. They also need partial locals as long as multipoles.
+In Float64 on the CPU backend the potentials are the host's to `1e-13`. In Float32
+the longer sums move them by up to `2.0e-6` of `max|u|` from Float64, against
+`1.5e-6` with the classes, on the 60 Gaussians at `1e-5`. On Metal, whose GEMM sums
+its inner dimension in order, they are not measured yet.
+
+### On CUDA
+
+The device code was written on Metal and ran unchanged on CUDA, where an application
+was bound by the host. A profile of the 60 Gaussians at `1e-5` on an RTX A6000
+found 1155 GEMMs, one per slice of the near batches (18.5 of the device's 45.6 ms).
+Each cuBLAS call also made two pool allocations and two pageable copies, because
+CUDA.jl's `mul!` uploads α and β every time. The extension
+(`ext/FlexibleFMMCUDAExt.jl`) takes the backend hooks of `device_passes.jl` and
+`device_boxcode.jl`:
+
+- every GEMM through `CUBLAS.gemm!`, with α and β kept on the device per context and
+  type (`_gemm!`);
+- the near batches as one `gemm_strided_batched!`, 18 against 5.5 TFLOP/s at the
+  near field's shapes (`_batched_mul!`);
+- no zeroing before a GEMM, since cuBLAS does not read C at β = 0
+  (`_gemm_reads_output`);
+- near chunks of 1.6·10⁷ gathered values (`_near_values`), 8% off the 60 Gaussians
+  at `1e-5` and 3% at `1e-3`;
+- each application captured in a CUDA graph the second time it is called with the
+  same arrays (their type, address, size and strides), and that graph launched from
+  then on (`_run_application!`): one launch in place of a few hundred to a few
+  thousand. A box code keeps 4 graphs, dropping the least recently used, and runs
+  its stages directly from the first capture that fails. For this the box code's
+  passes no longer wait for the device between the sweeps
+  (`_device_passes!(…; sync=false)`); the device's stream orders them.
+
+Under the profiler, the device then sits idle for 0.12 ms of an application of the
+two Gaussians at `1e-3`, between its 74 operations. The bench's problems in Float32 (`bench/volume/bench.jl`, `plan=estimate` with the
+same plans before and after), one application:
+
+| problem | `tol` | order | degree | `p` | `N` | A6000 before | A6000 | RTX PRO 6000 Blackwell before | Blackwell |
+|---|---|---|---|---|---|---|---|---|---|
+| paper | `1e-3` | 13 | 16 | 6 | 0.14 M | 1.2 ms | 0.50 ms | 0.9 ms | 0.26 ms |
+| two | `1e-3` | 7 | 8 | 4 | 0.30 M | 1.9 ms | 0.59 ms | 2.1 ms | 0.40 ms |
+| two | `1e-5` | 10 | 13 | 8 | 0.88 M | 5.2 ms | 2.73 ms | 3.6 ms | 1.40 ms |
+| many | `1e-3` | 6 | 8 | 4 | 3.0 M | 11.9 ms | 5.16 ms | 8.2 ms | 2.55 ms |
+| many | `1e-5` | 9 | 11 | 6 | 12.3 M | 49.9 ms | 21.1 ms | 36.3 ms | 9.05 ms |
+
+The Blackwell went from 0.9 to 1.5 times the A6000's speed to 1.5 to 2.3 times. Of
+the 21 ms of the 60 Gaussians at `1e-5` on the A6000, the near field takes 14, the
+passes 7.7 (6.6 of it the translations), and the coefficient GEMMs 1.0. Wisdom
+calibrated before these changes, including the shipped Metal wisdom, prices the
+passes and the near field as they were: `calibrate_boxcode` again.
 
 ## Decided against
 

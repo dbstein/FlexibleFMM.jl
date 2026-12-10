@@ -70,11 +70,6 @@ scalar entry after them.
 function symmetry_classes(::Val{D}, p::Int, embed::Vector{Int}, nc::Int, augmented::Bool) where {D}
     offs = far_offsets(Val(D))
     G = hyperoctahedral_group(Val(D))
-    N = length(embed)
-    lin = LinearIndices(ntuple(_ -> 2p, Val(D)))
-    cart = CartesianIndices(ntuple(_ -> 2p, Val(D)))
-    mi = [SVector{D,Int}(Tuple(cart[e]) .- 1) for e in embed]          # lattice indices in 0:p-1
-    slot = Dict(m => i for (i, m) in enumerate(mi))
     reps = SVector{D,Int}[]
     class = Int[]; idxs = Vector{Int}[]; sgns = Vector{Int8}[]
     for o in offs
@@ -83,12 +78,19 @@ function symmetry_classes(::Val{D}, p::Int, embed::Vector{Int}, nc::Int, augment
         c === nothing && (push!(reps, r); c = length(reps))
         push!(class, c)
         g = G[findfirst(R -> R(r) == o, G)]
-        # the point map: R acts on lattice indices as m'[k] = m[perm[k]] or p-1-m[perm[k]]
-        ρ = [slot[SVector{D,Int}(ntuple(k -> g.sign[k] == 1 ? m[g.perm[k]] : p - 1 - m[g.perm[k]], Val(D)))] for m in mi]
-        idx, sgn = _entry_permutation(g, ρ, nc, augmented)
+        idx, sgn = _entry_permutation(g, _cube_point_map(g, p, embed, Val(D)), nc, augmented)
         push!(idxs, idx); push!(sgns, sgn)
     end
     return SymmetryClasses{D}(reps, class, idxs, sgns)
+end
+
+# the map of R on the surface points of a p-per-edge cube lattice (`embed`, their padded
+# lattice indices): R acts on lattice indices as m'[k] = m[perm[k]] or p-1-m[perm[k]]
+function _cube_point_map(g::SignedPermutation{D}, p::Int, embed::Vector{Int}, ::Val{D}) where {D}
+    cart = CartesianIndices(ntuple(_ -> 2p, Val(D)))
+    mi = [SVector{D,Int}(Tuple(cart[e]) .- 1) for e in embed]          # lattice indices in 0:p-1
+    slot = Dict(m => i for (i, m) in enumerate(mi))
+    return [slot[SVector{D,Int}(ntuple(k -> g.sign[k] == 1 ? m[g.perm[k]] : p - 1 - m[g.perm[k]], Val(D)))] for m in mi]
 end
 
 # the signed permutation of the component-major expansion entries for R with point map ρ:

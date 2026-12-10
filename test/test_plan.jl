@@ -76,7 +76,17 @@ function built_device_counts(d)
     cols(chs) = sum((sum(_fine_len(pc, c, k) for k in eachindex(c)) for c in chs); init=0)
     return (length(1:ch:n) + sum(length, d.fine_chunks; init=0) + sum(length, d.coarse_chunks; init=0),
             sum(_near_len(ch, n - a + 1) for a in 1:ch:n), cols(d.fine_chunks), cols(d.coarse_chunks),
-            sum((sum(c.npk for c in cs; init=0) for cs in d.plan.chunks); init=0))
+            built_m2l(d))
+end
+# the translations built: the plan's pairs, or with translations by parent pairs (`BlockM2L`) the child pairs of the
+# blocks of their operators that are not zero, each pair's
+function built_m2l(d)
+    bm = d.blocks
+    bm === nothing && return sum((sum(c.npk for c in cs; init=0) for cs in d.plan.chunks); init=0)
+    k = 1 << typeof(d.plan).parameters[1]                 # the children of a box
+    blocks(B) = (s = size(B, 1) ÷ k; count(!iszero, (view(B, (i-1)*s+1:i*s, (j-1)*s+1:j*s) for i in 1:k, j in 1:k)))
+    nb = map(B -> blocks(Array(B)), bm.B)
+    return sum(c -> c.npk * nb[c.class], bm.chunks; init=0)
 end
 
 @testset "the work counted on the tree" begin

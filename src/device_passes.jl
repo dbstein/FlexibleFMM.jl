@@ -158,7 +158,7 @@ _pad_cols(n::Integer) = n <= 16 ? 16 : (s = 1 << (60 - leading_zeros(Int64(n)));
 function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, leaf_nodes::Vector, to;
                       cache::Union{Nothing,OperatorCache}=nothing, tol::Real=0, fast::Bool=false,
                       eltype::Type=operator_eltype(m), verbose::Bool=false, chunk::Integer=4096,
-                      merge_levels::Bool=true, real::Type=floattype(m.kernel)) where {D,T}
+                      merge_levels::Bool=true, real::Type=floattype(m.kernel), class_lists::Bool=true) where {D,T}
     t_start = time()
     m isa AbstractKernelIndependent || m isa HarmonicMethod ||
         throw(ArgumentError("the device passes are written for the kernel-independent and harmonic methods"))
@@ -291,7 +291,9 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     end
     offs = to(SVector{D,R}.(far_offsets(Val(D))))                 # the Stokes coupling Ψ̂ += o·Φ
     # the lists, the class lists and the chunks of every level, built on the device
-    # from the tree's flat arrays (device_lists.jl); levels 1 and 2 have no far pairs
+    # from the tree's flat arrays (device_lists.jl); levels 1 and 2 have no far pairs.
+    # None without `class_lists`, for a caller that translates by its own lists (the
+    # box code's parent pairs, `m2l!` of `_device_passes!`).
     nclass = length(sc.reps)
     chunk = Int(chunk)
     VI = typeof(to(Int32[]))
@@ -301,7 +303,7 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
         lists = Vector{DeviceLevelLists{VI}}(undef, L)
         chunks = Vector{Vector{ClassChunk}}(undef, L)
         for l in 1:L
-            if l >= 3 && (!merged || l == 3)        # merged: the nodes of the levels from 3 on, as one range
+            if class_lists && l >= 3 && (!merged || l == 3)        # merged: the nodes of the levels from 3 on, as one range
                 lists[l], chunks[l] = _device_level_lists(dt, dev.colleagues, lo[l], merged ? nnodes(dt) - lo[3] + 1 : nl[l],
                                                           far_index_d, class_d, nclass, chunk, Val(D))
             else
@@ -530,6 +532,17 @@ end
     end
 end
 
+# ---- backend hooks ----
+
+# C = A·B on the device: `mul!`, or a backend's own call where `mul!` costs more than
+# the product's launch (the CUDA extension: cuBLAS with α and β kept on the device,
+# where CUDA.jl's `mul!` allocates and uploads both for every product)
+_gemm!(C, A, B) = mul!(C, A, B)
+# Whether the device's GEMM reads its output at β = 0, so that the buffers it writes
+# are zeroed before an application (below). Metal's does; BLAS and cuBLAS do not, and
+# the CUDA extension says so. Unknown backends are taken to.
+_gemm_reads_output(A) = true
+
 # ---- the passes ----
 
 # A buffer a GEMM writes (β = 0) is zeroed before its first GEMM of an application.
@@ -537,8 +550,10 @@ end
 # β = 0, so a non-finite value left by one application would survive into every later
 # one (0·NaN = NaN). BLAS and cuBLAS do not read C there. A fill is a launch (7 μs on
 # the M3 Max), so only the buffers an application writes are filled: those of the
-# translations here, those of a leaf step by the step (`_pinv_apply!`).
+# translations here, those of a leaf step by the step (`_pinv_apply!`), and none on a
+# backend whose GEMM does not read them (`_gemm_reads_output`).
 function _zero_gemm_outputs!(plan::DevicePlan)
+    _gemm_reads_output(plan.multipoles) || return plan
     L = plan.nlevels
     for l in 3:L-1
         fill!(plan.tM[l], zero(eltype(plan.tM[l])))
@@ -556,10 +571,10 @@ function _zero_gemm_outputs!(plan::DevicePlan)
 end
 
 function _pinv_apply!(out, Uh, invS, V, X, tmp, α)
-    fill!(tmp, zero(eltype(tmp))); fill!(out, zero(eltype(out)))
-    mul!(tmp, Uh, X)
+    _gemm_reads_output(out) && (fill!(tmp, zero(eltype(tmp))); fill!(out, zero(eltype(out))))
+    _gemm!(tmp, Uh, X)
     tmp .= invS .* tmp
-    mul!(out, V, tmp)
+    _gemm!(out, V, tmp)
     α == 1 || (out .*= eltype(out)(α))
     return out
 end
@@ -612,7 +627,12 @@ end
 # `leaf_multipoles!(l, backend)` fills plan.Mup[l] for the childless nodes of level l,
 # and `leaf_locals!(l, backend)` takes the partial locals of its leaves from
 # plan.pLq[l]. The box code's are GEMMs on its leaves' densities and potentials.
-function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!::LL) where {D,LM,LL}
+# `sync`: wait for the device after each pass; the stream orders the passes without,
+# and a backend that captures the launches to replay them (CUDA's graphs) must not wait.
+# `m2l!(backend)`: the translations of all levels in place of the plan's own merged
+# ones (the box code's by parent pairs, `BlockM2L`).
+function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!::LL; sync::Bool=true,
+                         m2l!::M2=nothing) where {D,LM,LL,M2}
     backend = get_backend(plan.multipoles)
     nch = 1 << D
     L = plan.nlevels
@@ -635,7 +655,7 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
             _scatter_cols!(backend, 256)(Mp, plan.tM[l], plan.group_parent[l+1], eltype(Mp)(plan.m2m_scale[l]); ndrange=Nm * ng)
         end
     end
-    synchronize(backend)
+    sync && synchronize(backend)
     # downward
     Pl = plan.plocals
     fill!(Pl, zero(eltype(Pl)))
@@ -643,7 +663,9 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
     # The translations read the multipoles only, so those of all levels can go first
     # (one list, where the levels share their operators); L2L then adds each level's
     # finished partial locals to its children's.
-    plan.merged && _device_m2l!(plan, 3, backend)
+    if plan.merged
+        m2l! === nothing ? _device_m2l!(plan, 3, backend) : m2l!(backend)
+    end
     for l in 3:L
         if l > 3
             ng = plan.nl[l] ÷ nch
@@ -660,7 +682,7 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
             leaf_locals!(l, backend)
         end
     end
-    synchronize(backend)
+    sync && synchronize(backend)
     return plan
 end
 # the dense translations of the list in the slot of level l (all levels' if merged):
@@ -675,11 +697,11 @@ function _device_m2l!(plan::DevicePlan, l::Int, backend)
         _class_gather!(backend, 256)(Gc, Mp, li.src, li.f, Int32(ch.a), Int32(ch.npk), plan.idx, plan.sgn, plan.mlog, Val(plan.nb);
                                      ndrange=length(Gc))
         if isempty(plan.M2Lb[l])
-            mul!(Yc, plan.M2Lc[l][ch.class], Gc)
+            _gemm!(Yc, plan.M2Lc[l][ch.class], Gc)
         else                                    # low-rank: A·(Bt·Gc)
             Z = plan.Zc[(ch.class, ch.len)]
-            mul!(Z, plan.M2Lb[l][ch.class], Gc)
-            mul!(Yc, plan.M2Lc[l][ch.class], Z)
+            _gemm!(Z, plan.M2Lb[l][ch.class], Gc)
+            _gemm!(Yc, plan.M2Lc[l][ch.class], Z)
         end
         nt = ch.r2 - ch.r1 + 1
         _class_scatter!(backend, 256)(Pl, Yc, li.rtgt, li.rptr, li.f, Int32(ch.a), Int32(ch.npk), Int32(ch.r1), plan.inv, plan.sgn_t,
@@ -689,8 +711,8 @@ function _device_m2l!(plan::DevicePlan, l::Int, backend)
 end
 # M2M and L2L of one level: one GEMM (the Stokes harmonic method in its dense
 # block form; the blockwise application of m2m_apply! was measured slower here)
-_device_m2m!(plan::DevicePlan, l::Int, B, ng::Int, backend) = (mul!(plan.tM[l], plan.M2M[l], B); plan)
-_device_l2l!(plan::DevicePlan, l::Int, G, ng::Int, backend) = (mul!(plan.Y[l], plan.L2L[l-1], G); plan)
+_device_m2m!(plan::DevicePlan, l::Int, B, ng::Int, backend) = (_gemm!(plan.tM[l], plan.M2M[l], B); plan)
+_device_l2l!(plan::DevicePlan, l::Int, G, ng::Int, backend) = (_gemm!(plan.Y[l], plan.L2L[l-1], G); plan)
 # columns `cols` (global) of `src` into the columns of `dst`
 @kernel function _gather_cols!(dst, @Const(src), @Const(cols))
     g = @index(Global, Linear)

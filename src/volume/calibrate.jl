@@ -63,20 +63,17 @@ end
 function _device_stage_times(d::DeviceBoxCode, fv, mintime::Real; passes::Bool)
     be = get_backend(d.F)
     sync() = synchronize(be)
-    pl = d.plan
     u = similar(fv)
     U = d.co ? d.C : u
     F = d.co ? d.C : fv
-    s2m(l, b) = _device_volume_s2m!(d, l, b)
-    l2t(l, b) = mul!(d.Uf[l], d.L2T[l], pl.pLq[l])
     t = Dict{String,Float64}()
     t["all"] = _best_time(() -> volume_potential!(u, d, fv), sync, mintime)
-    t["io"] = (d.co ? _best_time(() -> mul!(d.C, d.A, fv), sync, mintime) : 0.0) +
+    t["io"] = (d.co ? _best_time(() -> _gemm!(d.C, d.A, fv), sync, mintime) : 0.0) +
               _best_time(() -> _device_volume_densities!(d, F, be), sync, mintime) +
               _best_time(() -> _device_volume_far!(U, d, be), sync, mintime) +
-              (d.co ? _best_time(() -> (fill!(u, 0); mul!(u, d.V, d.C)), sync, mintime) : 0.0)
+              (d.co ? _best_time(() -> (_gemm_reads_output(u) && fill!(u, 0); _gemm!(u, d.V, d.C)), sync, mintime) : 0.0)
     t["near"] = _best_time(() -> _device_volume_near!(U, d, be), sync, mintime)
-    passes && (t["passes"] = _best_time(() -> _device_passes!(pl, s2m, l2t), sync, mintime))
+    passes && (t["passes"] = _best_time(() -> _device_volume_passes!(d), sync, mintime))
     return t
 end
 
@@ -165,7 +162,7 @@ function calibrate_boxcode(; device=nothing, eltype::Type=Float64, orders=(6:14.
     if verbose
         for b in bases
             x = [(c = host ? _host_counts(trees[i], CubeKernelIndependent{3}(K; p=pm), _basis_rows(b...)) :
-                      _device_counts(trees[i], CubeKernelIndependent{3}(K; p=pm), _basis_rows(b...));
+                      _device_counts(trees[i], CubeKernelIndependent{3}(K; p=pm), _basis_rows(b...), device);
                   _predicted_time(w, b..., pm, c) / T[(b, pm, i)]["all"]) for i in sets[b]]
             @info "calibrate_boxcode: order $(b[1]), degree $(something(b[2], "-")): the model over the application, $(round.(sort(x); digits=2))"
         end
@@ -177,7 +174,7 @@ end
 function _fit_wisdom(host, cal, sets, bases, ps, pm, lo, hi, T, tables_time, build_time, device, eltype)
     trees = cal.trees
     m(p) = CubeKernelIndependent{3}(Laplace3D(); p=p)
-    counts(b, p, i) = host ? _host_counts(trees[i], m(p), _basis_rows(b...)) : _device_counts(trees[i], m(p), _basis_rows(b...))
+    counts(b, p, i) = host ? _host_counts(trees[i], m(p), _basis_rows(b...)) : _device_counts(trees[i], m(p), _basis_rows(b...), device)
     col(f, b, p) = [f(counts(b, p, i), T[(b, p, i)]) for i in sets[b] if haskey(T, (b, p, i))]
     mat(rows) = permutedims(reduce(hcat, rows))
     basis = Dict{String,Vector{Float64}}[]

@@ -1,0 +1,90 @@
+module FlexibleFMMCUDAExt
+
+using FlexibleFMM, CUDA, LinearAlgebra
+using CUDA: CUBLAS, CUDABackend, CuContext, StridedCuArray, StridedCuMatrix
+
+const _BlasFloat = Union{Float32,Float64,ComplexF32,ComplexF64}
+
+# One and zero on the device, per context and type, for cuBLAS's α and β. CUDA.jl's
+# cuBLAS takes them by device pointer, and `mul!` allocates and uploads both for every
+# product: two pool allocations and two pageable copies a GEMM, which in an application
+# of 1.2·10⁷ values on an RTX A6000 (1332 GEMMs) were 15 of its 50 ms of host calls and
+# 1.3 ms of the device's time.
+const _UNITS = Dict{Tuple{CuContext,DataType},Any}()
+const _UNITS_LOCK = ReentrantLock()
+function _units(::Type{T}) where {T}
+    key = (CUDA.context(), T)
+    u = @lock _UNITS_LOCK get!(() -> (CuRef{T}(one(T)), CuRef{T}(zero(T))), _UNITS, key)
+    return u::NTuple{2,CUDA.CUDACore.CuRefValue{T}}
+end
+
+function FlexibleFMM._gemm!(C::StridedCuMatrix{T}, A::StridedCuMatrix{T}, B::StridedCuMatrix{T}) where {T<:_BlasFloat}
+    (isempty(C) || size(A, 2) == 0) && return mul!(C, A, B)
+    α, β = _units(T)
+    CUBLAS.gemm!('N', 'N', α, A, B, β, C)
+    return C
+end
+
+# The batched products as one strided-batched GEMM, in place of a GEMM per slice: 3.3
+# times faster at the near field's shapes (27 slices of 335 × 334 by 334 × 512, 18 against
+# 5.5 TFLOP/s on an RTX A6000), and one launch. cuBLAS sums each product's inner dimension
+# in blocks, so the slices are kept for the reason they are on Metal only.
+function FlexibleFMM._batched_mul!(Y::CuArray{T,3}, A::CuArray{T,3}, X::CuArray{T,3}) where {T<:_BlasFloat}
+    (isempty(Y) || size(A, 2) == 0) && return invoke(FlexibleFMM._batched_mul!, Tuple{AbstractArray{<:Any,3},AbstractArray{<:Any,3},AbstractArray{<:Any,3}}, Y, A, X)
+    α, β = _units(T)
+    CUBLAS.gemm_strided_batched!('N', 'N', α, A, X, β, Y)
+    return Y
+end
+
+# cuBLAS does not read C at β = 0, so the buffers a GEMM writes need no zeroing
+FlexibleFMM._gemm_reads_output(::CuArray) = false
+
+# The near field's chunks of about 1.6·10⁷ gathered values (64 MB in Float32), four times the default: its pairs
+# with refined colleagues are then GEMMs of a few waves of tiles, not one. On an RTX A6000, 8% off an application of
+# 1.2·10⁷ values (2048 leaves a chunk against 512) and 3% off one of 3·10⁶ (8192 against 2048).
+FlexibleFMM._near_values(::Type{<:CuArray}) = 1 << 24
+
+# An application is the same launches on the same arrays every time, so it is captured
+# in a graph and the graph launched: one launch for the few hundred to few thousand of the
+# stages, which bound the application of a tree of a few 10⁵ values by the host's time to
+# make them. The arrays of a call (their type, address, size and strides) are the key; any
+# but strided device arrays always run directly. Arrays first seen run directly (so arrays
+# used once cost no capture); the second time they are captured, and the graph launched
+# from then on. A graph keeps the memory it uses alive, so a box code keeps at most
+# `_MAX_GRAPHS`, the least recently used dropped. Should a capture fail, the box code runs
+# its stages directly from then on.
+const _MAX_GRAPHS = 4
+const _MAX_SEEN = 16
+function FlexibleFMM._run_application!(stages, ::CUDABackend, runs::Dict{Any,Any}, args::Tuple)
+    (get(runs, :direct, false) || !all(a -> a isa StridedCuArray, args)) && return (stages(); nothing)
+    key = map(a -> (typeof(a), pointer(a), size(a), strides(a)), args)
+    graphs = get!(() -> Pair{Any,CUDA.CuGraphExec}[], runs, :graphs)::Vector{Pair{Any,CUDA.CuGraphExec}}
+    i = findfirst(p -> p.first == key, graphs)
+    if i !== nothing
+        p = graphs[i]
+        i == length(graphs) || (deleteat!(graphs, i); push!(graphs, p))      # the most recent last
+        CUDA.launch(p.second)
+        return nothing
+    end
+    seen = get!(() -> Any[], runs, :seen)::Vector{Any}
+    if !(key in seen)
+        push!(seen, key)
+        length(seen) > _MAX_SEEN && popfirst!(seen)
+        stages()
+        return nothing
+    end
+    graph = CUDA.capture(stages; throw_error=false)
+    if graph === nothing
+        runs[:direct] = true
+        stages()
+        return nothing
+    end
+    exec = CUDA.instantiate(graph)
+    push!(graphs, key => exec)
+    length(graphs) > _MAX_GRAPHS && popfirst!(graphs)
+    filter!(!=(key), seen)
+    CUDA.launch(exec)
+    return nothing
+end
+
+end

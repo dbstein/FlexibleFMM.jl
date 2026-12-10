@@ -77,7 +77,7 @@ about 4·10⁶ gathered values). `DeviceBoxCode(plan)` builds the box code of a
 `u` and `fv` are device matrices of `eltype`, `order^D × nleaves`, as on the host
 (with a degree too: values at the nodes in and out).
 """
-struct DeviceBoxCode{PL,M,B,VI,MI,V}
+struct DeviceBoxCode{PL,M,B,VI,MI,V,BL}
     plan::PL
     nq::Int                               # rows per leaf: its nodes (with a degree its coefficients), for each component
     ncomp::Int
@@ -114,19 +114,28 @@ struct DeviceBoxCode{PL,M,B,VI,MI,V}
     co::Bool                              # a degree: the rows are coefficients
     A::M; V::M                            # with a degree: a leaf's values → its coefficients, and back (else 0 × 0)
     C::M                                  # with a degree: the leaves' coefficients, of the densities, then of the potentials
+    blocks::BL                            # the translations by parent pairs (`BlockM2L`), or nothing: the plan's own
+    runs::Dict{Any,Any}                   # the backend's replays of applications (`_run_application!`)
 end
 
 function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_eltype(bc.fmm.method), chunk::Integer=32768,
-                       merge_levels::Bool=true, near_chunk::Integer=_near_chunk(Val(D), _leaf_rows(bc))) where {D,T}
+                       merge_levels::Bool=true, near_chunk::Integer=_near_chunk(Val(D), _leaf_rows(bc), to),
+                       block_m2l::Bool=true) where {D,T}
     near_chunk >= 1 || throw(ArgumentError("near_chunk must be positive"))
     f = bc.fmm
     tree = f.tree
     TO = eltype
     R = _device_real(TO, floattype(f.method.kernel))
+    # the translations by parent pairs where they apply and their operators take at most 512 MB (`BlockM2L`)
+    blocks = block_m2l && _block_m2l_applies(f.method, nlevels(tree), merge_levels) &&
+             _block_m2l_bytes(f.method, Val(D), TO) <= 1 << 29
     plan = _device_plan(DeviceTree(tree, to, R), f.method, f.ops, [to(Int32.(f.s2m_nodes[l])) for l in 1:nlevels(tree)],
                         [to(Int32.(f.leaf_nodes[l])) for l in 1:nlevels(tree)], to; cache=f.cache, eltype=TO, real=R,
-                        chunk=chunk, merge_levels=merge_levels)
+                        chunk=chunk, merge_levels=merge_levels, class_lists=!blocks)
     plan.pinv || throw(ArgumentError("the device box code is written for the kernel-independent methods"))
+    blocks && (plan.merged || error("the translations by parent pairs need the levels' merged"))
+    # a GEMM of parent pairs holds as many values as one of the plan's pairs would (a pair is 2^D multipoles)
+    bm = blocks ? BlockM2L(tree, f.method, f.ops, Float64.(Array(plan.m2l_scale)), to, TO, R, max(1, chunk >> D)) : nothing
     L = nlevels(tree)
     nk = bc.ncomp
     nq = _leaf_rows(bc)
@@ -206,7 +215,7 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         get!(() -> mk(nc * (nq + nk), len), Yc, len)
     end
     idx(v) = to(Int32.(v))
-    return DeviceBoxCode{typeof(plan),M,B,typeof(idx(Int[])),typeof(to(same_src)),typeof(to(R[]))}(
+    return DeviceBoxCode{typeof(plan),M,B,typeof(idx(Int[])),typeof(to(same_src)),typeof(to(R[])),typeof(bm)}(
         plan, nq, nk, nleaves, bc.level_columns, mk(nq, nnodes(tree)), idx(bc.leaves),
         [l >= 3 ? up(bc.S2M[l]) : mk(1, 1) for l in 1:L],   # the pseudo-inverse folded in (`_fold_s2m`)
         [l >= 3 ? up(_fold_l2t(f.ops[l].extra, bc.L2T[l])) : mk(1, 1) for l in 1:L],
@@ -217,12 +226,15 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         [to(reshape(b, nc, :)) for b in cblock], [to(reshape(t, nc, :)) for t in ctgt], [to(f) for f in cfirst], cchunks,
         to(Int32.(nt.nodes)), to(Int32.(nt.invnodes)), up(nt.sgn), up(nt.invsgn),
         to(R.(w .^ bc.wpow)), to(R.(bc.clog .* log.(w))), Int(near_chunk), X, Y, Xc, Yc,
-        nk * length(bc.xhat), co, co ? up(bc.A) : mk(0, 0), co ? up(bc.V) : mk(0, 0), co ? mk(nq, nleaves) : mk(0, 0))
+        nk * length(bc.xhat), co, co ? up(bc.A) : mk(0, 0), co ? up(bc.V) : mk(0, 0), co ? mk(nq, nleaves) : mk(0, 0),
+        bm, Dict{Any,Any}())
 end
 # the rows of a leaf in every stage: its values, or with a degree its coefficients (the host's `BoxWorkspace`)
 _leaf_rows(bc::BoxCode) = bc.degree === nothing ? bc.ncomp * length(bc.xhat) : size(bc.A, 1)
-# the leaves per GEMM of the near field by default: about 4·10⁶ gathered values
-_near_chunk(::Val{D}, rows::Int) where {D} = clamp(nextpow(2, (1 << 22) ÷ (3^D * rows)), 256, 1 << 15)
+# the leaves per GEMM of the near field by default, for a device of mover `to`: about `_near_values(to)` gathered
+# values, 4·10⁶ but where a backend says otherwise
+_near_chunk(::Val{D}, rows::Int, to=identity) where {D} = clamp(nextpow(2, _near_values(to) ÷ (3^D * rows)), 256, 1 << 15)
+_near_values(to) = 1 << 22
 
 # The near lists of the leaves (`leaves`, by column) through the slot classes `sc`: a leaf colleague in
 # the stack, a refined one as a pair of its slot's class, and that pair reversed (the leaf's density to
@@ -460,6 +472,7 @@ end
 
 # the GEMM outputs of the box code, zeroed like the plan's (`_zero_gemm_outputs!`)
 function _zero_gemm_outputs!(dbc::DeviceBoxCode)
+    _gemm_reads_output(dbc.F) || return dbc
     for l in eachindex(dbc.Uf)
         isempty(dbc.level_columns[l]) || fill!(dbc.Uf[l], zero(eltype(dbc.Uf[l])))
     end
@@ -467,6 +480,7 @@ function _zero_gemm_outputs!(dbc::DeviceBoxCode)
         fill!(A, zero(eltype(A)))
     end
     fill!(dbc.C, zero(eltype(dbc.C)))
+    dbc.blocks === nothing || _zero_gemm_outputs!(dbc.blocks)
     return dbc
 end
 
@@ -479,8 +493,8 @@ end
 function _device_volume_s2m!(dbc::DeviceBoxCode, l::Int, backend)
     plan = dbc.plan
     _gather_cols!(backend, 256)(dbc.Fs[l], dbc.F, plan.s2m_nodes[l]; ndrange=dbc.nq * length(plan.s2m_nodes[l]))
-    fill!(plan.Mup[l], zero(eltype(plan.Mup[l])))
-    mul!(plan.Mup[l], dbc.S2M[l], dbc.Fs[l])
+    _gemm_reads_output(plan.Mup[l]) && fill!(plan.Mup[l], zero(eltype(plan.Mup[l])))
+    _gemm!(plan.Mup[l], dbc.S2M[l], dbc.Fs[l])
     return plan
 end
 function _device_volume_far!(u, dbc::DeviceBoxCode, backend)
@@ -530,7 +544,7 @@ function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
             len = _fine_len(pch, chunks, k)
             X, Y = dbc.Xc[len], dbc.Yc[len]
             _coarse_gather!(backend, wg)(X, dbc.F, src, perm, dbc.nodes, dbc.sgn, Int32(pa), Int32(np); ndrange=size(X))
-            mul!(Y, dbc.coarse[cl], X)
+            _gemm!(Y, dbc.coarse[cl], X)
             _coarse_scatter!(backend, (wg[1], 1, wg[2]))(u, Y, dbc.coarse_tgt[cl], dbc.coarse_first[cl], dbc.coarse_block[cl], perm,
                                                         dbc.invnodes, dbc.invsgn, dbc.α, dbc.β, Int32(ra), Int32(pa), nn, dbc.co;
                                                         ndrange=(nq, size(dbc.coarse_tgt[cl], 1), nr))
@@ -545,17 +559,35 @@ function volume_potential!(u::AbstractMatrix, dbc::DeviceBoxCode, fv::AbstractMa
     eltype(u) == eltype(dbc.F) == eltype(fv) ||
         throw(ArgumentError("the densities and potentials of this DeviceBoxCode are $(eltype(dbc.F))"))
     backend = get_backend(dbc.F)
-    _zero_gemm_outputs!(dbc)
-    U = dbc.co ? dbc.C : u                       # the potentials as every stage has them: values, or coefficients
-    dbc.co && mul!(U, dbc.A, fv)                 # the densities' coefficients
-    _device_volume_densities!(dbc, dbc.co ? U : fv, backend)
-    _device_passes!(dbc.plan, (l, be) -> _device_volume_s2m!(dbc, l, be), (l, be) -> mul!(dbc.Uf[l], dbc.L2T[l], dbc.plan.pLq[l]))
-    _device_volume_far!(U, dbc, backend)
-    _device_volume_near!(U, dbc, backend)
-    if dbc.co
-        fill!(u, zero(eltype(u)))                # a device GEMM may read its output (Metal's does, at β = 0)
-        mul!(u, dbc.V, U)
-    end
+    _run_application!(() -> _volume_stages!(u, dbc, fv, backend), backend, dbc.runs, (u, fv))
     synchronize(backend)
     return u
 end
+# the launches of one application, without waiting for the device
+function _volume_stages!(u, dbc::DeviceBoxCode, fv, backend)
+    _zero_gemm_outputs!(dbc)
+    U = dbc.co ? dbc.C : u                       # the potentials as every stage has them: values, or coefficients
+    dbc.co && _gemm!(U, dbc.A, fv)               # the densities' coefficients
+    _device_volume_densities!(dbc, dbc.co ? U : fv, backend)
+    _device_volume_passes!(dbc; sync=false)
+    _device_volume_far!(U, dbc, backend)
+    _device_volume_near!(U, dbc, backend)
+    if dbc.co
+        _gemm_reads_output(u) && fill!(u, zero(eltype(u)))    # Metal's GEMM reads its output, at β = 0
+        _gemm!(u, dbc.V, U)
+    end
+    return u
+end
+# the plan's passes with the box code's leaf steps, and its translations by parent pairs where it has them
+function _device_volume_passes!(dbc::DeviceBoxCode; sync::Bool=true)
+    bm = dbc.blocks
+    m2l! = bm === nothing ? nothing : (be -> _block_m2l!(bm, dbc.plan, be))
+    return _device_passes!(dbc.plan, (l, be) -> _device_volume_s2m!(dbc, l, be),
+                           (l, be) -> _gemm!(dbc.Uf[l], dbc.L2T[l], dbc.plan.pLq[l]); sync=sync, m2l! = m2l!)
+end
+# Runs `stages()`, the launches of an application whose arrays are `args` (they and the
+# application's own buffers are all it touches), keeping in `runs` what a backend needs to
+# replay them; here directly. The CUDA extension captures them in a graph the second time
+# it sees the same arrays, and launches that graph from then on: one launch in place of a
+# few hundred to a few thousand.
+_run_application!(stages, backend, runs::Dict{Any,Any}, args::Tuple) = (stages(); nothing)
