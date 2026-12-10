@@ -1,0 +1,386 @@
+# The device box code on CUDA: how it was made faster, and what carries to Metal
+
+For an agent working on the Metal path on the M3 Max. The work is on branch
+`boxcode-cuda` (commit `e8ab492`, *Device box code on CUDA: cuBLAS, graphs,
+translations by parent pairs*, plus a calibration change in `src/volume/calibrate.jl`
+described in section 3). `docs/boxcode.md` ("Translations by parent pairs", "On CUDA")
+has the reference account. This note covers the method, the evidence, and a
+step-by-step plan for Metal. Nothing in it was run on Metal: every Metal statement
+below is either read from Metal.jl's source or a hypothesis to measure.
+
+## 1. What was wrong on CUDA
+
+The device box code was written on Metal and ran unchanged on CUDA. An RTX PRO 6000
+Blackwell was only 0.9 to 1.5 times as fast as an RTX A6000, a much weaker card. That
+pointed to fixed costs, and the profile confirmed it. The application that was
+profiled is the 60 Gaussians at `tol = 1e-5`: 1.2·10⁷ values, order 9, degree 11,
+`p = 6`, 9 levels. On the A6000 it took 50 ms of wall time, and the device was busy
+for 45.6 ms of it. The host spent the same 50 ms issuing calls. Three things stood out:
+
+| finding | cost | cause |
+|---|---|---|
+| 1155 GEMMs per application, one per slice of the near field's batches | 18.5 ms of device time at 5.5 TFLOP/s | the generic `_batched_mul!` loops over slices on non-Metal backends |
+| 2664 pool allocations and 2664 pageable host→device copies | 15 ms of host time, 1.3 ms of device time | CUDA.jl's `mul!` allocates and uploads α and β for every cuBLAS call |
+| the M2L stage: class gathers and scatters around small GEMMs | 17.0 ms (8.2 ms of it gathers and scatters) | each child pair moves one multipole of `n = 152` values; the GEMMs have inner dimension `n` |
+
+After those, the remaining cost was mostly launches: a few hundred to a few thousand
+per application, each paid on the host.
+
+## 2. How the work was done
+
+The method transfers to Metal unchanged.
+
+1. **Fix the plans.** The planner chooses order, degree, `p` and refinement from
+   wisdom, so a code change can also change the plan. Record each case's
+   `(q, n, p, refine_tol)` once and build every box code from them, with the
+   bench's settings `min_level=3, max_level=20, threaded=true` (section 6 does this).
+   Time with the bench's rule: best of at least 3 runs and 0.5 s, best of 3 rounds.
+2. **Save references from the original code.** Serialize `u` for every case before
+   changing anything, and compare every later version against it (`max|Δ|/max|u|`).
+   In Float32 the differences stayed between 2.4e-7 and 1.1e-6.
+3. **Profile one large case and one small case.** On CUDA, `CUDA.@profile` gives
+   device busy time against wall time, launch counts, per-kernel time and the host
+   API calls (allocations, copies). Large cases show where the arithmetic goes;
+   small ones show the fixed costs.
+4. **Time the stages one at a time**: io (the coefficient GEMMs, densities and far
+   field), near, and passes, with M2L timed alone as well.
+   `FlexibleFMM._device_stage_times(d, fv, 0.5; passes=true)` does this for any
+   backend.
+5. **Make one change, then re-measure** all five cases, compare with the references,
+   and run the device tests on the CPU backend (`test_device_boxcode.jl`,
+   `test_device_passes.jl`, `test_plan.jl`).
+6. **Separate arithmetic error from method error.** Compare the Float32 device
+   result with Float64 from the same plan, either on the device (CUDA) or on the
+   host (Metal has no Float64).
+7. **Re-plan.** The planner's device cost model (`src/volume/plan.jl`) prices the
+   old stages until it is recalibrated, and it now counts the near field's GEMMs with
+   the backend's chunk size.
+
+Progress on the A6000, Float32, fixed plans, one application:
+
+| case | before | round 1: cuBLAS calls, batched GEMM, graphs, no fills | round 2: M2L by parent pairs | round 3: larger near chunks |
+|---|---|---|---|---|
+| paper `1e-3` (q 13, n 16, p 6) | 1.20 ms | 0.62 | 0.50 | 0.50 |
+| two `1e-3` (7, 8, 4) | 2.36 | 0.80 | 0.60 | 0.59 |
+| two `1e-5` (10, 13, 8) | 5.19 | 3.81 | 2.85 | 2.73 |
+| many `1e-3` (6, 8, 4) | 13.05 | 8.57 | 5.35 | 5.16 |
+| many `1e-5` (9, 11, 6) | 50.3 | 33.0 | 22.9 | 21.1 |
+
+On the Blackwell the final numbers are 0.26, 0.40, 1.40, 2.55 and 9.05 ms, 1.5 to
+2.3 times the A6000. Of the 21 ms of many `1e-5` on the A6000, the near field now
+takes 14 ms and the passes 7.7 ms (6.6 ms of that M2L).
+
+## 3. The changes, and whether each applies to Metal
+
+The hooks are in `src/device_passes.jl` (section "backend hooks") and
+`src/volume/device_boxcode.jl`. The CUDA implementations are in
+`ext/FlexibleFMMCUDAExt.jl`, which serves as the worked example. Metal overrides
+belong in `ext/FlexibleFMMMetalExt.jl`.
+
+| change | where | on Metal now | what to do on Metal |
+|---|---|---|---|
+| **M2L by parent pairs** (`BlockM2L`) | `src/volume/device_m2l.jl`, on by default on every backend | **active, never measured** | Measure speed and accuracy first (section 4, step 1). |
+| **No waiting in mid-application**: `_device_passes!(…; sync=false)` in the box code path | `device_passes.jl`, `device_boxcode.jl` (`_volume_stages!`) | **active, never measured** | Check correctness: launches go to one task-local queue, so ordering should hold (step 1). |
+| `_gemm!(C, A, B)`: one GEMM | default is `mul!`; CUDA calls `CUBLAS.gemm!` with α and β kept on the device | default `mul!` | Analogue: per-call object creation in Metal.jl's `mul!` (step 3). |
+| `_batched_mul!`: the near field's batched slices | CUDA: `gemm_strided_batched!` | already one MPS call | Nothing to do. |
+| `_gemm_reads_output(A)`: whether outputs must be zeroed before a GEMM | default `true`; CUDA `false` | `true` (Metal's GEMM reads C at β = 0) | Keep, unless a `_gemm!` override proves C is not read (step 3). |
+| `_run_application!(stages, backend, runs, args)`: run one application's launches | default: run them; CUDA: capture a graph on the second call with the same arrays, then replay | runs directly | Analogue: one command buffer per application (step 4). |
+| `_near_values(to)`: values gathered per near-field chunk | default `1 << 22`; CUDA `1 << 24` | default | Sweep it (step 5). |
+| calibration times each stage through `_run_application!` | `src/volume/calibrate.jl`, `_device_stage_times` | direct | Nothing to do, unless step 4 adds a Metal `_run_application!`. |
+
+### M2L by parent pairs, in brief
+
+A box's far pairs are the children of its parent's colleagues that are not its
+neighbours. So for each pair (P, Q) of colleague parents that both have children,
+there is one update, `Pl[children of P] += B_O · M[children of Q]`. Here `B_O` is the
+`8n × 8n` block matrix of child-to-child translations, with zero blocks where two
+children are neighbours. By the cube's symmetries there is one operator per class of
+offset (face, edge, corner). Each class is applied as gather (signed permutation),
+one GEMM, then a target-owned scatter. This moves one seventh of the data of
+per-child pairs and gives GEMMs with inner dimension `8n`:
+
+| `p` | `n` | `8n` |
+|---|---|---|
+| 4 | 56 | 448 |
+| 6 | 152 | 1216 |
+| 8 | 296 | 2368 |
+
+On CUDA, M2L went from 17.0 to 6.6 ms on many `1e-5`. On the CPU (POCL) backend, an
+application of 3·10⁵ values went from 0.110 to 0.072 s.
+
+The Metal-specific risk is accuracy. `docs/boxcode.md` records that Metal's GEMM sums
+its inner dimension one term after another in Float32. On positive data the error at
+K = 2304 was `3.4e-6` of `|A|·|B|`, against `6e-7` for short sums. Signed data hid
+the effect. Multipoles are signed, so this may be harmless, but it must be measured.
+On CUDA (blocked sums), Float32 against Float64 on many `1e-5` went from `1.45e-6` to
+`1.99e-6` of `max|u|`. If Metal is clearly worse, there are two ways out:
+
+- add a hook such as `_block_m2l_default(to)` that keeps the per-class path on Metal;
+- split each block GEMM by source child into 8 slices of inner dimension `n`, as one
+  MPS batched call, and add the 8 partial products in the scatter. This is how the
+  near field already avoids long sums on Metal.
+
+## 4. A plan for Metal, in order
+
+**Step 0: set up.** Check out `boxcode-cuda`. Run
+`julia --project=. -e 'using Pkg; Pkg.resolve()'`, and do the same in `bench/gpu`.
+`Project.toml` gained `CUDA` as a weak dependency, and Manifests are gitignored. Then
+run `julia --project=bench/gpu -t auto bench/gpu/metal_boxcode.jl`. It checks against
+the host, recovery after a non-finite density, and memory; it is the existing Metal
+correctness check, and both changes active on Metal must pass it.
+
+**Step 1: measure the branch against `37dc94f` (main before it) with fixed plans.**
+Run the script in section 6 on both commits. It falls back gracefully on the old
+commit. It reports time and `|u32 − u64|/max|u|` against the host's Float64, with the
+block M2L on and off. Then:
+
+- The table below has the M3 Max's numbers from the planner's own plans (bench
+  `plan=estimate`).
+- Decide the block M2L default on Metal from speed and accuracy.
+- Confirm that the mid-application syncs are not needed: results should be identical
+  to the old commit's, up to the block M2L's rounding (compare with `blocks=off`).
+
+| problem | `tol` | q | n | p | refine_tol | `N` | run, `37dc94f` |
+|---|---|---|---|---|---|---|---|
+| paper | `1e-3` | 8 | 10 | 6 | 6.2e-2 | 61,440 | 2.7 ms |
+| two | `1e-3` | 10 | 13 | 4 | 5.5e-3 | 281,000 | 4.2 ms |
+| two | `1e-5` | 13 | 16 | 8 | 3.6e-5 | 1,171,001 | 12.3 ms |
+| many | `1e-3` | 8 | 10 | 4 | 4.7e-3 | 5,096,960 | 36.3 ms |
+| many | `1e-5` | 10 | 13 | 6 | 5.6e-5 | 13,329,000 | 132.8 ms |
+
+The refine_tol values are rounded from the bench output, so the trees may differ
+slightly from the bench's. Use the same script on both commits.
+
+The small cases are suspicious. Paper takes 2.7 ms for 6·10⁴ values (44 ns a value),
+while many `1e-5` takes 10 ns a value. That points to fixed costs, as it did on CUDA.
+
+**Step 2: find out whether an application is bound by the host.**
+- The script prints the host's time to issue an application (`_volume_stages!`
+  without waiting) next to the run time. It also prints the host cost per launch and
+  per GEMM from tiny calls.
+- On Metal, "issue ≈ run" is ambiguous. `newCommandQueue` allows only 64 uncompleted
+  command buffers, and Metal.jl makes one per launch. The host therefore blocks once
+  it is 64 launches ahead, whatever the cause.
+- The definitive view is a trace: `Metal.@profile volume_potential!(u, d, fv)`
+  (xctrace, opened in Instruments, Metal System Trace). Look at the command-buffer
+  count per application and at GPU idle gaps between them.
+- Multiply the per-launch cost by the launch count. If that is a large part of the
+  run, steps 3 and 4 are worth doing.
+
+**Step 3: make each GEMM cheaper on the host.** Read the installed Metal.jl's
+`LinearAlgebra.generic_matmatmul!`. The comment at `src/device_passes.jl:549` says the
+Mac's Metal.jl goes through MPSGraph.
+
+In Metal.jl 1.2 (`lib/mps/matrix.jl`, `matmul!`), every call does the following, all
+inside an autorelease pool:
+- builds three `MPSMatrix` wrappers (with descriptors);
+- builds a new `MPSMatrixMultiplication` (alloc + init + finalizer);
+- makes a new command buffer;
+- encodes and commits.
+
+The box code's GEMMs have fixed operands and shapes per `DeviceBoxCode`. So a
+`FlexibleFMM._gemm!(C::MtlMatrix, A::MtlMatrix, B::MtlMatrix)` override in
+`ext/FlexibleFMMMetalExt.jl` can cache the kernel object by shape and the matrix
+wrappers by buffer, offset and shape, then just encode and commit. This mirrors the
+CUDA fix, which kept α and β on the device instead of re-uploading them per call.
+
+If that path is `MPSMatrixMultiplication` with β = 0, check whether it reads C. The
+non-finite-density case of `bench/gpu/metal_boxcode.jl` is the test. If C is not
+read, `FlexibleFMM._gemm_reads_output(::MtlArray) = false` removes the fills
+(7 μs each). Otherwise keep them.
+
+**Step 4: one command buffer per application, the Metal analogue of a CUDA graph.**
+Metal.jl's launch (`src/compiler/execution.jl`, `(kernel::HostKernel)(args...)`)
+does this for every kernel:
+- creates a command buffer and a compute encoder;
+- allocates argument buffers;
+- registers a completion handler (a Julia callback) that frees them;
+- commits.
+
+KernelAbstractions' Metal backend goes through that path. A `_run_application!`
+override for `MetalBackend` could instead record an application into one command
+buffer: an encoder per kernel, or one serial encoder; MPS encodes straight into the
+command buffer between encoders. It would keep the argument buffers until completion
+and commit once.
+
+This means owning the kernel-launch path for the box code's kernels, so it is the
+largest change here. Do it only if step 2 shows launches dominate.
+
+Things to keep from the CUDA version:
+- the replay key (array type, address, size, strides);
+- the first-seen / second-seen logic;
+- a direct fallback.
+
+Metal also has indirect command buffers, which are recordable and replayable. MPS
+cannot be encoded into them, so they fit less well.
+
+**Step 5: tune the near-field chunk.** Try `DeviceBoxCode(…; near_chunk=k)` for `k`
+from the default up to 4 to 8 times it, on many `1e-3` and `1e-5`. On CUDA, 4 times
+the default gained 3 to 8%. If it helps on Metal, add
+`FlexibleFMM._near_values(::Type{<:MtlArray}) = …` to the Metal extension. The
+planner's counts follow automatically (`_device_counts(…, to)`).
+
+**Step 6 (optional): merge the per-level leaf steps.** What remains per level is M2M,
+L2L and the leaf GEMMs, and `docs/boxcode.md` names these as the floor of small trees
+on Metal. For `Laplace3D` with the cube method these identities hold exactly (checked
+on CUDA):
+- folded `S2M[l] = (w_l/w_3)^3 · S2M[3]`;
+- folded `L2T[l] = L2T[3]`;
+- `s2m_nodes[l] == leaf_nodes[l]` at every level.
+
+So the S2M and L2T steps of all levels could each be one GEMM, with a per-column
+scale. M2M and L2L are recursions and stay per level. Check the identities for other
+homogeneous kernels before relying on them.
+
+**Step 7: recalibrate the shipped Metal wisdom.** `src/volume/boxcode_wisdom.toml` holds
+the M3 Max's host and `MetalBackend` entries from 2026-12-08. Every change above makes
+the Metal entry stale. On CUDA the stale wisdom predicted 2 to 6 times the real run
+time.
+
+1. Run `julia --project=. -t auto -O3 bench/volume/bench.jl device=metal calibrate=true wisdom=metal_f32_wisdom.toml problem=paper,two,many tol=1e-3,1e-5 plan=estimate`.
+   This takes about 15 minutes, then benches the problems with the new wisdom.
+2. Replace the `MetalBackend` entry of the shipped file with the new one, and update
+   the file's header comment.
+
+**Step 8: write it up.** Add the Metal results to `docs/boxcode.md` ("On a device"
+has the Metal tables; "Translations by parent pairs" has a placeholder: "On Metal …
+they are not measured yet"). The user asks to confirm before anything is staged or
+committed.
+
+## 5. Things learned the hard way
+
+- **What a captured graph needs** (CUDA; the same would apply to a recorded Metal
+  command buffer):
+  - no `synchronize` inside the application;
+  - no allocations or host↔device copies whose host memory may go away;
+  - every buffer at a fixed address across calls;
+  - no per-call scalars: kernel arguments are frozen at capture.
+
+  The box code satisfies these through `_volume_stages!`. The persistent α/β constants
+  were needed partly for this.
+- **POCL compile times.** KernelAbstractions' CPU backend is POCL in KA 0.10, and each
+  new kernel and element type compiles in seconds. `test_device_boxcode.jl` takes
+  about 3.5 minutes alone and about 1 minute after the host tests have warmed up.
+  That difference is compilation, not a regression.
+- **Test failures that predate this work:**
+  - `test_device_passes.jl`, "Yukawa 2D, circles": `besselk` will not compile on POCL.
+  - `test_plan.jl`, two failures: KA 0.10 names its CPU backend "POCLBackend" where
+    the tests expect "CPU".
+- **`test_plan.jl` counts translations through `built_m2l`.** With parent pairs, the
+  count is the operators' nonzero blocks times the pairs. It must equal the planner's
+  child-pair count, which also checks that parent pairs cover exactly the child pairs.
+- **Metal.jl's queue is task-local** (`global_queue` uses `task_local_storage`).
+  Launches from different tasks are not ordered with respect to each other. Keep an
+  application's launches on one task.
+- **Metal has run at two speeds for seconds at a time.** That is why the bench takes
+  the best of 3 rounds with a GC and a pause between them.
+
+## 6. Script: fixed plans, block M2L on and off, accuracy, stages, issue time
+
+Save it anywhere outside the repo. Run it with whichever environment loads Metal (the
+user's bench runs used `--project=.`). On `37dc94f` it skips what that commit lacks.
+
+```julia
+# julia --project=. -t auto -O3 metal_diag.jl [cases=1,2,3,4,5] [blocks=both|on|off] [stages=true]
+using FlexibleFMM, Metal, StaticArrays, Random, LinearAlgebra, Printf
+import KernelAbstractions as KA
+
+# the bench's 3D problems (bench/volume/bench.jl): f = -Δu of Gaussians u
+struct Gaussians{V}; g::V; end
+function (m::Gaussians)(x::Vararg{Real,D}) where {D}
+    s = 0.0
+    for (c, σ, a) in m.g
+        r2 = sum(abs2, SVector(x) .- c)
+        r2 < 40σ^2 && (s += a * (2D / σ^2 - 4 * r2 / σ^4) * exp(-r2 / σ^2))
+    end
+    return s
+end
+function many3(n, seed)
+    rng = MersenneTwister(seed)
+    return Gaussians([(SVector{3}(0.3 .+ 0.4 .* rand(rng, 3)), 0.005 * 8^rand(rng), randn(rng)) for _ in 1:n])
+end
+function problem3(name)
+    name == "paper" && return Gaussians([(SVector(0.5, 0.5, 0.5), 1 / sqrt(160), 1.0)])
+    name == "two" && return Gaussians([(SVector(0.40, 0.45, 0.52), 0.06, 1.0), (SVector(0.62, 0.57, 0.44), 0.03, 0.7)])
+    name == "many" && return many3(60, 1)
+    error(name)
+end
+
+# the M3 Max's plans (bench plan=estimate with the shipped wisdom): problem, tol, order, degree, p, refine_tol
+const PLANS = [("paper", 1e-3, 8, 10, 6, 6.2e-2), ("two", 1e-3, 10, 13, 4, 5.5e-3), ("two", 1e-5, 13, 16, 8, 3.6e-5),
+               ("many", 1e-3, 8, 10, 4, 4.7e-3), ("many", 1e-5, 10, 13, 6, 5.6e-5)]
+
+function steady(g; mintime=0.5, rounds=3)          # the bench's rule
+    t = Inf
+    for r in 1:rounds
+        r > 1 && (GC.gc(); sleep(1))
+        k, t0 = 0, time()
+        while k < 3 || time() - t0 < mintime
+            t = min(t, @elapsed g()); k += 1
+        end
+    end
+    return t
+end
+# the host's time to make an application's launches, not waiting for the device
+function issue_time(u, d, fv, be)
+    t = Inf
+    for _ in 1:10
+        KA.synchronize(be)
+        t0 = time_ns()
+        FlexibleFMM._volume_stages!(u, d, fv, be)
+        t = min(t, (time_ns() - t0) / 1e9)
+        KA.synchronize(be)
+    end
+    return t
+end
+
+kv = Dict(split(a, "=")[1] => split(a, "=")[2] for a in ARGS)
+cases = haskey(kv, "cases") ? parse.(Int, split(kv["cases"], ",")) : collect(eachindex(PLANS))
+branch = hasfield(FlexibleFMM.DeviceBoxCode, :blocks)          # boxcode-cuda or later
+blocks = !branch ? [nothing] : get(kv, "blocks", "both") == "both" ? [true, false] : [kv["blocks"] == "on"]
+
+# the host's cost of a launch and of a small GEMM
+x = Metal.zeros(Float32, 16); fill!(x, 1f0); Metal.synchronize()
+tl = @elapsed (for _ in 1:2000; fill!(x, 1f0); end; Metal.synchronize())
+A = Metal.rand(Float32, 64, 64); B = Metal.rand(Float32, 64, 64); C = similar(A)
+mul!(C, A, B); Metal.synchronize()
+tg = @elapsed (for _ in 1:2000; mul!(C, A, B); end; Metal.synchronize())
+@printf("per launch (fill! of 16 values) %.1f μs, per GEMM (64×64) %.1f μs\n", 1e6tl / 2000, 1e6tg / 2000)
+
+box = (zero(SVector{3,Float64}), 1.0)
+for c in cases
+    pname, tol, q, n, p, rt = PLANS[c]
+    bc = BoxCode(CubeKernelIndependent{3}(Laplace3D(); p=p), problem3(pname); bbox=box, tol=tol, order=q, degree=n,
+                 refine_tol=rt, min_level=3, max_level=20, threaded=true)
+    u64 = volume_potential(bc)                                  # the host's, in Float64
+    fv = MtlArray(Float32.(bc.density))
+    be = KA.get_backend(fv)
+    for b in blocks
+        d = b === nothing ? DeviceBoxCode(bc, MtlArray; eltype=Float32) :
+                            DeviceBoxCode(bc, MtlArray; eltype=Float32, block_m2l=b)
+        u = similar(fv)
+        volume_potential!(u, d, fv)
+        t = steady(() -> volume_potential!(u, d, fv))
+        err = maximum(abs.(Array(u) .- u64)) / maximum(abs.(u64))
+        @printf("%-5s %.0e q %2d n %2d p %d | N %9d | blocks %-5s | run %8.3f ms | %7.1f M/s | |u32-u64|/max|u| %.2e\n",
+                pname, tol, q, n, p, length(u64), something(b, "-"), 1e3t, length(u64) / t / 1e6, err)
+        if branch && get(kv, "stages", "true") == "true"
+            st = FlexibleFMM._device_stage_times(d, fv, 0.5; passes=true)
+            ti = issue_time(u, d, fv, be)
+            @printf("      stages: io %.3f near %.3f passes %.3f, sum %.3f ms (all %.3f) | issue %.3f ms\n",
+                    1e3st["io"], 1e3st["near"], 1e3st["passes"], 1e3(st["io"] + st["near"] + st["passes"]),
+                    1e3st["all"], 1e3ti)
+        end
+        d = nothing; GC.gc()
+    end
+end
+```
+
+Reading the output:
+- **Block M2L on against off** gives the speed and accuracy decision for Metal.
+  `|u32−u64|/max|u|` was between 0.6e-6 and 2e-6 on CUDA.
+- **The stage sum against `all`** shows how much the application loses between
+  stages. On CUDA, timed directly, the sum was 0.97 to 1.15 times `all`, highest on
+  the small trees.
+- **The issue time against the run**, together with the per-launch cost and a trace,
+  shows how much is host-bound (step 2).

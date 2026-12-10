@@ -59,21 +59,24 @@ function _host_stage_times(bc::BoxCode, mintime::Real; passes::Bool, per_leaf::B
     return t
 end
 # The stages of the device box code: io (values in and out, densities, the far field's copy), near and the whole
-# application (all); with `passes` the passes
+# application (all); with `passes` the passes. Each stage is run as an application is (`_run_application!`): on CUDA
+# a graph's replay, without the host's launches, which timed directly put the stages' sum 14 to 15% above the
+# application on trees of 10⁵ values (an RTX A6000; 0 to 4% as replays)
 function _device_stage_times(d::DeviceBoxCode, fv, mintime::Real; passes::Bool)
     be = get_backend(d.F)
     sync() = synchronize(be)
+    stage(f) = (runs = Dict{Any,Any}(); () -> _run_application!(f, be, runs, ()))
     u = similar(fv)
     U = d.co ? d.C : u
     F = d.co ? d.C : fv
     t = Dict{String,Float64}()
     t["all"] = _best_time(() -> volume_potential!(u, d, fv), sync, mintime)
-    t["io"] = (d.co ? _best_time(() -> _gemm!(d.C, d.A, fv), sync, mintime) : 0.0) +
-              _best_time(() -> _device_volume_densities!(d, F, be), sync, mintime) +
-              _best_time(() -> _device_volume_far!(U, d, be), sync, mintime) +
-              (d.co ? _best_time(() -> (_gemm_reads_output(u) && fill!(u, 0); _gemm!(u, d.V, d.C)), sync, mintime) : 0.0)
-    t["near"] = _best_time(() -> _device_volume_near!(U, d, be), sync, mintime)
-    passes && (t["passes"] = _best_time(() -> _device_volume_passes!(d), sync, mintime))
+    t["io"] = (d.co ? _best_time(stage(() -> _gemm!(d.C, d.A, fv)), sync, mintime) : 0.0) +
+              _best_time(stage(() -> _device_volume_densities!(d, F, be)), sync, mintime) +
+              _best_time(stage(() -> _device_volume_far!(U, d, be)), sync, mintime) +
+              (d.co ? _best_time(stage(() -> (_gemm_reads_output(u) && fill!(u, 0); _gemm!(u, d.V, d.C))), sync, mintime) : 0.0)
+    t["near"] = _best_time(stage(() -> _device_volume_near!(U, d, be)), sync, mintime)
+    passes && (t["passes"] = _best_time(stage(() -> _device_volume_passes!(d; sync=false)), sync, mintime))
     return t
 end
 
