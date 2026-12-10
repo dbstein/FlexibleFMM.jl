@@ -539,7 +539,7 @@ struct ColumnTiles
 end
 # the tiles of `ncol` columns of `n` rows, about `per` entries per work-item, the
 # workgroup's size and the range of the launch
-function _column_tiles(n::Int, ncol::Int, per::Int=8)
+function _column_tiles(n::Int, ncol::Int, per::Int)
     passes = cld(max(n, 1), 256)                # rows of a column per work-item
     rs = cld(max(n, 1), passes)
     cpg = 256 ÷ rs
@@ -547,6 +547,17 @@ function _column_tiles(n::Int, ncol::Int, per::Int=8)
     gs = cpg * rs
     return ColumnTiles(Int32(rs), Int32(cpg), Int32(K), ncol), gs, gs * cld(ncol, cpg * K)
 end
+# The entries per work-item of the column tiles on a backend (`per` of `_column_tiles`;
+# the class scatter takes 1 everywhere), and whether the kernels that run a workgroup per
+# column whose entries are sums (`_block_scatter!`, `_pair_scatter!`,
+# `_near_scatter_range!`) split a column's rows over several workgroups, one entry per
+# work-item. Both are the Metal measurements' choice by default. The CUDA extension takes
+# 1 and the split: on an RTX A6000 and an RTX PRO 6000 Blackwell eight entries made the
+# small launches of the column moves 2-3 times slower, and a workgroup per column left
+# most of the device idle when a chunk has few columns (the parent pairs' scatter 4 times
+# slower on a tree of 876 leaves), the sums of every entry in the same order either way.
+_tile_per(backend) = 8
+_split_rows(backend) = false
 # a work-item's first column and its first row
 @inline function _tile_start(G, l, tl::ColumnTiles)
     l0 = l % Int32 - Int32(1)
@@ -784,10 +795,10 @@ function _device_leaf_locals!(plan::DevicePlan, l::Int, backend)
     Lc = plan.locals
     if plan.pinv
         _pinv_apply!(plan.Ldn[l], plan.Uh_dn[l], plan.invS_dn[l], plan.V_dn[l], plan.pLq[l], plan.tdn[l], plan.pinv_scale[l])
-        tl, gs, nr = _column_tiles(plan.nloc, nq)
+        tl, gs, nr = _column_tiles(plan.nloc, nq, _tile_per(backend))
         _scatter_cols!(backend, gs)(Lc, plan.Ldn[l], plan.leaf_nodes[l], one(eltype(Lc)), tl; ndrange=nr)
     else                                # the locals are the partial locals
-        tl, gs, nr = _column_tiles(plan.pll, nq)
+        tl, gs, nr = _column_tiles(plan.pll, nq, _tile_per(backend))
         _scatter_cols!(backend, gs)(Lc, plan.pLq[l], plan.leaf_nodes[l], one(eltype(Lc)), tl; ndrange=nr)
     end
     return plan
@@ -815,7 +826,7 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
         nq = length(plan.s2m_nodes[l])
         if nq > 0
             leaf_multipoles!(l, backend)
-            tl, gs, nr = _column_tiles(Nm, nq)
+            tl, gs, nr = _column_tiles(Nm, nq, _tile_per(backend))
             _scatter_cols!(backend, gs)(Mp, plan.Mup[l], plan.s2m_nodes[l], one(eltype(Mp)), tl; ndrange=nr)
         end
         if l < L
@@ -823,7 +834,7 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
             B = plan.B[l]
             _copy_range!(backend, 256)(B, Mp, 0, (plan.lo[l+1] - 1) * Nm; ndrange=nch * Nm * ng)
             _device_m2m!(plan, l, B, ng, backend)
-            tl, gs, nr = _column_tiles(Nm, ng)
+            tl, gs, nr = _column_tiles(Nm, ng, _tile_per(backend))
             _scatter_cols!(backend, gs)(Mp, plan.tM[l], plan.group_parent[l+1], eltype(Mp)(plan.m2m_scale[l]), tl; ndrange=nr)
         end
     end
@@ -842,17 +853,17 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
         if l > 3
             ng = plan.nl[l] ÷ nch
             G = plan.G[l]
-            tl, gs, nr = _column_tiles(pll, ng)
+            tl, gs, nr = _column_tiles(pll, ng, _tile_per(backend))
             _gather_cols!(backend, gs)(G, Pl, plan.group_parent[l], tl; ndrange=nr)
             _device_l2l!(plan, l, G, ng, backend)
-            tl, gs, nr = _column_tiles(pll, nch * ng)
+            tl, gs, nr = _column_tiles(pll, nch * ng, _tile_per(backend))
             _add_children!(backend, gs)(Pl, plan.Y[l], pll, plan.lo[l] - 1, eltype(Pl)(plan.l2l_scale[l-1]), tl; ndrange=nr)
         end
         plan.merged || _device_m2l!(plan, l, backend, empty)
         # the densities of the level's real leaves only (the propagation runs on the partials)
         nq = length(plan.leaf_nodes[l])
         if nq > 0
-            tl, gs, nr = _column_tiles(pll, nq)
+            tl, gs, nr = _column_tiles(pll, nq, _tile_per(backend))
             _gather_cols!(backend, gs)(plan.pLq[l], Pl, plan.leaf_nodes[l], tl; ndrange=nr)
             leaf_locals!(l, backend)
         end
@@ -873,7 +884,7 @@ function _device_m2l!(plan::DevicePlan, l::Int, li::DeviceLevelLists, chunks::Ve
     Mp, Pl = plan.multipoles, plan.plocals
     for ch in chunks
         Gc, Yc = plan.Gc[ch.len], plan.Yc[ch.len]
-        tl, gs, nr = _column_tiles(size(Gc, 1), size(Gc, 2))
+        tl, gs, nr = _column_tiles(size(Gc, 1), size(Gc, 2), _tile_per(backend))
         _class_gather!(backend, gs)(Gc, Mp, li.src, li.f, Int32(ch.a), Int32(ch.npk), plan.idx, plan.sgn, plan.mlog, Val(plan.nb), tl;
                                     ndrange=nr)
         if isempty(plan.M2Lb[l])

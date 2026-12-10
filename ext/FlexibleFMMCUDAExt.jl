@@ -58,6 +58,10 @@ FlexibleFMM._near_values(::Type{<:CuArray}) = 1 << 24
 # at 25 TFLOP/s. The matvec of 10⁶ points (ppl 800) takes 14 to 17% less there (uniform 13.4 → 11.5 ms, clustered
 # 26.7 → 22.2), 0 to 4% less on an RTX A6000.
 FlexibleFMM._m2l_chunk(::Type{<:CuArray}) = 16384
+# the column moves one entry a work-item, and the scatters that run a workgroup per column split its rows over
+# several (`_tile_per`, `_split_rows`, device_passes.jl: measured on an RTX A6000 and an RTX PRO 6000 Blackwell)
+FlexibleFMM._tile_per(::CUDABackend) = 1
+FlexibleFMM._split_rows(::CUDABackend) = true
 
 # An application is the same launches on the same arrays every time, so it is captured
 # in a graph and the graph launched: one launch for the few hundred to few thousand of the

@@ -215,20 +215,23 @@ end
 end
 # Pl[(rtgt[u] − 1)·n + e] += rscale[u]·Σ_p sgn[i, f]·Yc[i, p − a + 1], i = inv[e, f], over the pairs p of run u = r1+t−1
 # within the chunk a:a+npk−1: Π_g of the products, into the target parent's children. A work-item owns its entries;
-# a workgroup per run, its work-items along the entries e.
+# a workgroup per run, its work-items along the entries e (`nrb` workgroups per run with `_split_rows`, each taking
+# every `nrb`-th stretch of them).
 @kernel function _block_scatter!(Pl, @Const(Yc), @Const(rtgt), @Const(rptr), @Const(rscale), @Const(fs), a::Int32, npk::Int32,
-                                 r1::Int32, @Const(inv), @Const(sgn))
-    t = @index(Group, Linear)
+                                 r1::Int32, @Const(inv), @Const(sgn), nrb::Int32)
+    g = @index(Group, Linear) % Int32 - Int32(1)
     l = @index(Local, Linear)
     gs = @groupsize()[1]
     @inbounds begin
         nb = size(inv, 1)
-        u = Int(r1) + t - 1
+        t0 = g ÷ nrb
+        rb = g - t0 * nrb
+        u = Int(r1) + Int(t0)
         q0 = max(Int(rptr[u]), Int(a))
         q1 = min(Int(rptr[u+1]) - 1, Int(a) + Int(npk) - 1)
         o = (Int(rtgt[u]) - 1) * size(Pl, 1)
         su = rscale[u]
-        e = l
+        e = Int(rb) * gs + l
         while e <= nb
             acc = zero(eltype(Pl))
             for p in q0:q1
@@ -237,7 +240,7 @@ end
                 acc += sgn[i, f] * Yc[i, p-Int(a)+1]
             end
             Pl[o+e] += su * acc
-            e += gs
+            e += Int(nrb) * gs
         end
     end
 end
@@ -247,12 +250,13 @@ function _block_m2l!(bm::BlockM2L, plan::DevicePlan, backend)
     Mp, Pl = plan.multipoles, plan.plocals
     nb = size(bm.idx, 1)
     gb = min(nb, 256)
+    nrb = _split_rows(backend) ? cld(nb, gb) : 1
     for ch in bm.chunks
         Gc, Yc = bm.Gc[ch.len], bm.Yc[ch.len]
         _block_gather!(backend, gb)(Gc, Mp, bm.src, bm.f, Int32(ch.a), Int32(ch.npk), bm.idx, bm.sgn; ndrange=gb * size(Gc, 2))
         _gemm!(Yc, bm.B[ch.class], Gc)
         _block_scatter!(backend, gb)(Pl, Yc, bm.rtgt, bm.rptr, bm.rscale, bm.f, Int32(ch.a), Int32(ch.npk), Int32(ch.r1),
-                                     bm.inv, bm.sgn; ndrange=gb * (ch.r2 - ch.r1 + 1))
+                                     bm.inv, bm.sgn, Int32(nrb); ndrange=gb * nrb * (ch.r2 - ch.r1 + 1))
     end
     return plan
 end

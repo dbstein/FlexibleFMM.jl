@@ -152,3 +152,59 @@ Part 2, measured on top of part 1:
 
 The measurement scripts are scratch files on the Metal machine, not in the repository.
 They follow your section 2 exactly.
+
+## 5. Measured on CUDA: the answers
+
+Measured on an RTX A6000 (ccblin013) and an RTX PRO 6000 Blackwell (workergpu175), Float32,
+the five fixed CUDA plans of the box code (`docs/notes/boxcode_cuda_to_metal.md`,
+section 2) and the particle FMM of `bench/bench.jl dim=3 N=1000000 ppl=800
+kernel=laplace device=cuda precision=float32 tree=device fast=true` (uniform,
+circle, clustered). "Before" is `boxcode-cuda` at `fbdbca0`, which has the particle
+FMM work on top of `8d8bb6f`; "merged" is that branch with this one merged in.
+
+**Bitwise equality: yes, everywhere.** All five box code plans and all three particle
+cases give the same output, bitwise, on both GPUs, with every setting below.
+
+**Times, as merged: neutral, with some regressions.** On the box code the per-column
+gathers are faster on CUDA (Blackwell, many `1e-5`, μs per application: `_block_gather`
+283 → 143, `_coarse_scatter` 387 → 258, `_stack_gather` 624 → 533, `_pair_gather` 239 →
+208). Three kinds of kernel are slower:
+- **The column moves at 8 entries per work-item** (`_gather_cols`, `_scatter_cols`,
+  `_add_children`): 2–3× slower on the small plans (two `1e-3`: 10 → 29 μs and 7 → 22 μs).
+  A launch of a few thousand work-items does not fill 188 SMs. `per` = 1 restores the
+  old times exactly, 2 is about the same, 4 and 8 are slower. On the particle FMM `per`
+  makes no difference (1, 2, 4, 8 within 2% on both GPUs, class gathers included).
+- **The scatters with a workgroup per column** (`_block_scatter!`, `_pair_scatter!`,
+  `_near_scatter_range!`): when a chunk has few columns, 256 work-items per column
+  leave most of the device idle. `_block_scatter!` went from 17 to 73 μs on two `1e-5`
+  (Blackwell; 41 → 111 on the A6000), whose chunks have about a hundred target parents
+  of 2368 rows.
+
+**The fix: two settings by backend.** `_tile_per(backend)` (the `per` of the column
+tiles, 8 by default) and `_split_rows(backend)` (false by default) are in
+`src/device_passes.jl`. With `_split_rows` the three scatters above take `nrb =
+cld(rows, groupsize)` workgroups per column, the group number split in Int32 as
+`(column, row block)`. Each work-item then has one entry, and every entry's sum runs in
+the same order, so the outputs are unchanged. The CUDA extension sets `per = 1` and the
+split. The defaults keep your Metal choices, so nothing changes on Metal.
+
+| plan (ms per application) | A6000 before → merged → with the CUDA settings | Blackwell before → merged → with the CUDA settings |
+|---|---|---|
+| paper `1e-3` | 0.500 → 0.536 → 0.509 | 0.254 → 0.300 → 0.268 |
+| two `1e-3` | 0.599 → 0.655 → 0.616 | 0.397 → 0.410 → 0.363 |
+| two `1e-5` | 2.757 → 2.903 → 2.790 | 1.426 → 1.511 → 1.410 |
+| many `1e-3` | 5.138 → 5.307 → 5.237 | 2.539 → 2.553 → 2.502 |
+| many `1e-5` | 22.09 → 21.86 → 21.74 | 9.321 → 9.148 → 8.947 |
+
+The split takes `_pair_scatter!` on many `1e-5` to 156 μs on the Blackwell, from 272
+before your change and 298 as merged; on the A6000 to 586, from 543 and 685.
+`_near_scatter_range!` remains about 20% slower than before on the Blackwell (215 →
+262 μs on many `1e-5`), split or not; it is 2–3% of an application.
+
+**For Metal:** the split may also help there on small trees, whose chunks have few
+columns against the M3 Max's 40 cores. To try it, define
+`FlexibleFMM._split_rows(::MetalBackend) = true` in the Metal extension and run the
+five plans.
+
+**Compilation:** each new group size is another compiled variant on first use, as you
+expected; captured graphs replay as before.
