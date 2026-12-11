@@ -111,10 +111,12 @@ function run_case(label, m, pts, τ; ppl, to=nothing, nerr=500, K64=nothing, pts
         st = FMMState(f, expansion_eltype(m, T, eltype(τ)), T, eltype(τ))
         st.sources[1] .= pts[perm]; st.τ[1] .= τ[perm]
         # the first application of a fresh state (it creates the method's workspaces, the
-        # spectral one of the cube method in particular), then the warm passes, best of three
-        t_first = @elapsed (upward_pass!(st, f); downward_pass!(st, f); evaluate_at_sources(f, st))
+        # spectral one of the cube method in particular), then the warm passes, best of three;
+        # no translations to the leaves without points, which a matvec does not read (as
+        # `device_matvec!`)
+        t_first = @elapsed (upward_pass!(st, f); downward_pass!(st, f; empty_leaves=false); evaluate_at_sources(f, st))
         t_up = minimum(@elapsed(upward_pass!(st, f)) for _ in 1:3)
-        t_down = minimum(@elapsed(downward_pass!(st, f)) for _ in 1:3)
+        t_down = minimum(@elapsed(downward_pass!(st, f; empty_leaves=false)) for _ in 1:3)
         t_self = minimum(@elapsed(evaluate_at_sources(f, st)) for _ in 1:3)
         t_mv = t_up + t_down + t_self
         @printf "%-36s ppl=%-4d N=%-8d %2d lev | tree %7.1f | first %7.1f | up %7.1f | down %7.1f | self %7.1f | matvec %7.1f ms (%5.0f kpts/s/core) | with tree %7.1f ms (%5.0f)\n" label ppl N nlevels(f) 1e3t_tree 1e3t_first 1e3t_up 1e3t_down 1e3t_self 1e3t_mv kpsc(N, t_mv, cores) 1e3(t_tree + t_mv) kpsc(N, t_tree + t_mv, cores)

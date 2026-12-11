@@ -335,9 +335,8 @@ function boxcode_threads_and_fold(bc, ws)
     D = length(first(bc.xhat))
     S = Dict(l => _volume_s2m(f.method, f.ops[l], bc.order, width(tree, l), Val(D)) for l in 3:nlevels(tree))
     check = function (pM, state, f, l)
-        off = first(tree.level_range[l]) - 1
-        for i in f.s2m_nodes[l]
-            pM[:, i-off] = S[l] * ws.F[:, i]
+        for (q, i) in enumerate(f.s2m_nodes[l])
+            pM[:, q] = S[l] * ws.F[:, i]
         end
         return pM
     end

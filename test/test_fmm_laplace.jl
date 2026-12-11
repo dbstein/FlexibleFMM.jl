@@ -124,3 +124,57 @@ end
     @test mrd(evaluate(f, st, targets), direct(Laplace2D(), pts, τ, targets)) < 1e-9
     @test mrd(evaluate_at_sources(f, st), direct_self(Laplace2D(), pts, τ)) < 1e-9
 end
+
+@testset "empty_leaves=false: no translations to the leaves without points, $mname" for (mname, m, pts, targets, o) in (
+        ("KI 2D", KernelIndependent(Laplace2D(); nequiv=40), mixed_points(MersenneTwister(92), 6000),
+         uniform_points(MersenneTwister(93), 3000), P2(0, 0)),
+        ("cube 3D", CubeKernelIndependent{3}(Laplace3D(); p=6), mixed_points3(MersenneTwister(92), 6000),
+         uniform_points3(MersenneTwister(93), 3000), P3(0, 0, 0)))
+    rngl = MersenneTwister(94)
+    N = length(pts)
+    τ = randn(rngl, N)
+    f = FMM(m, pts; ppl=30, bbox=(o, 1.0))
+    t = f.tree
+    haspts(i) = !isempty(t.points[i])
+    st = build_expansions(f, pts, τ)
+    sk = build_expansions(f, pts, τ; empty_leaves=false)
+    # the lists: the tree's pairs whose target has points, in both views and in the same order
+    lists, leaves, nopts = FlexibleFMM._point_lists(sk, f)
+    byoffset(il) = [(il.tgt[q], il.src[q], fi) for fi in 1:length(il.offset_ptr)-1 for q in FlexibleFMM.pair_range(il, fi)]
+    bytarget(il) = [(il.torder[q], il.tsrc[k], il.tfar[k]) for q in eachindex(il.torder) for k in il.tptr[q]:il.tptr[q+1]-1]
+    @test all(byoffset(pl) == filter(p -> haspts(p[1]), byoffset(il)) for (il, pl) in zip(t.ilists, lists))
+    @test all(bytarget(pl) == filter(p -> haspts(p[1]), bytarget(il)) for (il, pl) in zip(t.ilists, lists))
+    @test sum(length(pl.tgt) for pl in lists) < sum(length(il.tgt) for il in t.ilists)
+    @test leaves == [filter(haspts, ls) for ls in f.leaf_nodes]
+    @test !isempty(nopts) && all(i -> t.leaf[i] && !haspts(i) && t.level[i] >= 3, nopts)
+    # at the points: as with every leaf translated; the locals of the leaves without points NaN
+    @test evaluate_at_sources(f, sk) ≈ evaluate_at_sources(f, st) rtol = 1e-13
+    @test all(i -> all(isnan, view(sk.locals, :, i)), nopts)
+    lp = reduce(vcat, leaves)
+    @test sk.locals[:, lp] ≈ st.locals[:, lp] rtol = 1e-13
+    # elsewhere: NaN in the leaves without points, the rest as with every leaf translated
+    e = [locate(t, x) in nopts for x in targets]
+    ut, uk = evaluate(f, st, targets), evaluate(f, sk, targets)
+    @test any(e) && all(isnan, uk[e]) && !any(isnan, uk[.!e])
+    @test uk[.!e] ≈ ut[.!e] rtol = 1e-13
+    # dual densities through the skipped translations
+    w = randn(rngl, N)
+    ud = evaluate_at_sources(f, build_expansions(f, pts, ForwardDiff.Dual{:e}.(τ, w); empty_leaves=false))
+    @test ForwardDiff.value.(ud) ≈ evaluate_at_sources(f, st) rtol = 1e-12
+    @test ForwardDiff.partials.(ud, 1) ≈ evaluate_at_sources(f, build_expansions(f, pts, w)) rtol = 1e-12
+    # the state again with the default: every leaf translated
+    build_expansions!(sk, f, pts, τ)
+    @test !any(isnan, sk.locals) && evaluate(f, sk, targets) == ut
+end
+
+@testset "empty_leaves=false with a target-only group" begin
+    rngl = MersenneTwister(95)
+    pts, tg = mixed_points3(rngl, 4000), uniform_points3(rngl, 2000)
+    τ = randn(rngl, 4000)
+    f = FMM(CubeKernelIndependent{3}(Laplace3D(); p=6), (pts, tg); ppl=30, bbox=(P3(0, 0, 0), 1.0))
+    st = build_expansions(f, (pts, tg), (τ, nothing))
+    sk = build_expansions(f, (pts, tg), (τ, nothing); empty_leaves=false)
+    # a leaf with targets of the second group alone has points: it is translated
+    @test any(i -> !isempty(f.tree.gpoints[2][i]) && isempty(f.tree.gpoints[1][i]), reduce(vcat, f.leaf_nodes))
+    @test all(g -> evaluate_at_sources(f, sk, g) ≈ evaluate_at_sources(f, st, g), 1:2)
+end

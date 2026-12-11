@@ -141,14 +141,13 @@ function _chunks(n::Int, nchunks::Int)
     return [((c - 1) * n ÷ nchunks + 1):(c * n ÷ nchunks) for c in 1:nchunks]
 end
 
-# S2M of the listed nodes into the columns of `pM` (local to the level starting at `first`)
-function _s2m_level!(pM::AbstractMatrix, m::AbstractMethod, ops, nodes::Vector{Int}, first::Int,
-                     tree::Tree, sources::Vector, τ::Tuple)
+# S2M of the listed nodes into the columns of `pM`, one per node in the list's order
+function _s2m_level!(pM::AbstractMatrix, m::AbstractMethod, ops, nodes::Vector{Int}, tree::Tree, sources::Vector, τ::Tuple)
     chunks = _chunks(length(nodes), 4 * Threads.nthreads())
     Threads.@threads :dynamic for ch in chunks
         @inbounds for q in ch
             node = nodes[q]
-            col = view(pM, :, node - first + 1)
+            col = view(pM, :, q)
             fill!(col, zero(eltype(col)))
             _s2m_groups!(col, m, ops, tree, node, center(tree, node), sources, τ, 1)
         end
@@ -167,15 +166,16 @@ end
 end
 @inline _s2m_groups!(col, m, ops, tree, node, c, sources, ::Tuple{}, g::Int) = col
 
-# the partial multipoles of level `l`'s childless nodes from the state's point sources
+# the partial multipoles of level `l`'s childless nodes with sources from the state's point sources
 _s2m_sources!(pM::AbstractMatrix, state::FMMState, f::FMM, l::Int) =
-    _s2m_level!(pM, f.method, f.ops[l], f.s2m_nodes[l], first(f.tree.level_range[l]), f.tree, state.sources, state.τ)
+    _s2m_level!(pM, f.method, f.ops[l], f.s2m_nodes[l], f.tree, state.sources, state.τ)
 
 # `leaf_multipoles!(pM, state, f, l)` fills the partial multipoles of level `l`'s
-# childless nodes (columns local to the level, zeroed beforehand): from the state's
-# point sources by default, from the boxes' densities for a box code. One for which
-# `writes_multipoles` is true fills their multipoles instead, the check-to-multipole
-# map folded into its own (the box code's leaves: a fixed matrix per level).
+# childless nodes with sources, one column per node of `f.s2m_nodes[l]` (zeroed
+# beforehand): from the state's point sources by default. One for which
+# `writes_multipoles` is true fills their multipoles instead (columns local to the
+# level), the check-to-multipole map folded into its own (the box code's leaves: a
+# fixed matrix per level).
 writes_multipoles(::Any) = false
 function upward_pass!(state::FMMState{S}, f::FMM{D}, leaf_multipoles!::LM=_s2m_sources!) where {S,D,LM}
     tree = f.tree
@@ -188,16 +188,26 @@ function upward_pass!(state::FMMState{S}, f::FMM{D}, leaf_multipoles!::LM=_s2m_s
     pml = partial_multipole_length(m)
     for l in L:-1:3
         lr = tree.level_range[l]
-        nl = length(lr)
         ops = f.ops[l]
         if writes_multipoles(leaf_multipoles!)
             leaf_multipoles!(view(Mp, :, lr), state, f, l)
         else
-            pM = reshape(view(state.partial, 1:pml*nl), pml, nl)
-            fill!(pM, zero(S))
-            leaf_multipoles!(pM, state, f, l)
-            # check data → multipoles of the childless nodes (the parents' columns are zero)
-            partial_to_multipole!(view(Mp, :, lr), m, ops, pM, state.work2)
+            # check data → multipoles of the childless nodes with sources alone: every other
+            # column of the level is zero (the parents get theirs from M2M below), and the
+            # map on the whole level took 4 to 7 times as long on trees with empty leaves
+            # (bench's points on a sphere and clustered, 10⁶ points at 800 per leaf)
+            nodes = f.s2m_nodes[l]
+            ns = length(nodes)
+            if ns > 0
+                pM = reshape(view(state.partial, 1:pml*ns), pml, ns)
+                fill!(pM, zero(S))
+                leaf_multipoles!(pM, state, f, l)
+                Mq = view(state.work1, 1:Nm, 1:ns)
+                partial_to_multipole!(Mq, m, ops, pM, state.work2)
+                @inbounds for (q, i) in enumerate(nodes), k in 1:Nm
+                    Mp[k, i] = Mq[k, q]
+                end
+            end
         end
         if l < L
             # M2M: the children's multipoles to the parent's, in group order
@@ -218,7 +228,46 @@ function upward_pass!(state::FMMState{S}, f::FMM{D}, leaf_multipoles!::LM=_s2m_s
     return state
 end
 
-function downward_pass!(state::FMMState{S}, f::FMM{D}) where {S,D}
+# The pairs of `il` whose target `keep` holds, in the same layout and order (`il` itself when it is all of them)
+function _restrict_targets(il::InteractionList, keep::AbstractVector{Bool})
+    sel = keep[il.tgt]
+    all(sel) && return il
+    nf = length(il.offset_ptr) - 1
+    offset_ptr = Vector{Int}(undef, nf + 1)
+    offset_ptr[1] = 1
+    for fi in 1:nf
+        offset_ptr[fi+1] = offset_ptr[fi] + count(view(sel, pair_range(il, fi)))
+    end
+    tk = keep[il.torder]
+    tptr = Vector{Int}(undef, count(tk) + 1)
+    tptr[1] = 1
+    tsel = falses(length(il.tsrc))
+    q = 0
+    for k in eachindex(il.torder)
+        tk[k] || continue
+        q += 1
+        r = il.tptr[k]:il.tptr[k+1]-1
+        tsel[r] .= true
+        tptr[q+1] = tptr[q] + length(r)
+    end
+    return InteractionList(offset_ptr, il.tgt[sel], il.src[sel], il.torder[tk], tptr, il.tsrc[tsel], il.tfar[tsel])
+end
+# For `empty_leaves=false`: per level the interaction list of the targets with points (of any group) and the real
+# leaves with points, and the leaves without points of levels 3 and below, whose translations are skipped; built
+# once per state and tree, kept in the state's scratch
+function _point_lists(state::FMMState, f::FMM)
+    tree = f.tree
+    return get!(state.scratch, (:point_lists, objectid(tree))) do
+        haspts = [any(g -> !isempty(tree.gpoints[g][i]), eachindex(tree.gpoints)) for i in 1:nnodes(tree)]
+        lists = [_restrict_targets(il, haspts) for il in tree.ilists]
+        leaves = [filter(i -> haspts[i], ls) for ls in f.leaf_nodes]
+        nopts = [i for l in 3:nlevels(tree) for i in f.leaf_nodes[l] if !haspts[i]]
+        (lists, leaves, nopts)
+    end::Tuple{Vector{InteractionList},Vector{Vector{Int}},Vector{Int}}
+end
+
+# `empty_leaves=false`: no translations to the leaves without points, whose locals get a NaN (`build_expansions!`)
+function downward_pass!(state::FMMState{S}, f::FMM{D}; empty_leaves::Bool=true) where {S,D}
     tree = f.tree
     m = f.method
     L = nlevels(tree)
@@ -229,6 +278,7 @@ function downward_pass!(state::FMMState{S}, f::FMM{D}) where {S,D}
     fill!(Lc, zero(S))
     fill!(Pl, zero(S))
     pll = partial_local_length(m)
+    lists, leaf_nodes, nopts = empty_leaves ? (tree.ilists, f.leaf_nodes, Int[]) : _point_lists(state, f)
     for l in 3:L
         lr = tree.level_range[l]
         nl = length(lr)
@@ -250,14 +300,14 @@ function downward_pass!(state::FMMState{S}, f::FMM{D}) where {S,D}
         else
             fill!(pL, zero(S))
         end
-        # M2L for the whole level
-        m2l_level!(pL, m, ops, Mp, tree.ilists[l], first(lr) - 1, state)
+        # M2L for the whole level (its targets with points alone with `empty_leaves=false`)
+        m2l_level!(pL, m, ops, Mp, lists[l], first(lr) - 1, state)
         copyto!(view(Pl, :, lr), pL)
         # the densities the evaluation reads: those of the level's real leaves only (the
         # propagation runs on the partial locals), gathered from the stored partials,
         # transformed in the level buffer (free once the partials are stored) and
         # scattered into the leaf columns; the other columns of `locals` stay zero
-        leaves = f.leaf_nodes[l]
+        leaves = leaf_nodes[l]
         nq = length(leaves)
         if nq > 0
             G = view(state.work1, 1:pll, 1:nq)
@@ -272,17 +322,23 @@ function downward_pass!(state::FMMState{S}, f::FMM{D}) where {S,D}
             end
         end
     end
+    for i in nopts
+        fill!(view(Lc, :, i), S(NaN))
+    end
     return state
 end
 
 """
-    build_expansions!(state, fmm, sources, τ)
+    build_expansions!(state, fmm, sources, τ; empty_leaves=true)
 
 Form all multipole and local expansions for the sources (in the order the tree was
-built from, any eltype) and densities `τ`.
+built from, any eltype) and densities `τ`. `empty_leaves=false` skips the translations
+to the leaves without points, which an evaluation at the points alone
+(`evaluate_at_sources!`, a matvec) never reads: their locals then hold a NaN, which an
+evaluation there (`evaluate!` at other targets) returns.
 """
-build_expansions!(state::FMMState, f::FMM, sources, τ::AbstractVector) = build_expansions!(state, f, (sources,), (τ,))
-function build_expansions!(state::FMMState, f::FMM{D}, sources::Tuple, τs::Tuple) where {D}
+build_expansions!(state::FMMState, f::FMM, sources, τ::AbstractVector; kw...) = build_expansions!(state, f, (sources,), (τ,); kw...)
+function build_expansions!(state::FMMState, f::FMM{D}, sources::Tuple, τs::Tuple; empty_leaves::Bool=true) where {D}
     tree = f.tree
     G = ngroups(tree)
     length(sources) == G == length(τs) == ngroups(state) || throw(DimensionMismatch("expected $G groups of sources and densities"))
@@ -307,22 +363,22 @@ function build_expansions!(state::FMMState, f::FMM{D}, sources::Tuple, τs::Tupl
         end
     end
     upward_pass!(state, f)
-    downward_pass!(state, f)
+    downward_pass!(state, f; empty_leaves=empty_leaves)
     return state
 end
 
 """
-    build_expansions(fmm, sources, τ) -> FMMState
+    build_expansions(fmm, sources, τ; empty_leaves=true) -> FMMState
 
 Allocating version of `build_expansions!`; the expansion eltype is promoted from the
 operators, the kernel's output on the source eltype, and `eltype(τ)`.
 """
-build_expansions(f::FMM, sources, τ::AbstractVector) = build_expansions(f, (sources,), (τ,))
-function build_expansions(f::FMM{D}, sources::Tuple, τs::Tuple) where {D}
+build_expansions(f::FMM, sources, τ::AbstractVector; kw...) = build_expansions(f, (sources,), (τ,); kw...)
+function build_expansions(f::FMM{D}, sources::Tuple, τs::Tuple; empty_leaves::Bool=true) where {D}
     pts = map(g -> as_svectors(Val(D), g), sources)
     Tp = eltype(eltype(pts[1]))
     Tτs = map(τ -> τ === nothing ? Nothing : eltype(τ), τs)
     S = expansion_eltype(f.method, Tp, Tτs)
     state = FMMState(f, S, Tp, Tτs)
-    return build_expansions!(state, f, pts, τs)
+    return build_expansions!(state, f, pts, τs; empty_leaves=empty_leaves)
 end
