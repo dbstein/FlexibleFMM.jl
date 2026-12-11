@@ -1,0 +1,130 @@
+# What is implemented: methods, kernels, devices, planning
+
+As of 2026-12-11 (`boxcode-cuda` after 9f2b2c1: the black box in 3D and on devices).
+Kept up to date as capabilities change.
+Where no test covered a combination, it was run once on an RTX A6000 on 2026-12-11
+and is marked "checked".
+
+The package has two solvers on one tree and one set of translation passes:
+- **The particle FMM** (sums over points). Every method, kernel, singularity and
+  output runs on the host and most run on GPUs; the black box takes any kernel in 2D
+  and 3D, on GPUs too; nothing plans it.
+- **The box code** (volume integrals of a smooth density). Four kernels, the
+  potential only, the kernel-independent methods on GPUs; a planner for 3D Laplace
+  and Stokes with the cube method.
+
+## 1. The particle FMM, by method
+
+| method | dim | kernels | densities | outputs | GPU |
+|---|---|---|---|---|---|
+| `KernelIndependent` (circles) | 2D | any 2D kernel | all of the kernel's | all | yes |
+| `SquareKernelIndependent` | 2D | any 2D kernel | all | all | yes |
+| `CubeKernelIndependent{3}` | 3D | any 3D kernel | all | all | yes |
+| `BlackBox` (Chebyshev) | 2D, 3D | any smooth translation-invariant kernel | no stresslets | no pressure | yes |
+| `SphericalHarmonics` | 3D | `Laplace3D`, `Yukawa3D` | charges, dipoles | potential, gradient | Laplace only |
+| `StokesHarmonics` | 3D | `Stokeslet3D` | stokeslets, stresslets, doublets (no rotlets) | velocity, gradient, pressure | yes |
+
+- **Densities:** "all" is charges and `Dipole`, and for the Stokes kernels the
+  stokeslet (an `SVector`), `Stresslet`, `Doublet` and `Rotlet`. Tuples of them,
+  groups of points with different density types, and target-only groups work too.
+- **Outputs:** `Potential()`, `Gradient()`, and `Pressure()` for the Stokes kernels.
+- **Translations:** the square and cube methods translate by FFT on the host
+  (`spectral_m2l.jl`). GPUs use one GEMM per symmetry class of far offsets. The
+  black box compresses its translations (shared bases, a hundredth of the
+  interpolation error) on the host and on devices; on a device, dense sibling groups
+  as one GEMM and the rest by offset in batched GEMMs, and its M2M/L2L by tensor
+  products (`docs/bbfmm.md`).
+- **The black box on GPUs** (Float32, a million points; `docs/bbfmm.md`): at `p = 8`
+  about the cube method's accuracy at 1.3–1.5 times its speed for Laplace and 1.5–2.4
+  times for the Stokeslet, on an A6000 and a Blackwell; a user kernel runs at the cost
+  of its own evaluations (`kernel=odd` in `bench/bench.jl`: 9.7–15.8 ms on the
+  Blackwell at `p = 8`, mostly its near field).
+- **The black box and derivative densities:** dipoles, rotlets and doublets converge
+  more slowly in `p` than charges (the interpolant is differentiated): the worst 3D
+  M2L error at p = 6 is up to 1e-3 for charges, 3e-3 for dipoles, 5.5e-3 for rotlets and
+  0.11 for doublets. End to end the errors are one to two orders smaller (`p = 6`:
+  1e-5 to 3e-5 for all of them, `docs/bbfmm.md`).
+
+## 2. By kernel
+
+| kernel | particle methods | particle FMM on a GPU | box code | planning |
+|---|---|---|---|---|
+| `Laplace2D` | circles, squares, black box | yes, every method | yes | default rule |
+| `Helmholtz2D` (complex) | circles, squares, black box | CUDA: matches the host to 7e-16 (checked; the black box 2e-15); Metal: no complex GEMM | no | – |
+| `Yukawa2D` | circles, squares, black box | fails: `besselk` does not compile in a GPU kernel (CUDA checked, the black box too) | no | – |
+| `Stokeslet2D` | circles, squares, black box | yes | yes | default rule |
+| `Laplace3D` | cube, harmonics, black box | yes | yes | `plan_boxcode` |
+| `Helmholtz3D` (complex) | cube, black box | the black box on CUDA matches the host to 1e-14 (checked); the cube on the KernelAbstractions CPU backend only; Metal: no | no | – |
+| `Yukawa3D` | cube, harmonics, black box | cube and black box yes; harmonics "not on the device yet" | no | – |
+| `Stokeslet3D` | cube, harmonics, black box | yes | yes | `plan_boxcode` |
+| a user function | the methods of its dimension; `BlackBox{D}(f)` needs only `f(source, target)` | if it compiles for the GPU (the black box on CUDA matches the host to 1e-14, checked); declare `covariant` for the class operators, else one operator per offset (the black box compresses either way) | no: the tables need a scaling law | – |
+
+## 3. The box code
+
+- **Output:** the potential (the velocity) at the leaf nodes, and the leaf
+  interpolant anywhere (`evaluate`, host). No gradient, pressure or stress: those
+  need tables of the kernel's gradient.
+- **Input:** a smooth density, a host callable, on a square or a cube, in free space.
+  The tree is refined on the host.
+- **On a device:** Float32, Float64, complex and dual densities; Metal in Float32.
+
+| method | host | GPU |
+|---|---|---|
+| circles, squares (2D) | yes | yes |
+| `BlackBox` (2D) | yes | no |
+| cube (3D) | yes | yes |
+| `SphericalHarmonics` (3D Laplace) | given the method, `order` and `tol`: agrees with the cube box code to 3.7e-8 (checked) | no: "written for the kernel-independent methods" (checked) |
+| `StokesHarmonics` | untested | no |
+
+## 4. Planning
+
+- **`plan_boxcode`:** the order, the basis (tensor or total degree), `p` and the
+  refinement, from an error model and measured machine costs (`docs/boxcode.md`).
+  - 3D only, `Laplace3D` and `Stokeslet3D`, the cube method only.
+  - The host in Float64, GPUs in Float32. Float64 on a GPU is accepted but refused
+    until that backend is calibrated in Float64 (checked on CUDA).
+  - Wisdom shipped: Apple M3 Max, host Float64 and Metal Float32, Laplace only (the
+    Stokeslet's is scaled from it). Other machines run `calibrate_boxcode`: 23
+    minutes for Laplace and 41 for the Stokeslet on an A6000.
+  - In Float32 it refuses tolerances below about 1e-5 of the potential's scale.
+- **The default rule** (`BoxCode(kernel, f; tol)` without a plan): all four box code
+  kernels, 2D and 3D. The order and the method's parameter from fitted tables
+  (`KernelIndependent`, `SquareKernelIndependent`, `BlackBox`,
+  `CubeKernelIndependent{3}`), refinement at `10·tol`. Not tuned for speed (the
+  planner is 1.1 to 1.8 times faster on the Stokes flows); on 3D Stokes it misses
+  `tol` in four of six bench cases, its tree too coarse.
+- **The particle FMM:** no planner and no tolerance rule. The method, `p` or `nequiv`
+  and `ppl` are the user's, from the accuracy notes in `docs/kifmm.md` and
+  `docs/harmonics.md`. `StokesFMMPlan` has fixed defaults; `DevicePlan(tol=…)` gives
+  low-rank class translations.
+
+## 5. Where it runs
+
+| | host | KernelAbstractions CPU | CUDA | Metal | AMD, Intel GPUs |
+|---|---|---|---|---|---|
+| particle FMM | Julia threads and BLAS | yes (the tests' backend) | tuned (A6000, Blackwell) | the first target | never run (no extension) |
+| box code | yes | yes | tuned | yes, Float32 | never run |
+| tree | host | – | particle FMM: on the device; box code: host | same | – |
+
+- **Precision:** Metal is Float32 only. Complex expansions need complex GEMMs: CUDA
+  yes, Metal no.
+- **ForwardDiff (forward mode):** throughout on the host. A particle FMM with dual
+  numbers on a device runs its passes on the CPU and its evaluation on the device;
+  the device box code takes dual densities. No reverse mode.
+- **`StokesFMMPlan`** (the JellySim-shaped API): the host only.
+
+## 6. Gaps and failures
+
+- **Broken:** `Yukawa2D` on GPUs.
+- **Missing:** the Yukawa harmonic method on GPUs; complex expansions on Metal;
+  rotlets with `StokesHarmonics`; stresslets and pressure with the black box.
+- **Not run:** the black box on Metal (`docs/notes/boxcode_cuda_to_metal.md`,
+  section 9).
+- **The box code:** no gradients or pressure, no Helmholtz or Yukawa, the harmonic
+  methods on the host only.
+- **Planning:** none for 2D box codes or the particle FMM.
+- **Metal** has not been rerun since the CUDA work (parent-pair translations, the
+  Stokes planner): `docs/notes/boxcode_cuda_to_metal.md` lists what to check.
+- **Failing tests:** Yukawa 2D on the device (compile); two "POCLBackend" naming
+  checks in `test_plan.jl`; `test_fmm_laplace.jl:154`, a tolerance on the locals
+  too tight for OpenBLAS (the potentials agree to 1e-16).

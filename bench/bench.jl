@@ -8,7 +8,10 @@
 #           kernel=laplace,stokes method=cube:8 device=metal
 #     julia --project=bench/cuda -t auto bench/bench.jl dim=3 N=100000 ppl=200 \
 #           kernel=laplace,stokes method=cube:8,harmonics:16:1e-6 device=cuda precision=float32
+#     julia --project=bench/cuda -t auto bench/bench.jl dim=3 N=1000000 ppl=800 \
+#           kernel=odd method=bb:4,bb:6 device=cuda precision=float32 tree=device
 #
+# kernel=odd is a smooth kernel of no closed-form expansion (common.jl), for the black box.
 # Defaults: dim=2, N=100000, ppl=50, dist=uniform,circle,clustered (sphere for the circle in
 # 3D), kernel=laplace,helmholtz:10, method=ki:60,bb:12 (cube:8 in 3D). The kernel, method
 # and distribution specifications are those of common.jl. device=metal or device=cuda runs

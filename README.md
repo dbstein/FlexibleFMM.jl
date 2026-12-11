@@ -21,7 +21,9 @@ colleague sum. Four schemes are provided:
   surface of a square or cube (`p` points per edge, `2p` on the larger surface, margin
   `d`), with translation operators applied by FFT; the method for 3D.
 - `BlackBox` — the Chebyshev interpolation FMM of Fong and Darve; needs only kernel
-  evaluations, for any smooth translation-invariant kernel.
+  evaluations, for any smooth translation-invariant kernel, in 2D and 3D (`BlackBox{3}(f)`
+  for a user function `f(source, target)`), on GPUs too: the method for kernels the
+  others do not cover (`docs/bbfmm.md`).
 - `SphericalHarmonics` — the classical analytic multipole method for `Laplace3D`
   and `Yukawa3D`: real solid-harmonic expansions of degree `p` (with the modified
   spherical Bessel factors for Yukawa), exact M2M and L2L for Laplace and
@@ -119,7 +121,9 @@ at `k·w ≈ 3.40, 5.42, …`) and for timings against FMM2D/FMM3D (2D: 2–4× 
 than FMM2D; 3D: the cube method 2.5× faster than FMM3D for Laplace and level for
 Helmholtz and Stokes on uniform points, the harmonic methods 2× faster for Stokes
 and 3–7× on fibres). The
-black-box method converges geometrically in `p`. In
+black-box method converges geometrically in `p` (in 3D `5e-4`, `8e-6`, `3e-7` global error
+at `p = 4, 6, 8` for Laplace on uniform points; derivative densities converge more slowly,
+`docs/bbfmm.md`). In
 3D the cube method at `p = 8` has a worst-case translation error of `1e-6` for
 Laplace (global errors about `1e-7`) and `3e-6`, `1e-3`, `1e-3` for stokeslets,
 stresslets and doublets on the corner configuration (sampled random boxes give

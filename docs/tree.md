@@ -215,4 +215,5 @@ invariants and coverage check run on 3D point sets (uniform, clustered, a sphere
 helix, one octant, and a sphere with a tight cluster) in `test/test_3d.jl`. What
 does not carry over for free is the operator side: the cube surfaces with spectral
 translations (`docs/kifmm.md`) are the 3D method, since 316 dense M2L operators per
-level would not fit; circles and the Chebyshev black box remain 2D.
+level would not fit; circles remain 2D. The Chebyshev black box carries over with its
+translations compressed on shared bases (`docs/bbfmm.md`).

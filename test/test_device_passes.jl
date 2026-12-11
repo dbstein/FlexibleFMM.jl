@@ -48,6 +48,75 @@ rng = MersenneTwister(45)
     @test mrd(u2, u) < 1e-13
 end
 
+# The black box: its compressed translations (the groups and the offsets' lists, in
+# batches), the exact ones by class, the tensor-product passes, against the CPU driver
+odd3d(s, t) = (d = t - s; exp(-sum(abs2, d)) / sqrt(sum(abs2, d) + 0.01d[1]^2))
+@testset "device passes, black box: $(name)" for (name, m, dens, dtol) in (
+        ("Laplace 3D", BlackBox(Laplace3D(); p=5), n -> randn(rng, n), 2e-4),            # 4.7e-5 measured
+        ("Laplace 3D, charges and dipoles, exact translations", BlackBox(Laplace3D(); p=5, tol=0),
+         n -> [(randn(rng), Dipole(randn(rng, P3))) for _ in 1:n], 3e-4),                 # 9.7e-5 measured: the dipoles
+        ("Stokes 3D: forces, rotlets, doublets", BlackBox(Stokeslet3D(); p=4),
+         n -> [(randn(rng, P3), Rotlet(randn(rng, P3)), Doublet(randn(rng, P3))) for _ in 1:n], 2e-3),
+        ("Yukawa 3D (operators by level)", BlackBox(Yukawa3D(2.0); p=4), n -> randn(rng, n), 1e-3),
+        ("Helmholtz 3D (complex)", BlackBox(Helmholtz3D(2.0); p=4), n -> randn(rng, n), 1e-3),
+        ("a kernel of no closed form", BlackBox{3}(odd3d; p=4), n -> randn(rng, n), 2e-3),
+        ("Laplace 2D", BlackBox(Laplace2D(); p=8), n -> randn(rng, n), 1e-6),
+        ("Stokes 2D", BlackBox(Stokeslet2D(); p=8), n -> [(randn(rng, P2), Rotlet(randn(rng)), Doublet(randn(rng, P2))) for _ in 1:n],
+         1e-6))
+    D = FlexibleFMM.dimension(m)
+    N = 4000
+    pts = D == 3 ? mixed_points3(rng, N) : mixed_points(rng, N)
+    τ = dens(N)
+    f = FMM(m, pts; ppl=30, bbox=(zero(eltype(pts)), 1.0))
+    st = build_expansions(f, pts, τ)
+    plan = DevicePlan(f)
+    b = plan.blocks
+    comp = FlexibleFMM._bb_compressed(m)
+    @test comp == (b isa FlexibleFMM.BBCompressedM2L)
+    ds = (sources=st.sources[1], τ=st.τ[1])
+    device_build_expansions!(plan, ds; sorted=true)
+    @test mrd(vec(plan.multipoles), vec(st.multipoles)) < 1e-12
+    @test mrd(vec(plan.locals), vec(st.locals)) < 1e-11
+    uh = evaluate_at_sources(f, st)
+    u = similar(uh)
+    device_matvec!(u, plan, ds; sorted=true)
+    @test mrd(u, uh) < 1e-12
+    @test mrd(u, direct_self(m.kernel, pts, τ)) < dtol
+    if comp
+        # the lists of targets with points and without (the groups depend on the points' fill)
+        @test any(!isnothing, b.lists) && any(!isnothing, b.elists)
+        # in batches of a few columns per offset, and with every parent pair that has work a
+        # group, a few groups a GEMM; and without the groups: the same
+        u2 = similar(u)
+        try
+            FlexibleFMM._BB_LIST_ENTRIES[] = 5 * length(FlexibleFMM.far_offsets(Val(D))) * (size(b.Mt, 1) + size(b.Lt, 1))
+            p2 = DevicePlan(f)
+            @test all(li -> li === nothing || li.lb <= 5, p2.blocks.lists)
+            @test any(li -> li !== nothing && length(li.kb) > 1, p2.blocks.lists)
+            device_build_expansions!(p2, ds; sorted=true)
+            @test mrd(vec(p2.locals), vec(st.locals)) < 1e-11
+            device_matvec!(u2, p2, ds; sorted=true)
+            @test mrd(u2, uh) < 1e-12
+            FlexibleFMM._BB_GROUP_FILL[] = 1e-9
+            FlexibleFMM._BB_GROUP_ENTRIES[] = 3 * size(b.Bg, 1)
+            p2 = DevicePlan(f)
+            @test any(!isempty, p2.blocks.groups) && p2.blocks.gcap <= 3
+            device_build_expansions!(p2, ds; sorted=true)
+            @test mrd(vec(p2.locals), vec(st.locals)) < 1e-11
+            device_matvec!(u2, p2, ds; sorted=true)
+            @test mrd(u2, uh) < 1e-12
+        finally
+            FlexibleFMM._BB_LIST_ENTRIES[] = 1 << 25
+            FlexibleFMM._BB_GROUP_ENTRIES[] = 1 << 25
+            FlexibleFMM._BB_GROUP_FILL[] = 0.4
+        end
+        p3 = DevicePlan(f; block_m2l=false)
+        @test all(isempty, p3.blocks.groups)
+        device_matvec!(u2, p3, ds; sorted=true)
+        @test mrd(u2, uh) < 1e-12
+    end
+end
+
 @testset "device passes with low-rank class operators, $(name)" for (name, K, dens, m, tol, errtol) in (
         ("Laplace 3D, tol 1e-8", Laplace3D(), n -> randn(rng, n), CubeKernelIndependent{3}(Laplace3D(); p=8), 1e-8, 1e-7),
         ("Stokes 3D, tol 1e-6", Stokeslet3D(),

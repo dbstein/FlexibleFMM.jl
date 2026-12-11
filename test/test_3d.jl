@@ -143,6 +143,39 @@ end
     end
 end
 
+# The black box in 3D: its translations on all offsets (compressed, the default, and
+# exact), its passes, and the child factors of the tensor-product passes on the device
+@testset "black-box operators over all 316 offsets: $(name)" for (name, K, p, tol) in (
+        ("Laplace", K3, 6, 3e-3), ("Yukawa k=3", Yukawa3D(3.0), 6, 6e-3), ("Helmholtz k=2", Helmholtz3D(2.0), 6, 3e-3),
+        ("Stokes", KS3, 5, 1.5e-2))     # the worst of 8 draws and the suite's: 1.1e-3, 2.2e-3, 8.1e-4, 4.1e-3
+    for t in (nothing, 0)
+        check_m2l_all_offsets(rng, BlackBox{3}(K; p=p, tol=t), 0.37, tol)
+    end
+    m = BlackBox{3}(K; p=p)
+    check_m2m(rng, m, 0.61, tol)
+    check_l2l(rng, m, 0.61, tol)
+    check_allocation_free(rng, m, 0.3; m2l=false)
+end
+
+@testset "black-box operators: derivative densities, the child factors" begin
+    # a dipole, rotlet or doublet differentiates the interpolant, and converges more slowly in p
+    # (3e-3, 5.5e-3 at p = 6; doublets 0.11, 0.02, 1.4e-3 at p = 6, 8, 10)
+    check_m2l_all_offsets(rng, BlackBox{3}(K3; p=6), 0.37, 1e-2; density=(rng, K, n) -> [Dipole(rand3(rng)) for _ in 1:n])
+    check_m2l_all_offsets(rng, BlackBox{3}(KS3; p=6), 0.37, 2e-2; density=rotlets3)
+    check_m2l_all_offsets(rng, BlackBox{3}(KS3; p=8, tol=0), 0.37, 0.1; density=doublets3)
+    # the L2L block of a child is B_{δ_D} ⊗ ⋯ ⊗ B_{δ_1} (the M2M block its transpose)
+    B = FlexibleFMM.bb_child_factors(5)
+    for D in (2, 3)
+        ops = level_operators(BlackBox{D}(D == 3 ? K3 : Laplace2D(); p=5, tol=0), 0.25)
+        N = 5^D
+        for (a, δ) in enumerate(FlexibleFMM.child_offsets(Val(D)))
+            Kd = reduce(kron, [B[:, :, δ[d]+1] for d in D:-1:1])
+            @test ops.L2L[(a-1)*N+1:a*N, :] ≈ Kd
+            @test ops.M2M[:, (a-1)*N+1:a*N] ≈ transpose(Kd)
+        end
+    end
+end
+
 function fmm_vs_direct3(m, pts, τ, targets; ppl=40, output=Potential())
     K = m.kernel
     f = FMM(m, pts; ppl=ppl, bbox=(P3(0, 0, 0), 1.0))
@@ -207,6 +240,40 @@ end
     τr = [Rotlet(rand3(rng)) for _ in 1:N]
     f, es, et = fmm_vs_direct3(m, pts, τr, targets)
     @test es < 1e-4 && et < 1e-4
+end
+
+# a kernel no other method covers: not covariant, not homogeneous, of no closed form
+odd3(s, t) = (d = t - s; exp(-(2d[1]^2 + 0.5d[2]^2 + d[3]^2)) / sqrt(d[1]^2 + 2d[2]^2 + 3d[3]^2 + 0.01) + 0.3d[1])
+
+@testset "black box end to end: densities, outputs, kernels" begin
+    N = 4000
+    pts = mixed_points3(rng, N)
+    targets = uniform_points3(rng, 1000)
+    τ = randn(rng, N)
+    for (m, tol) in ((BlackBox{3}(K3; p=6), 1e-4), (BlackBox{3}(K3; p=6, tol=0), 1e-4), (BlackBox{3}(Yukawa3D(2.0); p=6), 1e-4),
+                     (BlackBox{3}(Helmholtz3D(2.0); p=6), 1e-4), (BlackBox{3}(odd3; p=6), 5e-4))
+        f, es, et = fmm_vs_direct3(m, pts, τ, targets)
+        @test es < tol && et < tol
+    end
+    m = BlackBox{3}(K3; p=6)
+    f, es, et = fmm_vs_direct3(m, pts, τ, targets; output=Gradient())
+    @test es < 1e-4 && et < 1e-4
+    f, es, et = fmm_vs_direct3(m, pts, [(τ[i], Dipole(rand3(rng))) for i in 1:N], targets)
+    @test es < 1e-4 && et < 1e-4
+    ms = BlackBox{3}(KS3; p=6)
+    f3 = [rand3(rng) for _ in 1:N]
+    for (dname, τs, tol) in (("forces", f3, 2e-4), ("rotlets", [Rotlet(rand3(rng)) for _ in 1:N], 2e-4),
+                             ("doublets", [Doublet(rand3(rng)) for _ in 1:N], 2e-4))
+        f, es, et = fmm_vs_direct3(ms, pts, τs, targets)
+        @test es < tol && et < tol
+    end
+    τt = [(f3[i], Rotlet(rand3(rng)), Doublet(rand3(rng))) for i in 1:N]
+    f, es, et = fmm_vs_direct3(ms, pts, τt, targets; output=Gradient())
+    @test es < 2e-4 && et < 2e-4
+    # no stresslets, no pressure (the interpolated kernel is the velocity's)
+    fs = FMM(ms, pts; ppl=40, bbox=(P3(0, 0, 0), 1.0))
+    @test_throws ArgumentError build_expansions(fs, pts, [Stresslet(rand3(rng), unit3(rng)) for _ in 1:N])
+    @test_throws ArgumentError evaluate_at_sources(fs, build_expansions(fs, pts, f3); output=Pressure())
 end
 
 @testset "tiny trees in 3D" begin
@@ -331,7 +398,14 @@ end
     u1 = StokesFMMKernel(reduce(hcat, srcs); stokeslets=stk, ppl=30)
     @test mrd(u1, direct_self(KS3, srcs, stk)) < 1e-5
     @test_throws ArgumentError StokesFMMPlan(srcs; method=:ki)
-    @test_throws ArgumentError StokesFMMPlan(srcs; method=:bb)
+    # the black box (p = 8): stokeslets and doublets; no stresslets
+    pb = StokesFMMPlan(srcs; targets=tg, ppl=30, method=:bb)
+    @test pb.fmm.method isa BlackBox{3}
+    τb = stokes_densities(N; weights=w, stokeslets=stk, doublets=dub)
+    ub = Vector{P3}(undef, 500)
+    stokes_fmm_eval!(ub, pb; weights=w, stokeslets=stk, doublets=dub)
+    @test mrd(ub, direct(KS3, srcs, τb, tg)) < 5e-5                # 1.8e-5 measured: the doublets
+    @test_throws ArgumentError stokes_fmm_eval!(ub, pb; weights=w, stokeslets=stk, stresslets=strs, stressvecs=nu)
 end
 
 @testset "3D accuracy table" begin

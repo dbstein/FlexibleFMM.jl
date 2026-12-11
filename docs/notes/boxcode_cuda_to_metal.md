@@ -459,3 +459,53 @@ What to do on the M3 Max:
    `kernel = "Stokeslet3D"` line).
 3. **Bench** `problem=flow,flowmany tol=1e-3,1e-4 plan=rule,estimate` before and
    after step 2. Check that the predicted run times match the measured ones.
+
+## 9. The black box on a device (`BlackBox`, 2D and 3D), and what Metal needs
+
+The particle FMM's black box now runs on devices (`src/device_bbfmm.jl`; the
+method, its numbers and its timings are in `docs/bbfmm.md`). It was written and
+measured on CUDA (an A6000 and a Blackwell) and on KernelAbstractions' CPU backend;
+nothing ran on Metal. What is new on a device, and what to check on the M3 Max:
+
+- **The compressed translations (`BBCompressedM2L`).** The multipoles compressed
+  and the sums expanded by one GEMM each; the dense sibling groups by one GEMM per
+  chunk of groups (`2^D·ru × (3^D − 1)·2^D·rv`, 76 MB in Float32 at `p = 6`, 230 MB
+  at `p = 8`); the other pairs by offset in **one strided-batched GEMM per batch**
+  (`_batched_mul!`, the 316 offsets' operators as one `ru × rv × k` array). On
+  Metal, `_batched_mul!` is a loop of GEMMs, one per slice: 316 GEMMs per batch,
+  which is the launch storm this design removed on CUDA (12 of 17 ms on a sphere).
+  Check whether Metal.jl's MPS batched matmul (`MPSMatrixMultiplication` with a
+  batch) or an MPSGraph batched matmul can take `_batched_mul!` there; the box code
+  keeps its slices on Metal for accuracy (section 3), which matters less here
+  (inner dimensions of 50–190).
+- **Metal reads GEMM outputs** (`_gemm_reads_output`): `_zero_gemm_outputs!`
+  zeroes `Mt`, `Lt`, `Yg` and `Y` each application there, about 200 MB at `p = 8`
+  on a clustered million points. Only the padding columns of `Y` and the unused
+  columns of `Yg` need it; consider zeroing those alone.
+- **The batch shapes**: a batch is `lb` columns per offset (`_pad_cols` of the
+  most pairs of an offset, at most `2^25` entries over the batch) and a prefix of
+  the offsets, so the GEMM shapes vary with the tree. MPSGraph keeps a graph per
+  shape (section 5); watch the memory over many trees.
+- **The tensor-product passes** (`_bb_m2m_kernel!`, `_bb_l2l_kernel!`) use
+  `@localmem` (`6p³` entries in 3D) and `@synchronize`; with KernelAbstractions
+  0.9's CPU backend (`_local_tiles` false) the dense GEMMs run instead, as they
+  will on Metal if its local memory refuses. The 48 KiB guard is CUDA's; Metal's
+  threadgroup memory is 32 KiB, so `p = 8` in Float32 (12 KiB) fits, `p = 8` in
+  Float64 does not matter (Metal has no Float64).
+- **Complex** (Helmholtz): no complex GEMM on Metal, as for the other methods.
+- **The groups' operators** take up to 2 GiB (`_BB_GROUP_BYTES`): the Stokeslet at
+  `p = 8` needs 1.5 GB of them, and without them ran 1.5–1.8 times slower on CUDA.
+  On unified memory that is the machine's RAM; lower it if a smaller Mac runs out.
+  Which parents go as groups depends on the points (`_BB_GROUP_FILL`, 0.4): on a
+  sphere none do.
+- **The host's operator build**: the compression takes its bases from the Gram
+  matrices for cutoffs of `1e-8` and above (3D Laplace `p = 8` 0.5 s, the
+  Stokeslet `p = 8` 3.9 s), from a blocked QR below (20–30 times slower). The M3
+  Max's Accelerate may differ.
+
+What to run: `bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace device=metal
+precision=float32 tree=device fast=true` with `method=bb:4,bb:6,bb:8` against
+`method=cube:8`, the same with `kernel=stokes`, and `kernel=odd method=bb:4,bb:6,bb:8`
+(a smooth user kernel no other method covers; drop `fast=true`), and the device black
+box tests of `test/test_device_passes.jl`. The CUDA numbers to compare with are in
+`docs/bbfmm.md`.

@@ -87,7 +87,8 @@ end
     outc = zeros(N)
     device_matvec!(outc, planc, (sources=stc.sources[1], τ=stc.τ[1]); sorted=true)
     @test mrd(outc, evaluate_at_sources(fc, stc)) < 1e-11
-    @test_throws ArgumentError DevicePlan(FMM(BlackBox(Laplace2D(); p=6), [rand(rng, SVector{2,Float64}) for _ in 1:500]; ppl=30))
+    @test DevicePlan(FMM(BlackBox(Laplace2D(); p=6), [rand(rng, SVector{2,Float64}) for _ in 1:500]; ppl=30)).dev.far isa
+          FlexibleFMM.DeviceChebyshev
 end
 
 @testset "tuple densities through the harmonic device S2M" begin

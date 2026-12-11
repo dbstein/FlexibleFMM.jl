@@ -1,7 +1,7 @@
-# Black-box FMM operators (Fong & Darve), 2D, on first-kind Chebyshev tensor grids.
+# Black-box FMM operators (Fong & Darve), in 2D and 3D, on first-kind Chebyshev tensor grids.
 #
-# Coordinates: a box of width w maps to [-1,1]² by x̂ = 2(x - c)/w. Tensor index
-# n ↔ (j, k) with j fastest, pairing T_j(x̂₁)T_k(x̂₂) with node (x_j, x_k).
+# Coordinates: a box of width w maps to [-1,1]^D by x̂ = 2(x - c)/w. Tensor index
+# n ↔ (j, k[, l]) with j fastest, pairing T_j(x̂₁)T_k(x̂₂)[T_l(x̂₃)] with node (x_j, x_k[, x_l]).
 # Multipole = moments m_n = Σ_i T_n(x̂_i) τ_i. The equivalent nodal weights are
 # w = VIᵀ m, where VI is the inverse tensor Vandermonde (values at nodes →
 # coefficients). Local = Chebyshev coefficients of the field in x̂ coordinates.
@@ -9,94 +9,363 @@
 #   M2M block k = (VI·V_k)ᵀ,  L2L block k = VI·V_k,
 # with V_k the tensor Vandermonde at child k's nodes expressed in parent
 # coordinates, x̂ᴾ = x̂ᵏ/2 + (δ_k - 1/2). The partial→actual transforms are the identity.
+#
+# A kernel that is covariant under the signed permutations of the axes (`covariant`)
+# has M2L_{g·r} = P_g·M2L_r·P_gᵀ, P_g a signed permutation of the coefficients:
+# g reflects axis k, T_j(-x) = (-1)^j T_j(x); it permutes the axes, the tensor
+# indices; it rotates a vector kernel's components (`bb_symmetry_classes`). Its
+# translations are then one operator per class of far offsets (7 in 2D, 16 of the
+# 316 in 3D) and the permutations, applied class by class (`m2l_level!`); any other
+# kernel keeps one dense operator per offset.
+#
+# Compressed (Fong & Darve's SVD compression, the default): the translations of a
+# width share the bases of their stacked forms, M2L_o ≈ U·C_o·Vᴴ, U the dominant left
+# singular vectors of [M2L_1 ⋯ M2L_nfar] and V the right ones of their vertical
+# stack, C_o = Uᴴ·M2L_o·V; a level then compresses its multipoles once (Vᴴ·M),
+# translates them by C_o (r × r, against N × N; `CompressedM2L`) and expands the sum
+# once (U·L̃). The rank is that of the singular values above `tol` times the largest;
+# by default `tol` is a hundredth of the interpolation error measured at the level's
+# width (`_bb_interpolation_error`), so that the compression stays below the method's
+# own error for any kernel (a tenth raised the FMM's error 2.4 to 12 times). The compressed operators of the offsets are not related by
+# signed permutations (the bases mix the coefficients), so they are kept per offset.
 
-struct BlackBox{K,P} <: AbstractMethod
+struct BlackBox{D,K,P,C} <: AbstractMethod
     kernel::K
+    tol::Float64              # compression: NaN by the interpolation error, 0 none, else the relative cutoff
 end
 
 """
-    BlackBox(kernel; p=8)
+    BlackBox(kernel; p=8, tol=nothing)
+    BlackBox{D}(kernel; p=8, tol=nothing)
 
-The black-box (Chebyshev interpolation) method with `p` points per dimension.
+The black-box (Chebyshev interpolation) method with `p` points per dimension, in `D`
+dimensions: that of a built-in kernel (3 for `Laplace3D`, `Helmholtz3D`, `Yukawa3D`,
+`Stokeslet3D`), else 2; `BlackBox{3}(f; p)` for a function of 3D points. The
+translations are compressed by the SVD of their stacked forms, to the singular values
+above `tol` times the largest (`tol=nothing`: a hundredth of the interpolation error
+the method measures at each width; `tol=0`: no compression, the dense operators, one
+per symmetry class for a covariant kernel). Densities: charges, dipoles, and for the
+Stokes kernels stokeslets, rotlets and doublets (no stresslets); outputs: the
+potential and its gradient (no pressure). On a device (`DevicePlan`) the compressed
+translations go by sibling groups and by offset, the passes by tensor products
+(`docs/bbfmm.md`).
 """
-function BlackBox(kernel; p::Integer=8)
+function BlackBox{D}(kernel; p::Integer=8, tol::Union{Nothing,Real}=nothing) where {D}
+    D in (2, 3) || throw(ArgumentError("the black-box method is written for 2 and 3 dimensions"))
     p >= 2 || throw(ArgumentError("p must be at least 2"))
-    return BlackBox{typeof(kernel),Int(p)}(kernel)
+    t = tol === nothing ? NaN : Float64(tol)
+    (isnan(t) || t >= 0) || throw(ArgumentError("tol must be nonnegative"))
+    return BlackBox{D,typeof(kernel),Int(p),t != 0}(kernel, t)
 end
+BlackBox(kernel; p::Integer=8, tol::Union{Nothing,Real}=nothing) = BlackBox{_bb_dimension(kernel)}(kernel; p=p, tol=tol)
+_bb_dimension(K) = 2
+_bb_dimension(::Union{Laplace3D,Helmholtz3D,Yukawa3D,Stokeslet3D}) = 3
 
-order(::BlackBox{K,P}) where {K,P} = P
-dimension(::BlackBox) = 2
-function operators_type(m::BlackBox)
+order(::BlackBox{D,K,P}) where {D,K,P} = P
+dimension(::BlackBox{D}) where {D} = D
+# uncompressed: one operator per class of far offsets and the permutations (a covariant kernel), or one per offset
+_bb_classes(m::BlackBox) = !_bb_compressed(m) && covariant(m.kernel)
+_bb_compressed(::BlackBox{D,K,P,C}) where {D,K,P,C} = C
+function operators_type(m::BlackBox{D}) where {D}
     T = operator_eltype(m)
     R = floattype(m.kernel)
-    return LevelOperators{T,R,BBExtras{R},M2LOperator{T}}
+    L = _bb_compressed(m) ? CompressedM2L{T} : _bb_classes(m) ? PermutedM2L{M2LOperator{T}} : M2LOperator{T}
+    return LevelOperators{T,R,BBExtras{D,R,T},L}
 end
-expansion_length(m::BlackBox{K,P}) where {K,P} = ncomp(m.kernel, Val(2)) * P * P
+expansion_length(m::BlackBox{D,K,P}) where {D,K,P} = ncomp(m.kernel, Val(D)) * P^D
 near_kernel(m::BlackBox) = m.kernel
-function operator_eltype(m::BlackBox)
+function operator_eltype(m::BlackBox{D}) where {D}
     R = floattype(m.kernel)
-    return eltype(kernel_eltype(m.kernel, SVector{2,R}, SVector{2,R}))
+    return eltype(kernel_eltype(m.kernel, SVector{D,R}, SVector{D,R}))
 end
 
-struct BBExtras{R}
-    nodes::Vector{SVector{2,R}}         # tensor nodes in physical units, relative to the center
+"""
+    CompressedM2L{T}
+
+The translation of one far offset as `U·C·Vt` (`N × ru`, `ru × rv`, `rv × N`), the
+bases `U`, `Vt` shared by the offsets of a width (`BBCompression`). The black box's
+`m2l_level!` compresses a level's multipoles once and expands the sum of their
+translations once; `apply!` here applies the three factors (allocating), for the checks.
+"""
+struct CompressedM2L{T}
+    U::Matrix{T}
+    C::Matrix{T}
+    Vt::Matrix{T}
+end
+Base.size(op::CompressedM2L) = (size(op.U, 1), size(op.Vt, 2))
+workspace_rows(::CompressedM2L) = 0
+apply!(out::AbstractVecOrMat, op::CompressedM2L{T}, x::AbstractVecOrMat, α=true) where {T} =
+    mul!(out, op.U, op.C * (op.Vt * x), T(α), false)
+apply!(out::AbstractVecOrMat, op::CompressedM2L, x::AbstractVecOrMat, α, work) = apply!(out, op, x, α)
+
+"""
+    BBCompression{T}
+
+The compressed translations of one width: the bases `U` (`N × ru`) and `Vt`
+(`rv × N`), the operators of the far offsets stacked, `C[:, :, f]` (`ru × rv`), the
+relative cutoff `tol` used and the interpolation error measured (`interp`, NaN when
+`tol` was given).
+"""
+struct BBCompression{T}
+    U::Matrix{T}
+    Vt::Matrix{T}
+    C::Array{T,3}
+    tol::Float64
+    interp::Float64
+end
+
+struct BBExtras{D,R,T}
+    nodes::Vector{SVector{D,R}}         # tensor nodes in physical units, relative to the center
     scale::R                            # 2/w
     VI::Matrix{R}                       # inverse tensor Vandermonde
+    sc::Union{Nothing,SymmetryClasses{D}}   # the classes of the far offsets (a covariant kernel), or nothing
+    reps::Vector{M2LOperator{T}}        # the operators of the class representatives (empty: one per offset)
+    comp::Union{Nothing,BBCompression{T}}   # the compressed translations, or nothing
 end
 
 """
     tensor_vandermonde(points, p)
 
-`V[i, j+1 + k p] = T_j(x_i) T_k(y_i)` for points in `[-1,1]²`.
+`V[i, n] = T_{j₁}(x_{i,1})⋯T_{j_D}(x_{i,D})` for points in `[-1,1]^D`, `n` the tensor
+index of `(j₁, …, j_D)` (coordinate 1 fastest).
 """
-function tensor_vandermonde(points::AbstractVector{SVector{2,R}}, p::Int) where {R}
-    V = Matrix{R}(undef, length(points), p * p)
+function tensor_vandermonde(points::AbstractVector{SVector{D,R}}, p::Int) where {D,R}
+    V = Matrix{R}(undef, length(points), p^D)
+    cart = CartesianIndices(ntuple(_ -> p, Val(D)))
     for (i, x) in enumerate(points)
-        tx = chebyshev_vandermonde([x[1]], p)
-        ty = chebyshev_vandermonde([x[2]], p)
-        for k in 1:p, j in 1:p
-            V[i, j + (k - 1) * p] = tx[1, j] * ty[1, k]
+        ts = ntuple(d -> chebyshev_vandermonde([x[d]], p), Val(D))
+        for (n, J) in enumerate(cart)
+            V[i, n] = prod(d -> ts[d][1, J[d]], 1:D)
         end
     end
     return V
 end
 
+"""
+    bb_symmetry_classes(::Val{D}, p, nc) -> SymmetryClasses
+
+The classes of the far offsets for the black-box expansions (`nc` components of `p^D`
+Chebyshev coefficients, component major) and per offset the signed permutation of
+the entries for the element `g` taking the class's representative to it: entry
+`(b, n)` of `P_g·x` is `σ_b·s(n)·x[(perm[b], n′)]`, with `n′` the tensor index `n`
+with its axes permuted (`n′[perm[k]] = n[k]`), `s(n) = Π_k sign_k^{n_k}` (the
+reflections, `T_j(-x) = (-1)^j T_j(x)`) and `σ_b` the sign of component `b` (a vector
+kernel; 1 for a scalar one). The same `P_g` acts on multipoles and locals.
+"""
+function bb_symmetry_classes(::Val{D}, p::Int, nc::Int) where {D}
+    offs = far_offsets(Val(D))
+    G = hyperoctahedral_group(Val(D))
+    cart = CartesianIndices(ntuple(_ -> p, Val(D)))
+    lin = LinearIndices(cart)
+    N = p^D
+    reps = SVector{D,Int}[]
+    class = Int[]; idxs = Vector{Int}[]; sgns = Vector{Int8}[]
+    for o in offs
+        r = canonical_offset(o)
+        c = findfirst(==(r), reps)
+        c === nothing && (push!(reps, r); c = length(reps))
+        push!(class, c)
+        g = G[findfirst(R -> R(r) == o, G)]
+        ip = sortperm(Vector(g.perm))
+        idx = Vector{Int}(undef, nc * N); sgn = Vector{Int8}(undef, nc * N)
+        for b in 1:nc, J in cart
+            s = 1
+            for k in 1:D
+                g.sign[k] == -1 && isodd(J[k] - 1) && (s = -s)
+            end
+            bs = nc == 1 ? 1 : g.perm[b]
+            nc == 1 || (s *= g.sign[b])
+            src = (bs - 1) * N + lin[CartesianIndex(ntuple(m -> J[ip[m]], Val(D)))]
+            idx[src] = (b - 1) * N + lin[J]
+            sgn[src] = Int8(s)
+        end
+        push!(idxs, idx); push!(sgns, sgn)
+    end
+    return SymmetryClasses{D}(reps, class, idxs, sgns)
+end
+
 # For a kernel with nc components the interpolation acts per component: with the
 # component-major layout of `kernel_matrix`, that is kron(I_nc, VI).
-function level_operators(m::BlackBox{K,P}, w::Real) where {K,P}
+"""
+    bb_child_factors(p, T=Float64) -> Array{T,3}
+
+The 1-D factors of the black box's L2L, `B[:, :, δ+1] = VI·V(x/2 + δ − 1/2)` for the
+child at δ ∈ {0, 1} along an axis (x the Chebyshev points, V their Vandermonde
+matrix, VI its inverse): the L2L block of the child at (δ_1, …, δ_D) is
+`B_{δ_D} ⊗ ⋯ ⊗ B_{δ_1}` on each component, the M2M block its transpose.
+"""
+function bb_child_factors(p::Integer, ::Type{T}=Float64) where {T}
+    x = chebyshev_points(p, T)
+    VI1 = chebyshev_vandermonde_inverse(p, T)
+    B = zeros(T, p, p, 2)
+    for δ in 0:1
+        B[:, :, δ+1] = VI1 * chebyshev_vandermonde(x ./ 2 .+ (δ - T(1) / 2), p)
+    end
+    return B
+end
+
+function level_operators(m::BlackBox{D,K,P}, w::Real) where {D,K,P}
     Kf = m.kernel
     R = floattype(Kf)
     w = R(w)
-    nc = ncomp(Kf, Val(2))
-    nodes = chebyshev_tensor_nodes(Val(2), P, R)
+    nc = ncomp(Kf, Val(D))
+    nodes = chebyshev_tensor_nodes(Val(D), P, R)
     VI1 = chebyshev_vandermonde_inverse(P, R)
-    VI = kron(VI1, VI1)
+    VI = reduce(kron, ntuple(_ -> Matrix(VI1), Val(D)))
     Inc = Matrix{R}(I, nc, nc)
     VIc = kron(Inc, VI)
     phys = [n * (w / 2) for n in nodes]
     blocksM = Matrix{R}[]
     blocksL = Matrix{R}[]
-    for δ in child_offsets(Val(2))
-        shift = SVector{2,R}(δ) .- R(0.5)
+    for δ in child_offsets(Val(D))
+        shift = SVector{D,R}(δ) .- R(0.5)
         A = kron(Inc, VI * tensor_vandermonde([n / 2 + shift for n in nodes], P))
         push!(blocksL, A)
         push!(blocksM, Matrix(transpose(A)))
     end
     T = operator_eltype(m)
-    M2L = [M2LOperator(Matrix{T}(VIc * kernel_matrix(Kf, phys .+ Ref(SVector{2,R}(off) * w), phys) * transpose(VIc)))
-           for off in far_offsets(Val(2))]
+    kmat(o) = Matrix{T}(VIc * kernel_matrix(Kf, phys .+ Ref(SVector{D,R}(o) * w), phys) * transpose(VIc))
+    offs = far_offsets(Val(D))
+    sc = nothing
+    reps = M2LOperator{T}[]
+    comp = nothing
+    if _bb_compressed(m)
+        # the dense translations of the class representatives (a covariant kernel) or of every offset
+        csc = covariant(Kf) ? bb_symmetry_classes(Val(D), P, nc) : nothing
+        A = csc === nothing ? [kmat(o) for o in offs] : [kmat(r) for r in csc.reps]
+        interp = _bb_interpolation_error(m, w, A, csc)
+        comp = _bb_compress(A, csc, isnan(m.tol) ? interp / 100 : m.tol, interp, length(offs))
+        M2L = [CompressedM2L{T}(comp.U, comp.C[:, :, f], comp.Vt) for f in eachindex(offs)]
+    elseif _bb_classes(m)
+        sc = bb_symmetry_classes(Val(D), P, nc)
+        reps = [M2LOperator(kmat(r)) for r in sc.reps]
+        M2L = [PermutedM2L{M2LOperator{T}}(reps[sc.class[f]], sc.idx[f], sc.sgn[f], sc.idx_t[f], sc.sgn_t[f])
+               for f in eachindex(sc.class)]
+    else
+        M2L = [M2LOperator(kmat(o)) for o in offs]
+    end
     return LevelOperators(w, Matrix{T}(reduce(hcat, blocksM)), Matrix{T}(reduce(vcat, blocksL)), M2L,
-                          BBExtras{R}(phys, 2 / w, VI))::operators_type(m)
+                          BBExtras{D,R,T}(phys, 2 / w, VI, sc, reps, comp))::operators_type(m)
+end
+
+# the dense translation of far offset f: A[f], or from its class's representative, P_t·A[c]·P_sᵀ
+function _bb_dense(A::Vector{<:Matrix}, sc, f::Int)
+    sc === nothing && return A[f]
+    B = A[sc.class[f]]
+    out = similar(B)
+    idx = sc.idx[f]; sgn = sc.sgn[f]
+    @inbounds for j in axes(B, 2), i in axes(B, 1)
+        out[idx[i], idx[j]] = sgn[i] * sgn[j] * B[i, j]
+    end
+    return out
+end
+
+"""
+    _bb_interpolation_error(m, w, A, sc) -> Float64
+
+The error of the interpolated kernel between boxes of width `w` at the offsets of
+greatest coordinate 2 (the nearest far boxes; their class representatives for a
+covariant kernel, `sc`), on a grid of 4 points per axis in each box, the corners
+included: the largest difference between the kernel and its interpolant (the
+translation between Chebyshev moments and coefficients of a unit source) over the
+largest kernel value. The default compression cutoff is a tenth of it.
+"""
+function _bb_interpolation_error(m::BlackBox{D,K,P}, w, A::Vector{<:Matrix}, sc) where {D,K,P}
+    Kf = m.kernel
+    R = floattype(Kf)
+    nc = ncomp(Kf, Val(D))
+    g1 = R[-1, -1 // 3, 1 // 3, 1]
+    grid = vec([SVector{D,R}(ntuple(d -> g1[J[d]], Val(D))) for J in CartesianIndices(ntuple(_ -> 4, Val(D)))])
+    Vg = kron(Matrix{R}(I, nc, nc), tensor_vandermonde(grid, P))
+    phys = grid .* (R(w) / 2)
+    offs = far_offsets(Val(D))
+    err = 0.0
+    big = 0.0
+    for f in eachindex(offs)
+        o = offs[f]
+        maximum(abs, o) == 2 || continue
+        sc === nothing || offs[f] == sc.reps[sc.class[f]] || continue      # a covariant kernel: the representatives
+        E = kernel_matrix(Kf, phys .+ Ref(SVector{D,R}(o) * R(w)), phys)
+        Af = sc === nothing ? A[f] : A[sc.class[f]]
+        err = max(err, Float64(maximum(abs, E - Vg * Af * transpose(Vg))))
+        big = max(big, Float64(maximum(abs, E)))
+    end
+    return err / big
+end
+
+"""
+    _bb_compress(A, sc, tol, interp, nfar) -> BBCompression
+
+The shared bases and the compressed translations of the `nfar` far offsets, from their
+dense forms `A` (per offset, or per class with the permutations `sc`): `U` the
+dominant left singular vectors of the stacked `[M2L_1 ⋯ M2L_nfar]` and `V` the right
+ones of `[M2L_1; ⋯; M2L_nfar]`, those of singular values above `tol` times the largest,
+in Float64 (whatever the kernel's precision), and `C_o = Uᴴ·M2L_o·V`. From `tol` =
+1e-8 up, from the eigenvectors of `Σ_o M2L_o·M2L_oᴴ` and `Σ_o M2L_oᴴ·M2L_o` (for a
+covariant kernel from the class products, permuted: 16 products in 3D in place of
+316); their eigenvalues, the squares of the singular values, leave the operators an
+error floor of 1e-9 to 2e-9 of the largest entry. Below, from the triangular factor
+of a QR of the stacked forms taken in blocks of offsets (the singular values of `R`
+are those of the stack, to rounding), which reaches the cutoff (2D, p = 14: 3e-13
+at a cutoff of 1.2e-12, where the squares leave 1e-9) at 20 to 30 times the cost:
+measured, the same ranks and errors from both at the default cutoffs of 3D Laplace
+p = 8 (8.7e-8; 0.5 s against 10.7 s) and the 3D Stokeslet p = 8 (4.5e-7; 3.9 s
+against 102 s).
+"""
+function _bb_compress(A::Vector{Matrix{T}}, sc, tol::Float64, interp::Float64, nfar::Int) where {T}
+    W = T <: Complex ? ComplexF64 : Float64
+    N = size(A[1], 1)
+    dense(f) = Matrix{W}(_bb_dense(A, sc, f))
+    if tol >= 1e-8
+        Gu = zeros(W, N, N); Gv = zeros(W, N, N)
+        if sc === nothing
+            for f in 1:nfar
+                a = dense(f)
+                mul!(Gu, a, a', true, true)
+                mul!(Gv, a', a, true, true)
+            end
+        else
+            Pu = [Matrix{W}(a) * Matrix{W}(a)' for a in A]
+            Pv = [Matrix{W}(a)' * Matrix{W}(a) for a in A]
+            for f in 1:nfar
+                c = sc.class[f]; idx = sc.idx[f]; sgn = sc.sgn[f]
+                @inbounds for j in 1:N, i in 1:N
+                    s = sgn[i] * sgn[j]
+                    Gu[idx[i], idx[j]] += s * Pu[c][i, j]
+                    Gv[idx[i], idx[j]] += s * Pv[c][i, j]
+                end
+            end
+        end
+        eb(G) = (e = eigen(Hermitian(G)); σ2 = reverse(e.values); r = max(1, count(>(tol^2 * σ2[1]), σ2));
+                 e.vectors[:, end:-1:end-r+1])
+        U = eb(Gu); V = eb(Gv)
+    else
+        Ru = zeros(W, 0, N); Rv = zeros(W, 0, N)
+        for f0 in 1:8:nfar
+            fs = f0:min(f0 + 7, nfar)
+            Ru = Matrix(qr(vcat(Ru, (dense(f)' for f in fs)...)).R)        # Ruᴴ·Ru = Σ M2L·M2Lᴴ
+            Rv = Matrix(qr(vcat(Rv, (dense(f) for f in fs)...)).R)         # Rvᴴ·Rv = Σ M2Lᴴ·M2L
+        end
+        sb(F) = (r = max(1, count(>(tol * F.S[1]), F.S)); r)
+        Fu = svd(Ru'); Fv = svd(Rv)
+        U = Fu.U[:, 1:sb(Fu)]; V = Fv.V[:, 1:sb(Fv)]
+    end
+    C = Array{T,3}(undef, size(U, 2), size(V, 2), nfar)
+    Ut = Matrix(U')
+    for f in 1:nfar
+        C[:, :, f] = Ut * dense(f) * V
+    end
+    return BBCompression{T}(Matrix{T}(U), Matrix{T}(V'), C, tol, interp)
 end
 
 # M2M and L2L are pure interpolation (width independent); only the M2L scales.
-function rescale(ref::LevelOperators{T,R,BBExtras{R}}, m::BlackBox, w::Real) where {T,R}
+function rescale(ref::LevelOperators{T,R,BBExtras{D,R,T}}, m::BlackBox, w::Real) where {T,R,D}
     a = homogeneity(m.kernel)
     a === nothing && throw(ArgumentError("rescale needs a homogeneous kernel"))
     λ = R(w) / ref.width
     e = ref.extra
     return typeof(ref)(R(w), ref.M2M, ref.L2L, ref.M2L, ref.m2m_scale, ref.l2l_scale,
-                       ref.m2l_scale * λ^a, BBExtras{R}(e.nodes .* λ, e.scale / λ, e.VI))
+                       ref.m2l_scale * λ^a, BBExtras{D,R,T}(e.nodes .* λ, e.scale / λ, e.VI, e.sc, e.reps, e.comp))
 end
 
 """
@@ -105,13 +374,13 @@ end
 Chebyshev moments of the sources of a childless node: each density type adds its
 action on the basis through `accumulate_moments!`.
 """
-function s2m!(col::AbstractVector, m::BlackBox{K,P}, ops::LevelOperators, xs::AbstractVector,
-              τs::AbstractVector, c::SVector{2}) where {K,P}
+function s2m!(col::AbstractVector, m::BlackBox{D,K,P}, ops::LevelOperators, xs::AbstractVector,
+              τs::AbstractVector, c::SVector{D}) where {D,K,P}
     fill!(col, zero(eltype(col)))
     return s2m_accumulate!(col, m, ops, xs, τs, c)
 end
-function s2m_accumulate!(col::AbstractVector, m::BlackBox{K,P}, ops::LevelOperators, xs::AbstractVector,
-                         τs::AbstractVector, c::SVector{2}) where {K,P}
+function s2m_accumulate!(col::AbstractVector, m::BlackBox{D,K,P}, ops::LevelOperators, xs::AbstractVector,
+                         τs::AbstractVector, c::SVector{D}) where {D,K,P}
     s = ops.extra.scale
     @inbounds for i in eachindex(xs)
         accumulate_moments!(col, Val(P), (xs[i] - c) * s, s, τs[i])
@@ -122,77 +391,114 @@ end
 """
     accumulate_moments!(col, ::Val{P}, x̂, scale, τ)
 
-Add the moments of one source at `x̂ ∈ [-1,1]²` with density `τ`: `τ·T_n(x̂)` for a
-charge, `d·∇ₛT_n` (with `scale = 2/w` for the chain rule) for a dipole, the sum for
-a tuple. A new singularity type adds a method here.
+Add the moments of one source at `x̂ ∈ [-1,1]^D` with density `τ` to `col`, row by
+row: row `r` (the indices of the slow axes, `k`, or `(k, l)` in 3D) of component `b`
+holds the `P` entries `(b, j, r)`, and one source adds to it the Chebyshev values
+along x times scalars of the other axes (`_row_add`). A density type adds a method
+of `_row_add` (and of `_moment_order`, `_moment_ncomp` when it differs from a
+charge's), which serves the host and the device (`_s2m_cheb_kernel!`).
 """
-@inline function accumulate_moments!(col, ::Val{P}, x̂::SVector{2}, scale, τ::Number) where {P}
-    tx = chebyshev_values(Val(P), x̂[1])
-    ty = chebyshev_values(Val(P), x̂[2])
-    @inbounds for k in 1:P
-        tyk = ty[k] * τ
-        for j in 1:P
-            col[j + (k - 1) * P] += tx[j] * tyk
-        end
+@inline function accumulate_moments!(col, ::Val{P}, x̂::SVector{D}, scale, τ) where {P,D}
+    o = Val(_moment_order(typeof(τ)))
+    nc = Val(_moment_ncomp(typeof(τ), Val(D)))
+    X = _cheb_vectors(Val(P), x̂[1], o)
+    Y = _cheb_vectors(Val(P), x̂[2], o)
+    Z = D == 3 ? _cheb_vectors(Val(P), x̂[3], o) : nothing
+    N = P^D
+    @inbounds for r in 1:P^(D-1)
+        k = (r - 1) % P + 1
+        Yk = _pick(Y, k)
+        Zl = Z === nothing ? _unit_axis(x̂[1]) : _pick(Z, (r - 1) ÷ P + 1)
+        acc = _row_add(_row_zeros(eltype(col), Val(P), nc), τ, scale, X, Yk, Zl, Val(D))
+        _row_store_add!(col, acc, (r - 1) * P, N)
     end
     return col
 end
-@inline function accumulate_moments!(col, ::Val{P}, x̂::SVector{2}, scale, d::Dipole) where {P}
-    tx, dx = chebyshev_values_derivatives(Val(P), x̂[1])
-    ty, dy = chebyshev_values_derivatives(Val(P), x̂[2])
-    d1 = d.d[1] * scale
-    d2 = d.d[2] * scale
-    @inbounds for k in 1:P
-        a = ty[k] * d1
-        b = dy[k] * d2
-        for j in 1:P
-            col[j + (k - 1) * P] += dx[j] * a + tx[j] * b
-        end
+# the 1D values T (and T′, T″ to the order a density needs) along an axis: vectors of P, or the scalars of degree k − 1
+@inline _cheb_vectors(::Val{P}, x, ::Val{0}) where {P} = (chebyshev_values(Val(P), x), nothing, nothing)
+@inline _cheb_vectors(::Val{P}, x, ::Val{1}) where {P} = (chebyshev_values_derivatives(Val(P), x)..., nothing)
+@inline _cheb_vectors(::Val{P}, x, ::Val{2}) where {P} = chebyshev_values_derivatives2(Val(P), x)
+@inline _pick(V, k) = map(v -> v === nothing ? nothing : (@inbounds v[k]), V)
+@inline _unit_axis(x) = (one(x), zero(x), zero(x))           # the missing third axis of 2D
+# T_{k−1}(y) and its derivatives by the recurrence (a device work-item's own row)
+@inline function _cheb_scalars(k::Int, y, ::Val{o}) where {o}
+    t0 = one(y); t1 = y
+    d0 = zero(y); d1 = one(y)
+    e0 = zero(y); e1 = zero(y)
+    k == 1 && return (t0, o >= 1 ? d0 : nothing, o >= 2 ? e0 : nothing)
+    for _ in 3:k
+        e0, e1 = e1, 4d1 + 2y * e1 - e0
+        d0, d1 = d1, 2t1 + 2y * d1 - d0
+        t0, t1 = t1, 2y * t1 - t0
+    end
+    return (t1, o >= 1 ? d1 : nothing, o >= 2 ? e1 : nothing)
+end
+@inline _row_zeros(::Type{T}, ::Val{P}, ::Val{nc}) where {T,P,nc} = ntuple(_ -> zero(SVector{P,T}), Val(nc))
+@inline function _row_store_add!(col, acc::NTuple{nc,SVector{P}}, o::Int, N::Int) where {nc,P}
+    base = firstindex(col) - 1 + o
+    @inbounds for b in 1:nc, j in 1:P
+        col[base + (b - 1) * N + j] += acc[b][j]
     end
     return col
 end
-@inline function accumulate_moments!(col, ::Val{P}, x̂::SVector{2}, scale, τ::Tuple) where {P}
-    accumulate_moments!(col, Val(P), x̂, scale, first(τ))
-    return accumulate_moments!(col, Val(P), x̂, scale, Base.tail(τ))
+# the derivatives a density's moments take (0: values, 1: gradients, 2: Laplacians) and its moments' components
+_moment_order(::Type{<:Number}) = 0
+_moment_order(::Type{<:SVector}) = 0
+_moment_order(::Type{<:Dipole}) = 1
+_moment_order(::Type{<:Rotlet}) = 1
+_moment_order(::Type{<:Doublet}) = 2
+_moment_order(::Type{T}) where {T<:Tuple} = maximum(map(_moment_order, fieldtypes(T)); init=0)
+_moment_ncomp(::Type{<:Number}, ::Val{D}) where {D} = 1
+_moment_ncomp(::Type{<:Dipole}, ::Val{D}) where {D} = 1
+_moment_ncomp(::Type{<:SVector{D}}, ::Val{D}) where {D} = D
+_moment_ncomp(::Type{<:Rotlet}, ::Val{D}) where {D} = D
+_moment_ncomp(::Type{<:Doublet}, ::Val{D}) where {D} = D
+_moment_ncomp(::Type{T}, ::Val{D}) where {T<:Tuple,D} = isempty(fieldtypes(T)) ? 1 : _moment_ncomp(fieldtypes(T)[1], Val(D))
+
+"""
+    _row_add(acc, τ, scale, X, Y, Z, ::Val{D}) -> acc
+
+One source's contribution to a row of its moments, added to `acc` (a tuple of an
+`SVector{P}` per component): `X = (T, T′, T″)` the vectors along x (`nothing` past
+the order the density needs), `Y`, `Z` the scalars of the row's degrees along y and z
+(`Z = (1, 0, 0)` in 2D); `scale = 2/w` for the chain rule of derivatives. A
+singularity that is a differential operator applied to the kernel contributes that
+operator applied to the basis.
+"""
+@inline _row_add(acc, τ::Number, s, X, Y, Z, ::Val{D}) where {D} = (acc[1] + X[1] * (Y[1] * Z[1] * τ),)
+@inline function _row_add(acc, τ::Dipole{2}, s, X, Y, Z, ::Val{2})
+    d = τ.d * s
+    return (acc[1] + X[2] * (Y[1] * d[1]) + X[1] * (Y[2] * d[2]),)
 end
-@inline accumulate_moments!(col, ::Val{P}, x̂::SVector{2}, scale, ::Tuple{}) where {P} = col
-# Stokes: vector moments, component major; a singularity that is a differential
-# operator applied to the Stokeslet contributes that operator applied to the basis.
-@inline function accumulate_moments!(col, ::Val{P}, x̂::SVector{2}, scale, f::SVector{2}) where {P}
-    tx = chebyshev_values(Val(P), x̂[1])
-    ty = chebyshev_values(Val(P), x̂[2])
-    @inbounds for k in 1:P, j in 1:P
-        n = j + (k - 1) * P
-        t = tx[j] * ty[k]
-        col[n] += t * f[1]
-        col[P * P + n] += t * f[2]
-    end
-    return col
+@inline function _row_add(acc, τ::Dipole{3}, s, X, Y, Z, ::Val{3})
+    d = τ.d * s
+    return (acc[1] + X[2] * (Y[1] * Z[1] * d[1]) + X[1] * (Y[2] * Z[1] * d[2] + Y[1] * Z[2] * d[3]),)
 end
-# rotlet: u = -ω ε_{jk} ∂_{s_k} G_{ij}  ⇒  moment ω·scale·(-∂₂T_n, ∂₁T_n)
-@inline function accumulate_moments!(col, ::Val{P}, x̂::SVector{2}, scale, τ::Rotlet) where {P}
-    tx, dx = chebyshev_values_derivatives(Val(P), x̂[1])
-    ty, dy = chebyshev_values_derivatives(Val(P), x̂[2])
-    ws = τ.ω * scale
-    @inbounds for k in 1:P, j in 1:P
-        n = j + (k - 1) * P
-        col[n] += -ws * tx[j] * dy[k]
-        col[P * P + n] += ws * dx[j] * ty[k]
-    end
-    return col
+@inline _row_add(acc, τ::Tuple, s, X, Y, Z, vd::Val) = _row_add(_row_add(acc, first(τ), s, X, Y, Z, vd), Base.tail(τ), s, X, Y, Z, vd)
+@inline _row_add(acc, ::Tuple{}, s, X, Y, Z, ::Val) = acc
+# Stokes: vector moments, component major
+@inline function _row_add(acc::NTuple{D}, f::SVector{D}, s, X, Y, Z, ::Val{D}) where {D}
+    a = Y[1] * Z[1]
+    return ntuple(b -> acc[b] + X[1] * (a * f[b]), Val(D))
+end
+# 2D rotlet: u = -ω ε_{jk} ∂_{s_k} G_{ij}  ⇒  moment ω·scale·(-∂₂T_n, ∂₁T_n)
+@inline function _row_add(acc::NTuple{2}, τ::Rotlet, s, X, Y, Z, ::Val{2})
+    w = τ.ω * s
+    return (acc[1] - X[1] * (w * Y[2]), acc[2] + X[2] * (w * Y[1]))
+end
+# 3D rotlet: u_i = ½ ε_{jkl} ω_j ∂_{s_k} G_{il}  ⇒  moment ½·scale·(ω × ∇T_n)
+@inline function _row_add(acc::NTuple{3}, τ::Rotlet, s, X, Y, Z, ::Val{3})
+    ω = τ.ω * (s / 2)
+    gx = X[2] * (Y[1] * Z[1])                    # ∂₁T, ∂₂T, ∂₃T along the row
+    gy = X[1] * (Y[2] * Z[1])
+    gz = X[1] * (Y[1] * Z[2])
+    return (acc[1] + ω[2] * gz - ω[3] * gy, acc[2] + ω[3] * gx - ω[1] * gz, acc[3] + ω[1] * gy - ω[2] * gx)
 end
 # doublet: u = ½∇²_s G·g  ⇒  moment ½·scale²·(∇²T_n)·g
-@inline function accumulate_moments!(col, ::Val{P}, x̂::SVector{2}, scale, τ::Doublet{2}) where {P}
-    tx, _, ex = chebyshev_values_derivatives2(Val(P), x̂[1])
-    ty, _, ey = chebyshev_values_derivatives2(Val(P), x̂[2])
-    g = τ.g * (scale * scale / 2)
-    @inbounds for k in 1:P, j in 1:P
-        n = j + (k - 1) * P
-        lap = ex[j] * ty[k] + tx[j] * ey[k]
-        col[n] += lap * g[1]
-        col[P * P + n] += lap * g[2]
-    end
-    return col
+@inline function _row_add(acc::NTuple{D}, τ::Doublet{D}, s, X, Y, Z, ::Val{D}) where {D}
+    g = τ.g * (s * s / 2)
+    lap = X[3] * (Y[1] * Z[1]) + X[1] * (Y[3] * Z[1] + Y[1] * Z[3])
+    return ntuple(b -> acc[b] + lap * g[b], Val(D))
 end
 supports_density(::BlackBox, ::Type{<:Stresslet}) = false
 supports_output(::BlackBox, ::Pressure) = false
@@ -203,32 +509,245 @@ partial_to_local!(L::AbstractVecOrMat, ::BlackBox, ::LevelOperators, pL::Abstrac
 """
     l2t(m, ops, L, xrel, out=Potential())
 
-The local Chebyshev series (or its gradient) at `xrel` relative to the box center.
+The local Chebyshev series (or its gradient) at `xrel` relative to the box center
+(`_bb_local`, which the device evaluation calls too).
 """
-@inline function l2t(m::BlackBox{K,P}, ops::LevelOperators, L::AbstractVector, xrel::SVector{2}, ::Potential=Potential()) where {K,P}
-    x̂ = xrel * ops.extra.scale
-    return _bb_value(Val(ncomp(m.kernel, Val(2))), L, P, x̂)
+@inline l2t(m::BlackBox{D,K,P}, ops::LevelOperators, L::AbstractVector, xrel::SVector{D}, out=Potential()) where {D,K,P} =
+    _bb_local(Val(D), Val(P), Val(ncomp(m.kernel, Val(D))), L, xrel * ops.extra.scale, ops.extra.scale, out)
+@inline _bb_local(::Val{2}, ::Val{P}, vc::Val, L, x̂, s, ::Potential) where {P} = _bb_value(vc, L, P, x̂)
+@inline _bb_local(::Val{2}, ::Val{P}, vc::Val, L, x̂, s, ::Gradient) where {P} = _bb_gradient(vc, L, P, x̂) * s
+@inline function _bb_local(::Val{3}, ::Val{P}, vc::Val, L, x̂, s, ::Potential) where {P}
+    tx = chebyshev_values(Val(P), x̂[1])
+    ty = chebyshev_values(Val(P), x̂[2])
+    tz = chebyshev_values(Val(P), x̂[3])
+    return _bb_value3(vc, L, Val(P), tx, ty, tz)
+end
+@inline function _bb_local(::Val{3}, ::Val{P}, vc::Val, L, x̂, s, ::Gradient) where {P}
+    tx, dx = chebyshev_values_derivatives(Val(P), x̂[1])
+    ty, dy = chebyshev_values_derivatives(Val(P), x̂[2])
+    tz, dz = chebyshev_values_derivatives(Val(P), x̂[3])
+    return _bb_grad3c(vc, L, Val(P), tx, dx, ty, dy, tz, dz) * s
 end
 @inline _bb_value(::Val{1}, L, P, x̂) = clenshaw2d(L, P, x̂[1], x̂[2])
 @inline function _bb_value(::Val{nc}, L, P, x̂) where {nc}
     return SVector(ntuple(a -> clenshaw2d(view(L, (a - 1) * P * P + 1:a * P * P), P, x̂[1], x̂[2]), Val(nc)))
 end
-@inline function l2t(m::BlackBox{K,P}, ops::LevelOperators, L::AbstractVector, xrel::SVector{2}, ::Gradient) where {K,P}
-    s = ops.extra.scale
-    x̂ = xrel * s
-    return _bb_gradient(Val(ncomp(m.kernel, Val(2))), L, P, x̂) * s
-end
-@inline function _bb_gradient(::Val{1}, L, P, x̂)
+@inline function _bb_gradient(::Val{1}, L, P, x̂::SVector{2})
     gx, gy = clenshaw2d_gradient(L, P, x̂[1], x̂[2])
     return SVector(gx, gy)
 end
 # velocity gradient ∂u_a/∂x_j as an SMatrix (rows a, columns j)
-@inline function _bb_gradient(::Val{2}, L, P, x̂)
+@inline function _bb_gradient(::Val{2}, L, P, x̂::SVector{2})
     g1 = clenshaw2d_gradient(view(L, 1:P * P), P, x̂[1], x̂[2])
     g2 = clenshaw2d_gradient(view(L, P * P + 1:2 * P * P), P, x̂[1], x̂[2])
     return SMatrix{2,2}(g1[1], g2[1], g1[2], g2[2])
 end
 
+# 3D: the 1D values (and derivatives) at the point, then the series as nested sums,
+# the fast axis innermost: P³ + P² + P multiply-adds for the value
+@inline function _bb_sum3(L, o::Int, ::Val{P}, tx, ty, tz) where {P}
+    @inbounds begin
+        z = zero(L[o+1] * tx[1])
+        acc = z * ty[1] * tz[1]
+        for l in 1:P
+            accl = z * ty[1]
+            for k in 1:P
+                base = o + (k - 1) * P + (l - 1) * P * P
+                a = z
+                for j in 1:P
+                    a += L[base+j] * tx[j]
+                end
+                accl += a * ty[k]
+            end
+            acc += accl * tz[l]
+        end
+        return acc
+    end
+end
+@inline function _bb_grad3(L, o::Int, ::Val{P}, tx, dx, ty, dy, tz, dz) where {P}
+    @inbounds begin
+        z = zero(L[o+1] * tx[1])
+        gx = gy = gz = z * ty[1] * tz[1]
+        for l in 1:P
+            vl = gxl = gyl = z * ty[1]
+            for k in 1:P
+                base = o + (k - 1) * P + (l - 1) * P * P
+                a = z; b = z
+                for j in 1:P
+                    a += L[base+j] * tx[j]
+                    b += L[base+j] * dx[j]
+                end
+                vl += a * ty[k]
+                gxl += b * ty[k]
+                gyl += a * dy[k]
+            end
+            gx += gxl * tz[l]
+            gy += gyl * tz[l]
+            gz += vl * dz[l]
+        end
+        return SVector(gx, gy, gz)
+    end
+end
+@inline _bb_value3(::Val{1}, L, vp::Val{P}, tx, ty, tz) where {P} = _bb_sum3(L, firstindex(L) - 1, vp, tx, ty, tz)
+@inline _bb_value3(::Val{nc}, L, ::Val{P}, tx, ty, tz) where {nc,P} =
+    SVector(ntuple(a -> _bb_sum3(L, firstindex(L) - 1 + (a - 1) * P * P * P, Val(P), tx, ty, tz), Val(nc)))
+@inline _bb_grad3c(::Val{1}, L, vp::Val{P}, tx, dx, ty, dy, tz, dz) where {P} = _bb_grad3(L, firstindex(L) - 1, vp, tx, dx, ty, dy, tz, dz)
+# velocity gradient ∂u_a/∂x_j as an SMatrix (rows a, columns j)
+@inline function _bb_grad3c(::Val{nc}, L, ::Val{P}, tx, dx, ty, dy, tz, dz) where {nc,P}
+    g = ntuple(a -> _bb_grad3(L, firstindex(L) - 1 + (a - 1) * P * P * P, Val(P), tx, dx, ty, dy, tz, dz), Val(nc))
+    return SMatrix{nc,3}(ntuple(i -> g[(i - 1) % nc + 1][(i - 1) ÷ nc + 1], Val(3nc)))
+end
+
+# The translations of a level class by class (a covariant kernel): per class, the
+# pairs of its list in chunks, each source multipole gathered through its offset's
+# P_sᵀ, one GEMM with the class's operator, each product added to its target
+# through P_t. Tasks take blocks of targets, so a target's column has one writer.
+function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<:PermutedM2L},
+                    Mp::AbstractMatrix, il::InteractionList, off::Int, state::FMMState) where {T,R<:Real,X}
+    e = ops.extra
+    N = size(Mp, 1)
+    nt = length(il.torder)
+    nt == 0 && return pL
+    lists = _class_lists(state, il, e.sc.class, length(e.reps), off + 1)
+    ws = _task_workspaces(state, N, _TASK_COLUMNS, 0)
+    nblocks = cld(nt, _TARGET_BLOCK)
+    next = Threads.Atomic{Int}(1)
+    nblas = BLAS.get_num_threads()
+    nblas > 1 && BLAS.set_num_threads(1)
+    try
+        Threads.@threads :dynamic for t in 1:length(ws)
+            G, Rw, _ = ws[t]
+            while true
+                blk = Threads.atomic_add!(next, 1)
+                blk > nblocks && break
+                g1 = (blk - 1) * _TARGET_BLOCK + 1
+                g2 = min(blk * _TARGET_BLOCK, nt)
+                for c in eachindex(e.reps)
+                    _bb_translate_targets!(pL, Mp, e.reps[c], e.sc, lists[c], g1, g2, G, Rw, ops.m2l_scale, N)
+                end
+            end
+        end
+    finally
+        nblas > 1 && BLAS.set_num_threads(nblas)
+    end
+    return pL
+end
+function _bb_translate_targets!(pL, Mp, rep, sc::SymmetryClasses, cl::ClassList, g1::Int, g2::Int, G, Rw, α, N::Int)
+    r1, r2 = _target_runs(cl, g1, g2)
+    r1 > r2 && return pL
+    a = Int(cl.ptr[r1])
+    b = Int(cl.ptr[r2+1]) - 1
+    cap = size(G, 2)
+    for ca in a:cap:b
+        cb = min(ca + cap - 1, b)
+        ncol = cb - ca + 1
+        @inbounds for q in 1:ncol
+            f = Int(cl.f[ca+q-1])
+            _gather_column!(G, Mp, Int(cl.src[ca+q-1]), sc.idx[f], sc.sgn[f], q, N, Val(1))
+        end
+        apply!(view(Rw, :, 1:ncol), rep, view(G, :, 1:ncol), α)
+        s1, s2 = _run_range(cl, ca, cb)
+        @inbounds for r in s1:s2
+            t = Int(cl.tgt[r])
+            for q in max(Int(cl.ptr[r]), ca):min(Int(cl.ptr[r+1]) - 1, cb)
+                f = Int(cl.f[q])
+                idx = sc.idx_t[f]; sgn = sc.sgn_t[f]
+                col = q - ca + 1
+                for i in 1:N
+                    pL[idx[i], t] += sgn[i] * Rw[i, col]
+                end
+            end
+        end
+    end
+    return pL
+end
+
+# The compressed translations of a level: the multipoles of its nodes compressed at once
+# (Mt = Vt·M, rv × nl), per offset the pairs of its list gathered from Mt, one GEMM by
+# C_o and each product added to its target's column of the compressed sums Lt (ru × nl),
+# whose expansion U·Lt is added to the partial locals at once. Tasks take blocks of
+# targets (each column of Lt has one writer), an offset at a time, in blocks of
+# `_BB_TARGET_BLOCK` targets: with 316 offsets in 3D a block of 32 targets left GEMMs of
+# a few columns.
+const _BB_TARGET_BLOCK = 128
+function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<:CompressedM2L},
+                    Mp::AbstractMatrix, il::InteractionList, off::Int, state::FMMState{S}) where {T,R<:Real,X,S}
+    nt = length(il.torder)
+    nt == 0 && return pL
+    c = ops.extra.comp
+    nl = size(pL, 2)
+    ru, rv = size(c.U, 2), size(c.Vt, 1)
+    nfar = size(c.C, 3)
+    Mt = _bb_level_buffer(state, :bb_mt, rv, nl)
+    Lt = _bb_level_buffer(state, :bb_lt, ru, nl)
+    mul!(Mt, c.Vt, view(Mp, :, off+1:off+nl))
+    fill!(Lt, zero(S))
+    lists = _class_lists(state, il, _bb_identity(nfar), nfar, off + 1)
+    ws = _task_workspaces(state, max(ru, rv), _TASK_COLUMNS, 0)
+    nblocks = cld(nt, _BB_TARGET_BLOCK)
+    next = Threads.Atomic{Int}(1)
+    nblas = BLAS.get_num_threads()
+    nblas > 1 && BLAS.set_num_threads(1)
+    try
+        Threads.@threads :dynamic for t in 1:length(ws)
+            G, Rw, _ = ws[t]
+            while true
+                blk = Threads.atomic_add!(next, 1)
+                blk > nblocks && break
+                g1 = (blk - 1) * _BB_TARGET_BLOCK + 1
+                g2 = min(blk * _BB_TARGET_BLOCK, nt)
+                for f in 1:nfar
+                    _bb_compressed_targets!(Lt, Mt, view(c.C, :, :, f), lists[f], g1, g2, G, Rw, ops.m2l_scale, off)
+                end
+            end
+        end
+    finally
+        nblas > 1 && BLAS.set_num_threads(nblas)
+    end
+    mul!(pL, c.U, Lt, true, true)
+    return pL
+end
+_bb_identity(n::Int) = get!(() -> collect(1:n), _BB_IDENTITY, n)
+const _BB_IDENTITY = Dict{Int,Vector{Int}}()
+# a work matrix of the state, rows × cols at least (a view of that size)
+function _bb_level_buffer(state::FMMState{S}, key::Symbol, rows::Int, cols::Int) where {S}
+    A = get(state.scratch, key, nothing)
+    if A === nothing || size(A, 1) != rows || size(A, 2) < cols
+        A = Matrix{S}(undef, rows, max(cols, A === nothing ? 0 : size(A, 2)))
+        state.scratch[key] = A
+    end
+    return view(A::Matrix{S}, :, 1:cols)
+end
+function _bb_compressed_targets!(Lt, Mt, C, cl::ClassList, g1::Int, g2::Int, G, Rw, α, off::Int)
+    r1, r2 = _target_runs(cl, g1, g2)
+    r1 > r2 && return Lt
+    a = Int(cl.ptr[r1])
+    b = Int(cl.ptr[r2+1]) - 1
+    cap = size(G, 2)
+    ru, rv = size(C)
+    for ca in a:cap:b
+        cb = min(ca + cap - 1, b)
+        ncol = cb - ca + 1
+        @inbounds for q in 1:ncol
+            s = Int(cl.src[ca+q-1]) - off
+            for i in 1:rv
+                G[i, q] = Mt[i, s]
+            end
+        end
+        mul!(view(Rw, 1:ru, 1:ncol), C, view(G, 1:rv, 1:ncol), α, false)
+        s1, s2 = _run_range(cl, ca, cb)
+        @inbounds for r in s1:s2
+            t = Int(cl.tgt[r])
+            for q in max(Int(cl.ptr[r]), ca):min(Int(cl.ptr[r+1]) - 1, cb)
+                col = q - ca + 1
+                for i in 1:ru
+                    Lt[i, t] += Rw[i, col]
+                end
+            end
+        end
+    end
+    return Lt
+end
 
 """
     multipole_field(m, ops, M, xrel)
@@ -236,12 +755,12 @@ end
 Far field of the moments `M` at `xrel`: the equivalent nodal weights `VIᵀ M` acting
 through the kernel. Used by tests.
 """
-function multipole_field(m::BlackBox, ops::LevelOperators, M::AbstractVector, xrel::SVector{2})
+function multipole_field(m::BlackBox{D}, ops::LevelOperators, M::AbstractVector, xrel::SVector{D}) where {D}
     K = m.kernel
     nodes = ops.extra.nodes
     nn = length(nodes)
-    nc = Val(ncomp(K, Val(2)))
-    wts = kron(Matrix{eltype(ops.extra.VI)}(I, ncomp(K, Val(2)), ncomp(K, Val(2))), transpose(ops.extra.VI)) * M
+    nc = Val(ncomp(K, Val(D)))
+    wts = kron(Matrix{eltype(ops.extra.VI)}(I, ncomp(K, Val(D)), ncomp(K, Val(D))), transpose(ops.extra.VI)) * M
     S = promote_type(eltype(wts), eltype(kernel_eltype(K, eltype(nodes), typeof(xrel))))
     acc = _field_zero(S, nc)
     for n in 1:nn

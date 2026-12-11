@@ -38,7 +38,9 @@ end
 end
 
 @testset "allocation-free bodies" begin
+    # the black box translates through its own `m2l_level!` (compressed or by class);
+    # `apply!` of one offset's translation is the checks' and allocates
     for K in (Laplace2D(), Helmholtz2D(2.0))
-        check_allocation_free(rng, BlackBox(K; p=10), 0.3)
+        check_allocation_free(rng, BlackBox(K; p=10), 0.3; m2l=false)
     end
 end

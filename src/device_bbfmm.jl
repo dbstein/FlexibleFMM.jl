@@ -1,0 +1,703 @@
+# The black-box method on a device: its far-field data (the scale of each level; the
+# order and the components as type parameters, so that the kernels unroll their
+# loops over the Chebyshev degrees), the S2M kernel and the evaluation of the local
+# Chebyshev series. Its M2M and L2L are dense GEMMs and its translations the class
+# GEMMs of the device plan (`_device_plan`), as the other methods'.
+
+struct DeviceChebyshev{P,nc,V,A}
+    scales::V             # 2/w per level
+    t1d::A                # P × P × 2: the 1-D factors B_δ of the children's L2L (M2M: their transposes), δ = 0, 1
+end
+DeviceChebyshev{P,nc}(scales::V, t1d::A) where {P,nc,V,A} = DeviceChebyshev{P,nc,V,A}(scales, t1d)
+Adapt.adapt_structure(to, far::DeviceChebyshev{P,nc}) where {P,nc} =
+    DeviceChebyshev{P,nc}(Adapt.adapt(to, far.scales), Adapt.adapt(to, far.t1d))
+
+_device_far(ops::Vector, m::BlackBox{D,K,P}, L::Int, to, ::Val{D}) where {D,K,P} =
+    DeviceChebyshev{P,ncomp(m.kernel, Val(D))}(to([ops[l].extra.scale for l in 1:L]), to(bb_child_factors(P, floattype(m.kernel))))
+
+# the far field of leaf i at the targets xs, onto accs: its local series (`_bb_local`, as `l2t`)
+@inline function _leaf_far(far::DeviceChebyshev{P,nc}, locals, i, level, centers, xs, accs, K, output, ::Val{D}, ::Val) where {P,nc,D}
+    @inbounds begin
+        s = far.scales[Int(level[i])]
+        c0 = centers[i]
+        L = view(locals, :, i)
+        accs = map((acc, x) -> acc + convert(typeof(acc), _bb_local(Val(D), Val(P), Val(nc), L, (x - c0) * s, s, output)), accs, xs)
+    end
+    return accs
+end
+
+# a work-item per target (the evaluation at other targets, and the backends without the kernels by tiles)
+@kernel function _evaluate_chebyshev_kernel!(out, @Const(oidx), @Const(targets), @Const(tnode), @Const(tskip), @Const(locals),
+                                             far, @Const(level), @Const(centers), @Const(colleagues), @Const(gplo),
+                                             @Const(gphi), sources, τ, sg::Int32, K, output, ::Val{D}) where {D}
+    q = @index(Global, Linear)
+    @inbounds begin
+        x = targets[q]
+        i = Int(tnode[q])
+        acc = _leaf_far(far, locals, i, level, centers, (x,), (zero(eltype(out)),), K, output, Val(D), Val(1))[1]
+        skip = Int(tskip[q])
+        for c in 1:3^D
+            node = Int(colleagues[c, i])
+            node == 0 && continue
+            acc = _device_near(K, sources, τ, gplo, gphi, node, x, Int(sg), skip, acc, output, 1)
+        end
+        out[oidx[q]] = acc
+    end
+end
+function _launch_far!(far::DeviceChebyshev, backend, workgroupsize, out, oidx, targets, nodes, skip, sg, dev::DeviceEvaluator{D}, ds, output) where {D}
+    kern = _evaluate_chebyshev_kernel!(backend, workgroupsize)
+    kern(out, oidx, targets, nodes, skip, ds.locals, far, dev.level, dev.centers, dev.colleagues, dev.gplo, dev.gphi,
+         ds.sources, ds.τ, Int32(sg), dev.kernel, output, Val(D); ndrange=length(targets))
+    return out
+end
+
+# Multipoles of the childless nodes: a work-item per (node, row), a row being the P
+# entries (b, j, r) of every component b at the slow axes' degrees r (k, or (k, l) in
+# 3D), which it sums over the node's sources (`_row_add`, as the CPU's
+# `accumulate_moments!`): the values along x as vectors, its own degrees of the other
+# axes by the recurrence. The rows of a node are neighbouring work-items, which read
+# the same source at once.
+@kernel function _s2m_cheb_kernel!(M, @Const(nodes), @Const(centers), @Const(level), far::DeviceChebyshev{P,nc}, @Const(gplo),
+                                   @Const(gphi), sources, τ, ::Val{D}) where {P,nc,D}
+    g = @index(Global, Linear)
+    @inbounds begin
+        nr = Int32(P^(D - 1))
+        g0 = (g - 1) % Int32
+        q = Int(g0 ÷ nr) + 1
+        r0 = g0 % nr                                    # the row, from 0
+        k = Int(r0 % Int32(P)) + 1
+        l = Int(r0 ÷ Int32(P)) + 1
+        node = Int(nodes[q])
+        c = centers[node]
+        s = far.scales[Int(level[node])]
+        acc = _row_zeros(eltype(M), Val(P), Val(nc))
+        acc = _s2m_cheb_groups(acc, sources, τ, gplo, gphi, node, c, s, k, l, Val(P), Val(D), 1)
+        N = P^D
+        o = Int(r0) * P
+        for b in 1:nc, j in 1:P
+            M[(b - 1) * N + o + j, q] = acc[b][j]
+        end
+    end
+end
+@inline function _s2m_cheb_groups(acc, sources::Tuple, τ::Tuple, gplo, gphi, node, c, s, k, l, ::Val{P}, ::Val{D}, g::Int) where {P,D}
+    τg = first(τ)
+    if τg !== nothing
+        xs = first(sources)
+        o = Val(_moment_order(eltype(τg)))
+        @inbounds for j in Int(gplo[g, node]):Int(gphi[g, node])
+            x̂ = (xs[j] - c) * s
+            X = _cheb_vectors(Val(P), x̂[1], o)
+            Y = _cheb_scalars(k, x̂[2], o)
+            Z = D == 3 ? _cheb_scalars(l, x̂[D], o) : _unit_axis(x̂[1])
+            acc = _row_add(acc, τg[j], s, X, Y, Z, Val(D))
+        end
+    end
+    return _s2m_cheb_groups(acc, Base.tail(sources), Base.tail(τ), gplo, gphi, node, c, s, k, l, Val(P), Val(D), g + 1)
+end
+@inline _s2m_cheb_groups(acc, ::Tuple{}, ::Tuple{}, gplo, gphi, node, c, s, k, l, ::Val, ::Val, g::Int) = acc
+
+function _device_s2m_cheb!(plan::DevicePlan{D}, ds, l::Int, backend) where {D}
+    dev = plan.dev
+    far = dev.far::DeviceChebyshev
+    P = typeof(far).parameters[1]
+    nq = length(plan.s2m_nodes[l])
+    _s2m_cheb_kernel!(backend, 64)(plan.Mup[l], plan.s2m_nodes[l], dev.centers, dev.level, far, dev.gplo, dev.gphi,
+                                   ds.sources, ds.τ, Val(D); ndrange=nq * P^(D - 1))
+    return plan
+end
+
+# ---- the compressed translations on the device ----
+#
+# The multipoles of the levels compressed (M̃ = Vt·M, a GEMM), the far pairs
+# translated between compressed coefficients (L̃_t += C_o·M̃_s), the sums expanded
+# into the partial locals (P (+)= U·L̃, a GEMM). Two ways for the pairs:
+#
+# - A sibling group whose pairs are mostly of use, the children of a parent P: every
+#   far pair (t, s) of P's children is a pair of children of P and of a colleague
+#   Q_κ of P, so L̃[children of P] = [B_1 ⋯ B_n]·[M̃(children of Q_1); ⋯], B_κ the
+#   blocks C_d between the children (d = 2·O_κ + δ_b − δ_a, zero where they are
+#   neighbours). One GEMM takes a chunk of groups (`fat`: 2^D·ru × (3^D − 1)·2^D·rv),
+#   from a gather of the colleagues' children's compressed multipoles (consecutive
+#   nodes), its columns written into the sums of the children (consecutive too). A
+#   colleague without children and a child without sources are zero blocks, a target
+#   without points a product of no use: a group goes this way when the product of its
+#   targets with points and its colleagues' children with sources is `_BB_GROUP_FILL`
+#   of the most at least (uniform points: all; on a sphere 5% of all groups' products
+#   were of use).
+# - The other pairs by offset: the compressed multipoles of each offset's sources
+#   gathered into a slab of `lb` columns, the products of all offsets one
+#   strided-batched GEMM (C_o of each slab), and each target summing its pairs'
+#   products itself (no atomics: the sums in the order of its pairs, the same
+#   every run). Three launches for all offsets: as a GEMM per offset (316 in 3D),
+#   with its gather and scatter, a million points on a sphere spent 12 of the
+#   matvec's 17 ms launching them. The offsets in the order of their pairs' counts
+#   (most first, the level's two lists together; the operators permuted alike), an
+#   offset's pairs past `lb` go in further batches of the offsets that have them,
+#   a prefix of that order: 1.1–1.3 times the pairs in columns on a sphere and
+#   clustered, against 2.9–3.2 for every offset in every batch.
+#
+# A kernel whose levels share their operators (homogeneous) takes all levels at once,
+# another level by level.
+
+# (measured best within 3% at 0.25–0.4 on a million points uniform, clustered, on a sphere;
+# a setting for the tests, which force the groups on)
+const _BB_GROUP_FILL = Ref(0.4)
+# the entries of the groups' gather and of the lists' gather and products (a batch's), at most (settings for the tests)
+const _BB_GROUP_ENTRIES = Ref(1 << 25)
+# the groups' operators, at most: 2 GiB (512 MiB left the Stokeslet at p = 8 without groups, 1.5–1.8
+# times slower on a million points; no other case changed by more than 10%)
+const _BB_GROUP_BYTES = Ref(1 << 31)
+const _BB_LIST_ENTRIES = Ref(1 << 25)
+
+# the pairs of a level (merged: of all levels) by offset, those of targets with points or of those without
+struct BBList{VI}
+    np::Int                 # pairs
+    lmax::Int               # the most pairs of an offset
+    lb::Int                 # columns per offset of a batch
+    kb::Vector{Int}         # per batch (pairs b·lb:(b+1)·lb−1 of each offset) its offsets, a prefix of the level's order
+    off::Int                # node = off + target (level-local)
+    csrc::VI                # the sources, offset-major
+    cfirst::VI              # per offset its first pair there (and np + 1)
+    ptr::VI                 # per target its pairs, target-major (and np + 1)
+    far::VI; rank::VI       # per pair its offset and its place among the offset's (from 0)
+    tq::VI                  # the targets with pairs
+    counts::Vector{Int}     # per offset its pairs (host)
+end
+
+struct BBCompressedM2L{M,M3,V,VI}
+    merged::Bool
+    cf::VI                               # the tree's first children
+    set::Vector{Int}                     # per level: its compression (0: levels 1 and 2)
+    Vt::Vector{M}; U::Vector{M}          # per compression, padded to the plan's ranks rv and ru
+    fat::Vector{M}                       # per compression: a group's operator (empty where its levels have none)
+    stack::Vector{M3}                    # per level (merged: level 3's): the operators C_o, ru × rv × offsets, in its order
+    order::Vector{VI}                    # per level (merged: level 3's): the offset of each slab
+    slab::Vector{VI}                     # per level (merged: level 3's): the slab of each offset
+    groups::Vector{VI}                   # per level (merged: level 3's): the parents whose children go as a group
+    lists::Vector{Union{Nothing,BBList{VI}}}    # per level (merged: level 3's): the other pairs, of targets
+    elists::Vector{Union{Nothing,BBList{VI}}}   # with points and without
+    Mt::M; Lt::M                         # rv × nodes, ru × nodes: the compressed multipoles and sums
+    Bg::M; Yg::M; gcap::Int              # the groups' gather and products, `gcap` groups a GEMM
+    G::V; Y::V                           # the lists' gather and products (rv, ru × lb × offsets)
+end
+_zero_gemm_outputs!(b::BBCompressedM2L) = (foreach(A -> fill!(A, zero(eltype(A))), (b.Mt, b.Lt, b.Yg, b.Y)); b)
+
+# the compressions of the levels (merged: level 3's for all) and per level its index in them
+function _bb_level_compressions(ops::Vector, L::Int, merged::Bool)
+    l3 = min(3, L)
+    keys = BBCompression[]
+    set = zeros(Int, L)
+    for l in 3:L
+        c = ops[merged ? l3 : l].extra.comp
+        k = findfirst(x -> x === c, keys)
+        k === nothing && (push!(keys, c); k = length(keys))
+        set[l] = k
+    end
+    isempty(keys) && push!(keys, ops[l3].extra.comp)
+    return keys, set
+end
+# the largest ranks of the compressions (the bases and operators of a lower rank padded with zeros)
+_bb_ranks(keys) = (maximum(c -> size(c.U, 2), keys), maximum(c -> size(c.Vt, 1), keys))
+
+# the operators C_o of the far offsets of a compression, ru × rv × offsets
+function _bb_offset_stack(comp::BBCompression, ::Type{TO}, ru::Int, rv::Int) where {TO}
+    A = zeros(TO, ru, rv, size(comp.C, 3))
+    A[1:size(comp.C, 1), 1:size(comp.C, 2), :] .= comp.C
+    return A
+end
+# a group's operator: block (a, (κ, b)) is C_d, d = 2·O_κ + δ_b − δ_a, in blocks of ru × rv
+function _bb_group_operator(comp::BBCompression, ::Val{D}, ::Type{TO}, ru::Int, rv::Int) where {D,TO}
+    su, sv = size(comp.C, 1), size(comp.C, 2)
+    chs = child_offsets(Val(D)); nch = length(chs)
+    cols = colleague_offsets(Val(D)); self = self_colleague_slot(Val(D))
+    fidx = Dict(o => f for (f, o) in enumerate(far_offsets(Val(D))))
+    B = zeros(TO, nch * ru, (length(cols) - 1) * nch * rv)
+    κ = 0
+    for k in eachindex(cols)
+        k == self && continue
+        κ += 1
+        O = SVector{D,Int}(cols[k])
+        for a in 1:nch, b in 1:nch
+            d = 2 * O + SVector{D,Int}(chs[b]) - SVector{D,Int}(chs[a])
+            is_far_offset(d) || continue
+            c0 = (κ - 1) * nch * rv + (b - 1) * rv
+            B[(a-1)*ru+1:(a-1)*ru+su, c0+1:c0+sv] .= view(comp.C, :, :, fidx[d])
+        end
+    end
+    return B
+end
+
+# per parent P (lo + q − 1): whether its children go as a group (`_BB_GROUP_FILL`), from `_block_flags!`'s counts
+@kernel function _bb_group_flags!(flag, @Const(col), @Const(bflag), lo::Int32, self::Int32, need::Int32)
+    q = @index(Global, Linear)
+    @inbounds begin
+        P = Int(lo) + q - 1
+        t = Int32(bflag[1, P])
+        s = Int32(0)
+        if t != 0
+            for k in 1:size(col, 1)
+                k == Int(self) && continue
+                Q = Int(col[k, P])
+                Q == 0 || (s += Int32(bflag[2, Q]))
+            end
+        end
+        flag[q] = UInt8(t * s >= need)
+    end
+end
+
+# The pairs by offset of the targets lo:lo+nl−1 (`sel` 1: with points, 2: without; `_pair_count!`), but those of
+# the groups (`bl`, `_by_parents`): placed offset-major by a counting sort over blocks of `_BB_SORT_BLOCK` targets
+# (a block's counts per offset, their offset-major scan, each block placing its pairs in order), so that an
+# offset's pairs keep the targets' order; nothing without pairs.
+const _BB_SORT_BLOCK = 64
+@kernel function _bb_block_count!(bcnt, @Const(far), @Const(ptr), nl::Int32)
+    b = @index(Global, Linear)
+    @inbounds begin
+        for c in 1:size(bcnt, 2)
+            bcnt[b, c] = Int32(0)
+        end
+        for q in (b - 1) * _BB_SORT_BLOCK + 1:min(b * _BB_SORT_BLOCK, Int(nl))
+            for p in ptr[q]:ptr[q+1]-Int32(1)
+                bcnt[b, far[p]] += Int32(1)
+            end
+        end
+    end
+end
+@kernel function _bb_block_place!(csrc, rank, cursor, @Const(bstart), @Const(src), @Const(far), @Const(ptr), nl::Int32)
+    b = @index(Global, Linear)
+    @inbounds for q in (b - 1) * _BB_SORT_BLOCK + 1:min(b * _BB_SORT_BLOCK, Int(nl))
+        for p in ptr[q]:ptr[q+1]-Int32(1)
+            c = far[p]
+            pos = cursor[b, c] + Int32(1)
+            cursor[b, c] = pos
+            csrc[pos] = src[p]
+            rank[p] = pos - Int32(1) - bstart[1, c]
+        end
+    end
+end
+function _bb_list(dt::DeviceTree{D}, lo::Int, nl::Int, far_index, nfar::Int, bl, sel::Int, cap::Int) where {D}
+    nl <= 0 && return nothing
+    backend = get_backend(dt.parent)
+    cnt = similar(dt.parent, nl)
+    _pair_count!(backend, 256)(cnt, dt.cell, dt.parent, dt.child_first, dt.colleagues, dt.ghost, dt.has_source, bl, Int32(1),
+                               Int32(lo), Int32(sel), Val(D); ndrange=nl)
+    ptr, np = _pair_offsets(cnt)
+    np == 0 && return nothing
+    src = similar(cnt, np); far = similar(cnt, np)
+    _pair_fill!(backend, 256)(src, far, ptr, dt.cell, dt.parent, dt.child_first, dt.colleagues, dt.ghost, dt.has_source, bl,
+                              Int32(1), far_index, Int32(lo), Int32(sel), Val(D); ndrange=nl)
+    nb = cld(nl, _BB_SORT_BLOCK)
+    bcnt = similar(cnt, nb, nfar)
+    _bb_block_count!(backend, 64)(bcnt, far, ptr, Int32(nl); ndrange=nb)
+    bstart = similar(bcnt)
+    _exclusive_scan!(vec(bstart), vec(bcnt))
+    csrc = similar(cnt, np); rank = similar(cnt, np)
+    _bb_block_place!(backend, 64)(csrc, rank, copy(bstart), bstart, src, far, ptr, Int32(nl); ndrange=nb)
+    cf = vcat(Int32.(Array(bstart[1, :])) .+ Int32(1), Int32(np + 1))
+    lmax = Int(maximum(diff(cf)))
+    hp = Array(ptr)
+    tq = Int32[q for q in 1:nl if hp[q+1] > hp[q]]
+    lb = min(_pad_cols(lmax), cap >= 16 ? prevpow(2, cap) : max(1, cap))
+    up(x) = (y = similar(cnt, length(x)); copyto!(y, x); y)
+    return BBList(np, lmax, lb, Int[], lo - 1, csrc, up(cf), ptr, far, rank, up(tq), Int.(diff(cf)))
+end
+# the batches of a list in the level's order of the offsets (`slab`, host): per batch the last slab with pairs there
+function _bb_batches(li::BBList, slab::Vector{Int})
+    kb = [maximum((slab[c] for c in eachindex(li.counts) if li.counts[c] > b0); init=0) for b0 in 0:li.lb:li.lmax-1]
+    return BBList(li.np, li.lmax, li.lb, kb, li.off, li.csrc, li.cfirst, li.ptr, li.far, li.rank, li.tq, li.counts)
+end
+
+# the compressed translations of a plan: its bases and operators on the device, the groups (with `groups`) and
+# the lists of the other pairs, by level or merged
+function _bb_compressed_m2l(dt::DeviceTree{D}, m::BlackBox, ops::Vector, merged::Bool, to, ::Type{TO}, cache;
+                            groups::Bool=true) where {D,TO}
+    L = nlevels(dt)
+    n = nnodes(dt)
+    nch = 1 << D
+    keys, set = _bb_level_compressions(ops, L, merged)
+    ru, rv = _bb_ranks(keys)
+    N = size(keys[1].U, 1)
+    nfar = length(far_offsets(Val(D)))
+    nslot = 3^D - 1
+    K = nslot * nch * rv
+    padv(c) = (A = zeros(TO, rv, N); A[1:size(c.Vt, 1), :] .= c.Vt; A)
+    padu(c) = (A = zeros(TO, N, ru); A[:, 1:size(c.U, 2)] .= c.U; A)
+    wkey(c) = (objectid(c), ru, rv)
+    Vt = [_device_memo(() -> to(padv(c)), cache, (:bb_vt, wkey(c), to, TO)) for c in keys]
+    U = [_device_memo(() -> to(padu(c)), cache, (:bb_u, wkey(c), to, TO)) for c in keys]
+    proto = to(zeros(TO, 1, 1))
+    mk(r, c) = fill!(similar(proto, r, c), zero(TO))
+    VI = typeof(to(Int32[]))
+    # the groups: all levels' parents (merged) or each level's
+    groups = groups && L >= 3
+    lo = [first(dt.level_range[l]) for l in 1:L]
+    nl = [length(dt.level_range[l]) for l in 1:L]
+    parts = [l for l in 3:L if !merged || l == 3]
+    grp = [similar(dt.parent, 0) for _ in 1:L]
+    bl = fill!(similar(dt.ghost, UInt8, 2, n), 0x00)        # the lists' exclusions: the groups' parents
+    keep = falses(length(keys))
+    if groups
+        bflag = similar(dt.ghost, UInt8, 2, n)
+        _block_flags!(get_backend(bflag), 256)(bflag, dt.child_first, dt.ghost, dt.has_source, Val(D); ndrange=n)
+        need = max(1, ceil(Int, _BB_GROUP_FILL[] * nch^2 * nslot))
+        sels = Dict{Int,Vector{Int}}()
+        for l in parts
+            p0 = lo[l-1]
+            np = merged ? n - p0 + 1 : nl[l-1]
+            flag = similar(dt.ghost, UInt8, np)
+            _bb_group_flags!(get_backend(flag), 256)(flag, dt.colleagues, bflag, Int32(p0), Int32(self_colleague_slot(Val(D))),
+                                                     Int32(need); ndrange=np)
+            sels[l] = findall(!iszero, Array(flag)) .+ (p0 - 1)
+        end
+        # an operator for each compression whose levels have groups, at most 2^29 bytes of them: those of
+        # the most groups first (a kernel of many levels' operators, complex, keeps its busiest levels')
+        ngk = zeros(Int, length(keys))
+        for l in parts
+            ngk[set[l]] += length(sels[l])
+        end
+        budget = _BB_GROUP_BYTES[]
+        for k in sortperm(ngk; rev=true)
+            (ngk[k] > 0 && budget >= nch * ru * K * sizeof(TO)) || break
+            keep[k] = true
+            budget -= nch * ru * K * sizeof(TO)
+        end
+        hbl = zeros(UInt8, 2, n); hbl[2, :] .= 0x01
+        for l in parts
+            keep[set[l]] || continue
+            sel = sels[l]
+            hbl[1, sel] .= 0x01
+            g = similar(dt.parent, length(sel)); copyto!(g, Int32.(sel)); grp[l] = g
+        end
+        copyto!(bl, hbl)
+        groups = any(keep)
+    end
+    fat = [keep[k] ? _device_memo(() -> to(_bb_group_operator(c, Val(D), TO, ru, rv)), cache, (:bb_group, wkey(c), to, TO)) :
+           similar(proto, 0, 0) for (k, c) in enumerate(keys)]
+    far_index = to(Int32.(far_index_table(Val(D))))
+    cap = _BB_LIST_ENTRIES[] ÷ (nfar * (ru + rv))             # columns per offset of a batch
+    lists = Union{Nothing,BBList{VI}}[nothing for _ in 1:L]
+    elists = Union{Nothing,BBList{VI}}[nothing for _ in 1:L]
+    M3 = typeof(to(zeros(TO, 1, 1, 1)))
+    stack = M3[to(zeros(TO, 0, 0, 0)) for _ in 1:L]
+    order = [similar(dt.parent, 0) for _ in 1:L]; slab = [similar(dt.parent, 0) for _ in 1:L]
+    for l in parts
+        nt = merged ? n - lo[l] + 1 : nl[l]
+        li = _bb_list(dt, lo[l], nt, far_index, nfar, bl, 1, cap)
+        le = _bb_list(dt, lo[l], nt, far_index, nfar, bl, 2, cap)
+        tot = zeros(Int, nfar)
+        for x in (li, le)
+            x === nothing || (tot .+= x.counts)
+        end
+        ord = sortperm(tot; rev=true)                      # the level's order of the offsets (stable)
+        sl = invperm(ord)
+        lists[l] = li === nothing ? nothing : _bb_batches(li, sl)
+        elists[l] = le === nothing ? nothing : _bb_batches(le, sl)
+        od = similar(dt.parent, nfar); copyto!(od, Int32.(ord)); order[l] = od
+        sd = similar(dt.parent, nfar); copyto!(sd, Int32.(sl)); slab[l] = sd
+        st = _device_memo(() -> to(_bb_offset_stack(keys[set[l]], TO, ru, rv)), cache, (:bb_stack, wkey(keys[set[l]]), to, TO))
+        stack[l] = st[:, :, ord]
+    end
+    ng = maximum(length, grp; init=0)
+    gcap = max(1, min(ng, _BB_GROUP_ENTRIES[] ÷ K))
+    lbs = [li.lb for li in Iterators.flatten((lists, elists)) if li !== nothing]
+    lb = maximum(lbs; init=1)
+    return BBCompressedM2L(merged, dt.child_first, set, Vt, U, fat, stack, order, slab, grp, lists, elists, mk(rv, n), mk(ru, n),
+                           mk(groups ? K : 1, groups ? gcap : 1), mk(groups ? nch * ru : 1, groups ? gcap : 1), gcap,
+                           vec(mk(rv * lb * nfar, 1)), vec(mk(ru * lb * nfar, 1)))
+end
+
+# gather the compressed multipoles of the colleagues' children of the groups g1:g1+ncol−1 (parents grp), each
+# slot's block scaled by the targets' level's scale (a zero block for a colleague without children)
+@kernel function _bb_group_gather!(Bg, @Const(Mt), @Const(grp), @Const(cf), @Const(col), @Const(level), @Const(scale),
+                                   g1::Int, self::Int32, ::Val{nch}, tl::ColumnTiles) where {nch}
+    j, i0 = _tile_start(@index(Group, Linear), @index(Local, Linear), tl)
+    @inbounds begin
+        rv = size(Mt, 1)
+        blk = nch * rv
+        for _ in 1:Int(tl.K)
+            j > tl.ncol && break
+            P = Int(grp[g1+j-1])
+            s = scale[Int(level[Int(cf[P])])]
+            κ = 0
+            for k in 1:size(col, 1)
+                k == Int(self) && continue
+                Q = Int(col[k, P])
+                q0 = Q == 0 ? 0 : Int(cf[Q])
+                o = κ * blk
+                m0 = (q0 - 1) * rv
+                i = i0
+                while i <= blk
+                    Bg[o+i, j] = q0 == 0 ? zero(eltype(Bg)) : s * Mt[m0+i]
+                    i += Int(tl.rs)
+                end
+                κ += 1
+            end
+            j += Int(tl.cpg)
+        end
+    end
+end
+# the groups' products into the sums of their children (written: no other pair has them as targets)
+@kernel function _bb_group_store!(Lt, @Const(Yg), @Const(grp), @Const(cf), g1::Int, tl::ColumnTiles)
+    j, i0 = _tile_start(@index(Group, Linear), @index(Local, Linear), tl)
+    @inbounds begin
+        n = size(Yg, 1)
+        for _ in 1:Int(tl.K)
+            j > tl.ncol && break
+            o = (Int(cf[Int(grp[g1+j-1])]) - 1) * size(Lt, 1)
+            i = i0
+            while i <= n
+                Lt[o+i] = Yg[i, j]
+                i += Int(tl.rs)
+            end
+            j += Int(tl.cpg)
+        end
+    end
+end
+# G[:, j, k] = M̃ of the pair b0 + j of the offset of slab k (zero past its pairs): a workgroup per column
+@kernel function _bb_list_gather!(G, @Const(Mt), @Const(csrc), @Const(cfirst), @Const(order), b0::Int32, lb::Int32)
+    g = @index(Group, Linear) % Int32 - Int32(1)
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
+    @inbounds begin
+        rv = size(Mt, 1)
+        k = g ÷ lb
+        c = order[k+Int32(1)]
+        pos = cfirst[c] + b0 + (g - k * lb)
+        s = pos < cfirst[c+Int32(1)] ? Int(csrc[pos]) : 0
+        o = Int(g) * rv
+        m0 = (s - 1) * rv
+        i = l
+        while i <= rv
+            G[o+i] = s == 0 ? zero(eltype(G)) : Mt[m0+i]
+            i += gs
+        end
+    end
+end
+# L̃_t += scale·Σ (the products of t's pairs in the batch b0:b0+lb−1, in their order): a workgroup per target
+@kernel function _bb_list_sum!(Lt, @Const(Y), @Const(tq), @Const(ptr), @Const(far), @Const(slab), @Const(rank), @Const(level),
+                               @Const(scale), off::Int, b0::Int32, lb::Int32)
+    k = @index(Group, Linear)
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
+    @inbounds begin
+        ru = size(Lt, 1)
+        q = Int(tq[k])
+        node = off + q
+        sc = scale[Int(level[node])]
+        p0 = Int(ptr[q]); p1 = Int(ptr[q+1]) - 1
+        e = l
+        while e <= ru
+            acc = zero(eltype(Lt))
+            for p in p0:p1
+                j = rank[p] - b0
+                (j >= Int32(0) && j < lb) || continue
+                acc += Y[e + ((Int(slab[Int(far[p])]) - 1) * Int(lb) + Int(j)) * ru]
+            end
+            Lt[e, node] += sc * acc
+            e += gs
+        end
+    end
+end
+
+# the nodes and the compression of the translations of level l (merged: those of all levels, at l = 3)
+function _bb_m2l_range(b::BBCompressedM2L, plan::DevicePlan, l::Int)
+    (plan.nlevels < 3 || b.set[l] == 0 || (b.merged && l != 3)) && return nothing
+    lo = plan.lo[l]
+    hi = b.merged ? size(plan.multipoles, 2) : lo + plan.nl[l] - 1
+    return lo, hi, b.set[l]
+end
+# compress the multipoles, zero the sums, translate the groups (the lists and the expansion: `_m2l_finish!`)
+function _block_m2l!(b::BBCompressedM2L, plan::DevicePlan{D}, backend, l::Int) where {D}
+    r = _bb_m2l_range(b, plan, l)
+    r === nothing && return plan
+    lo, hi, s = r
+    _gemm!(view(b.Mt, :, lo:hi), b.Vt[s], view(plan.multipoles, :, lo:hi))
+    fill!(view(b.Lt, :, lo:hi), zero(eltype(b.Lt)))
+    grp = b.groups[l]
+    ng = length(grp)
+    ng == 0 && return plan
+    nch = 1 << D
+    self = Int32(self_colleague_slot(Val(D)))
+    dev = plan.dev
+    for g0 in 1:b.gcap:ng
+        nc = min(b.gcap, ng - g0 + 1)
+        tl, gs, nr = _column_tiles(nch * size(b.Mt, 1), nc, _tile_per(backend))
+        _bb_group_gather!(backend, gs)(b.Bg, b.Mt, grp, b.cf, dev.colleagues, dev.level, plan.m2l_scale, g0, self, Val(nch), tl;
+                                       ndrange=nr)
+        _gemm!(view(b.Yg, :, 1:nc), b.fat[s], view(b.Bg, :, 1:nc))
+        tl, gs, nr = _column_tiles(size(b.Yg, 1), nc, _tile_per(backend))
+        _bb_group_store!(backend, gs)(b.Lt, b.Yg, grp, b.cf, g0, tl; ndrange=nr)
+    end
+    return plan
+end
+# the lists (with the empty targets' with `empty`), then the expansion of the sums
+function _m2l_finish!(b::BBCompressedM2L, plan::DevicePlan, backend, l::Int, empty::Bool)
+    r = _bb_m2l_range(b, plan, l)
+    r === nothing && return plan
+    lo, hi, s = r
+    _bb_lists!(b, b.lists[l], l, plan, backend)
+    empty && _bb_lists!(b, b.elists[l], l, plan, backend)
+    if b.merged
+        _gemm!(view(plan.plocals, :, lo:hi), b.U[s], view(b.Lt, :, lo:hi))
+    else
+        _gemm_add!(view(plan.plocals, :, lo:hi), b.U[s], view(b.Lt, :, lo:hi))
+    end
+    return plan
+end
+function _bb_lists!(b::BBCompressedM2L, li::Union{Nothing,BBList}, l::Int, plan::DevicePlan, backend)
+    li === nothing && return b
+    rv, ru = size(b.Mt, 1), size(b.Lt, 1)
+    lb = li.lb
+    st = b.stack[l]
+    gv = clamp(32 * cld(rv, 32), 32, 256)
+    gu = clamp(32 * cld(ru, 32), 32, 256)
+    for (ib, b0) in enumerate(0:lb:li.lmax-1)
+        k = li.kb[ib]
+        k == 0 && continue
+        G = reshape(view(b.G, 1:rv*lb*k), rv, lb, k)
+        Y = reshape(view(b.Y, 1:ru*lb*k), ru, lb, k)
+        A = reshape(view(vec(st), 1:ru*rv*k), ru, rv, k)
+        _bb_list_gather!(backend, gv)(b.G, b.Mt, li.csrc, li.cfirst, b.order[l], Int32(b0), Int32(lb); ndrange=gv * lb * k)
+        _batched_mul!(Y, A, G)
+        _bb_list_sum!(backend, gu)(b.Lt, b.Y, li.tq, li.ptr, li.far, b.slab[l], li.rank, plan.dev.level, plan.m2l_scale, li.off,
+                                   Int32(b0), Int32(lb); ndrange=gu * length(li.tq))
+    end
+    return b
+end
+
+# ---- the tensor-product M2M and L2L ----
+#
+# The children's blocks of the M2M and L2L are Kronecker products of 1-D factors,
+# L2L_c = B_{δ_D} ⊗ ⋯ ⊗ B_{δ_1} (`bb_child_factors`; δ the child's place along each
+# axis) and M2M_c its transpose. A sibling group goes axis by axis (as DMK's passes,
+# github.com/flatironinstitute/dmk): up, the children's moments contracted along axis
+# 1 with the pairs that differ in δ_1 summed, then along axis 2, …; down, the parent's
+# coefficients expanded along axis 1 into two halves, then 2, …: (2 + ⋯ + 2^D)·P^(D+1)
+# multiply-adds a group and component against the dense blocks' 2^D·P^(2D), 37 times
+# fewer at P = 8 in 3D. A workgroup per group and component, reading the children's
+# (the parent's) columns of the tree and writing the parent's (adding into the
+# children's), the stages between in local memory (6·P³ entries in 3D); the dense
+# GEMMs where that exceeds 48 KiB or the backend has no local memory (`_local_tiles`).
+
+# out[o][n] = α·Σ_δ Σ_j B_δ[j, n_s]·in[2o + δ][n, n_s → j] (up: two children folded along the axis of stride st);
+# slices at src[soff + i·sss + ·] and dst[doff + o·dss + ·]
+@inline function _bb_fold!(dst, doff::Int, dss::Int, src, soff::Int, sss::Int, T1, nout::Int, α, ::Val{P}, ::Val{N}, ::Val{st},
+                           l::Int, gs::Int) where {P,N,st}
+    idx = l - 1
+    @inbounds while idx < nout * N
+        o = idx ÷ N
+        n = idx - o * N
+        ns = (n ÷ st) % P
+        b = n - ns * st
+        acc = zero(eltype(dst))
+        for δ in 0:1
+            i0 = soff + (2o + δ) * sss + b + 1
+            for j in 0:P-1
+                acc += T1[j+1, ns+1, δ+1] * src[i0+j*st]
+            end
+        end
+        dst[doff+o*dss+n+1] = α * acc
+        idx += gs
+    end
+    return nothing
+end
+# out[o + nin·δ][n] (+)= α·Σ_j B_δ[n_s, j]·in[o][n, n_s → j] (down: a slice expanded along the axis of stride st into
+# two; `add`: added to the output)
+@inline function _bb_unfold!(dst, doff::Int, dss::Int, src, soff::Int, sss::Int, T1, nin::Int, α, add::Bool, ::Val{P}, ::Val{N},
+                             ::Val{st}, l::Int, gs::Int) where {P,N,st}
+    idx = l - 1
+    @inbounds while idx < 2 * nin * N
+        oo = idx ÷ N
+        n = idx - oo * N
+        δ = oo >= nin ? 1 : 0
+        o = oo - δ * nin
+        ns = (n ÷ st) % P
+        b = n - ns * st
+        acc = zero(eltype(dst))
+        i0 = soff + o * sss + b + 1
+        for j in 0:P-1
+            acc += T1[ns+1, j+1, δ+1] * src[i0+j*st]
+        end
+        k = doff + oo * dss + n + 1
+        dst[k] = add ? dst[k] + α * acc : α * acc
+        idx += gs
+    end
+    return nothing
+end
+# Mp[:, parent] = α·M2M of the children (the group's 2^D consecutive nodes from c0 + 2^D·g), component k
+@kernel function _bb_m2m_kernel!(Mp, @Const(T1), @Const(gparent), c0::Int, α, ::Val{P}, ::Val{D}, ::Val{nc}, ::Val{N}, ::Val{S1},
+                                 ::Val{S2}) where {P,D,nc,N,S1,S2}
+    w = @index(Group, Linear) - 1
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
+    b1 = @localmem eltype(Mp) (S1,)
+    b2 = @localmem eltype(Mp) (S2,)
+    g = w ÷ nc
+    k = w - g * nc
+    Nm = size(Mp, 1)
+    si = (c0 - 1 + (1 << D) * g) * Nm + k * N
+    so = (Int(gparent[g+1]) - 1) * Nm + k * N
+    one_ = one(eltype(Mp))
+    if D == 3
+        _bb_fold!(b1, 0, N, Mp, si, Nm, T1, 4, one_, Val(P), Val(N), Val(1), l, gs)
+        @synchronize
+        _bb_fold!(b2, 0, N, b1, 0, N, T1, 2, one_, Val(P), Val(N), Val(P), l, gs)
+        @synchronize
+        _bb_fold!(Mp, so, N, b2, 0, N, T1, 1, α, Val(P), Val(N), Val(P * P), l, gs)
+    else
+        _bb_fold!(b1, 0, N, Mp, si, Nm, T1, 2, one_, Val(P), Val(N), Val(1), l, gs)
+        @synchronize
+        _bb_fold!(Mp, so, N, b1, 0, N, T1, 1, α, Val(P), Val(N), Val(P), l, gs)
+    end
+end
+# Pl[:, children] += α·L2L of the parent (gparent[g]) into the group's 2^D consecutive nodes from c0 + 2^D·g
+@kernel function _bb_l2l_kernel!(Pl, @Const(T1), @Const(gparent), c0::Int, α, ::Val{P}, ::Val{D}, ::Val{nc}, ::Val{N}, ::Val{S1},
+                                 ::Val{S2}) where {P,D,nc,N,S1,S2}
+    w = @index(Group, Linear) - 1
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
+    b1 = @localmem eltype(Pl) (S1,)
+    b2 = @localmem eltype(Pl) (S2,)
+    g = w ÷ nc
+    k = w - g * nc
+    Nl = size(Pl, 1)
+    si = (Int(gparent[g+1]) - 1) * Nl + k * N
+    so = (c0 - 1 + (1 << D) * g) * Nl + k * N
+    one_ = one(eltype(Pl))
+    if D == 3
+        _bb_unfold!(b1, 0, N, Pl, si, N, T1, 1, one_, false, Val(P), Val(N), Val(1), l, gs)
+        @synchronize
+        _bb_unfold!(b2, 0, N, b1, 0, N, T1, 2, one_, false, Val(P), Val(N), Val(P), l, gs)
+        @synchronize
+        _bb_unfold!(Pl, so, Nl, b2, 0, N, T1, 4, α, true, Val(P), Val(N), Val(P * P), l, gs)
+    else
+        _bb_unfold!(b1, 0, N, Pl, si, N, T1, 1, one_, false, Val(P), Val(N), Val(1), l, gs)
+        @synchronize
+        _bb_unfold!(Pl, so, Nl, b1, 0, N, T1, 2, α, true, Val(P), Val(N), Val(P), l, gs)
+    end
+end
+# whether the group's passes go by the tensor kernels: local memory, and its 6·P³ (3D; 2D: 3·P²) entries in 48 KiB
+_bb_tensor(::DeviceChebyshev{P}, ::Val{D}, ::Type{T}, backend) where {P,D,T} =
+    _local_tiles(backend) && (D == 3 ? 6 : 3) * P^D * sizeof(T) <= 48 * 1024
+function _m2m_level!(far::DeviceChebyshev{P,nc}, plan::DevicePlan{D}, l::Int, backend) where {P,nc,D}
+    Mp = plan.multipoles
+    _bb_tensor(far, Val(D), eltype(Mp), backend) || return invoke(_m2m_level!, Tuple{Any,DevicePlan,Int,Any}, far, plan, l, backend)
+    ng = plan.nl[l+1] >> D
+    ng == 0 && return plan
+    N = P^D
+    gs = D == 3 ? 128 : 64
+    _bb_m2m_kernel!(backend, gs)(Mp, far.t1d, plan.group_parent[l+1], plan.lo[l+1], eltype(Mp)(plan.m2m_scale[l]), Val(P), Val(D),
+                                 Val(nc), Val(N), Val(2^(D - 1) * N), Val(max(1, 2^(D - 2) * N)); ndrange=gs * ng * nc)
+    return plan
+end
+function _l2l_level!(far::DeviceChebyshev{P,nc}, plan::DevicePlan{D}, l::Int, backend) where {P,nc,D}
+    Pl = plan.plocals
+    _bb_tensor(far, Val(D), eltype(Pl), backend) || return invoke(_l2l_level!, Tuple{Any,DevicePlan,Int,Any}, far, plan, l, backend)
+    ng = plan.nl[l] >> D
+    ng == 0 && return plan
+    N = P^D
+    gs = D == 3 ? 128 : 64
+    _bb_l2l_kernel!(backend, gs)(Pl, far.t1d, plan.group_parent[l], plan.lo[l], eltype(Pl)(plan.l2l_scale[l-1]), Val(P), Val(D),
+                                 Val(nc), Val(N), Val(2N), Val(D == 3 ? 4N : 1); ndrange=gs * ng * nc)
+    return plan
+end

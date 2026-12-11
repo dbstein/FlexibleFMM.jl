@@ -14,9 +14,12 @@
     DevicePlan(fmm, to=identity; tol=0, fast=false)
 
 Everything a device needs for the full matvec of a kernel-independent cube (or
-circle) method or of a harmonic method (`SphericalHarmonics`, `StokesHarmonics`:
+circle) method, of a harmonic method (`SphericalHarmonics`, `StokesHarmonics`:
 the class representatives of `docs/harmonics.md`, the S2M and evaluation kernels
-through the same folds as the CPU, no pseudo-inverse stages): the evaluation data (`DeviceEvaluator`), the per-level operators
+through the same folds as the CPU, no pseudo-inverse stages) or of the black box
+(`BlackBox`, 2D and 3D: its compressed translations by sibling groups and by offset,
+`BBCompressedM2L`, or the exact ones by class; the passes by tensor products;
+`docs/bbfmm.md`): the evaluation data (`DeviceEvaluator`), the per-level operators
 (folded M2M and L2L, the pseudo-inverse factors, the class operators of the dense
 translations), the per-level node lists, the interaction lists by class built on
 the device from the tree's flat arrays (`device_lists.jl`), the signed
@@ -29,7 +32,9 @@ Stokes). `verbose` prints the build's stages (evaluator, operators, pair lists, 
 and uploads). `chunk` is the most pairs of one class a translation GEMM takes (4096; the
 CUDA extension's 16384, `_m2l_chunk`). With `block_m2l` (the default) the translations
 between parents whose children all have points go by parent pairs where the method
-allows (`BlockM2L`: a homogeneous covariant cube method, the levels merged).
+allows (`BlockM2L`: a homogeneous covariant cube method, the levels merged), and the
+black box's compressed ones by sibling groups where most of a group's pairs are of use
+(`block_m2l=false`: by offset only).
 """
 struct DevicePlan{D,E,M,V,VI,MI,MB,VO,BL}
     dev::E
@@ -177,8 +182,8 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
                       merge_levels::Bool=true, real::Type=floattype(m.kernel), class_lists::Bool=true,
                       block_m2l::Bool=true) where {D,T}
     t_start = time()
-    m isa AbstractKernelIndependent || m isa HarmonicMethod ||
-        throw(ArgumentError("the device passes are written for the kernel-independent and harmonic methods"))
+    m isa AbstractKernelIndependent || m isa HarmonicMethod || m isa BlackBox ||
+        throw(ArgumentError("the device passes are written for the kernel-independent, harmonic and black-box methods"))
     K = m.kernel
     L = nlevels(dt)
     nc = 1 << D
@@ -190,8 +195,8 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
                                          # complex densities (the operators promote; no complex GEMM on Metal)
     TO <: Number && (promote_type(TO, operator_eltype(m)) == TO || lower && Base.real(TO) == R) ||
         throw(ArgumentError("eltype must hold the operators' element type " * string(operator_eltype(m))))
-    pinv = m isa AbstractKernelIndependent      # the harmonic methods have no partial-to-expansion transforms
-    nb = pinv ? 1 : _nblocks(m)                 # scalar expansions per box, translated as columns of one pair
+    pinv = m isa AbstractKernelIndependent      # the harmonic and black-box methods have no partial-to-expansion transforms
+    nb = m isa HarmonicMethod ? _nblocks(m) : 1 # scalar expansions per box, translated as columns of one pair
     Ns = Nm ÷ nb                                # rows of the scalar operators and permutations
     t_dev = @elapsed dev = DeviceEvaluator(dt, m, ops, to; fast=fast, real=lower ? R : nothing)
     lo = [first(dt.level_range[l]) for l in 1:L]
@@ -271,6 +276,23 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
             rankl[l] = ranks
             m2l_scale[l] = Float64(ops[l].m2l_scale)
         end
+    elseif m isa BlackBox                       # the class representatives of a covariant kernel, else an operator per offset;
+        nfo = length(far_offsets(Val(D)))       # the levels that share the host's (a homogeneous kernel's, rescaled) share them
+        sc = _bb_classes(m) ? ops[l3].extra.sc :
+             SymmetryClasses{D}(far_offsets(Val(D)), collect(1:nfo), [collect(1:Nm) for _ in 1:nfo], [ones(Int8, Nm) for _ in 1:nfo])
+        if _bb_compressed(m)                    # compressed: the translations of `BBCompressedM2L`, without the lists
+            for l in 1:L
+                M2Lc[l] = typeof(to(zeros(TO, 1, 1)))[]
+                m2l_scale[l] = Float64(ops[l].m2l_scale)
+            end
+        else
+            bbops(l) = _bb_classes(m) ? ops[l].extra.reps : ops[l].M2L
+            dc = [_device_copy(cache, r.A, to, TO) for r in bbops(l3)]
+            for l in 1:L
+                M2Lc[l] = l >= 3 && bbops(l) !== bbops(l3) ? [_device_copy(cache, r.A, to, TO) for r in bbops(l)] : dc
+                m2l_scale[l] = Float64(ops[l].m2l_scale)
+            end
+        end
     else                                        # circles: the host's operator of each class's representative
         offs = far_offsets(Val(D))
         nfo = length(offs)
@@ -324,6 +346,7 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     m2l_d = to(R.(m2l_scale))
     blocks = class_lists && block_m2l && merged && _block_m2l_applies(m, L, merge_levels) &&
              _block_m2l_bytes(m, Val(D), TO) <= 1 << 29
+    bbc = m isa BlackBox && _bb_compressed(m)        # the black box's compressed translations (`BBCompressedM2L`)
     t_lists = @elapsed begin
         far_index_d = to(Int32.(far_index_table(Val(D))))
         class_d = to(Int32.(sc.class))
@@ -333,11 +356,12 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
             bflag = similar(dt.ghost, UInt8, 2, nnodes(dt))
             _block_flags!(get_backend(bflag), 256)(bflag, dt.child_first, dt.ghost, dt.has_source, Val(D); ndrange=nnodes(dt))
         end
-        bm = blocks ? BlockM2L(dt, bflag, bfill, m, ops, m2l_d, to, TO, max(1, chunk >> D); cache=cache) : nothing
+        bm = blocks ? BlockM2L(dt, bflag, bfill, m, ops, m2l_d, to, TO, max(1, chunk >> D); cache=cache) :
+             bbc ? _bb_compressed_m2l(dt, m, ops, merged, to, TO, cache; groups=block_m2l) : nothing
         lists = Vector{DeviceLevelLists{VI}}(undef, L); elists = similar(lists)
         chunks = Vector{Vector{ClassChunk}}(undef, L); echunks = similar(chunks)
         for l in 1:L
-            if class_lists && l >= 3 && (!merged || l == 3)        # merged: the nodes of the levels from 3 on, as one range
+            if class_lists && !bbc && l >= 3 && (!merged || l == 3)   # merged: the nodes of the levels from 3 on, as one range
                 nlist = merged ? nnodes(dt) - lo[3] + 1 : nl[l]
                 lists[l], chunks[l] = _device_level_lists(dt, dev.colleagues, lo[l], nlist, far_index_d, class_d, nclass, chunk, Val(D);
                                                           sel=1, bflag=bflag, fill=bfill)
@@ -702,6 +726,8 @@ end
 # the product's launch (the CUDA extension: cuBLAS with α and β kept on the device,
 # where CUDA.jl's `mul!` allocates and uploads both for every product)
 _gemm!(C, A, B) = mul!(C, A, B)
+# C += A·B (β = 1)
+_gemm_add!(C, A, B) = mul!(C, A, B, true, true)
 # Whether the device's GEMM reads its output at β = 0, so that the buffers it writes
 # are zeroed before an application (below). Metal's does; BLAS and cuBLAS do not, and
 # the CUDA extension says so. Unknown backends are taken to.
@@ -782,6 +808,8 @@ function _device_s2m!(plan::DevicePlan{D}, ds, l::Int, backend) where {D}
                                        ds.sources, ds.τ, K, Val(D), Val(nc); ndrange=nq * size(ysoa, 1))
         end
         _pinv_apply!(plan.Mup[l], plan.Uh_up[l], plan.invS_up[l], plan.V_up[l], pM, plan.tup[l], plan.pinv_scale[l])
+    elseif dev.far isa DeviceChebyshev
+        _device_s2m_cheb!(plan, ds, l, backend)
     else
         _s2m_harmonic_kernel!(backend, 256)(plan.Mup[l], plan.s2m_nodes[l], dev.centers, dev.level, dev.far, dev.gplo, dev.gphi,
                                             ds.sources, ds.τ, Val(plan.nb); ndrange=nq * (dev.far.p + 1))
@@ -829,14 +857,7 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
             tl, gs, nr = _column_tiles(Nm, nq, _tile_per(backend))
             _scatter_cols!(backend, gs)(Mp, plan.Mup[l], plan.s2m_nodes[l], one(eltype(Mp)), tl; ndrange=nr)
         end
-        if l < L
-            ng = plan.nl[l+1] ÷ nch
-            B = plan.B[l]
-            _copy_range!(backend, 256)(B, Mp, 0, (plan.lo[l+1] - 1) * Nm; ndrange=nch * Nm * ng)
-            _device_m2m!(plan, l, B, ng, backend)
-            tl, gs, nr = _column_tiles(Nm, ng, _tile_per(backend))
-            _scatter_cols!(backend, gs)(Mp, plan.tM[l], plan.group_parent[l+1], eltype(Mp)(plan.m2m_scale[l]), tl; ndrange=nr)
-        end
+        l < L && _m2m_level!(plan.dev.far, plan, l, backend)
     end
     sync && synchronize(backend)
     # downward
@@ -850,15 +871,7 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
         m2l! === nothing ? _device_m2l!(plan, 3, backend, empty) : m2l!(backend)
     end
     for l in 3:L
-        if l > 3
-            ng = plan.nl[l] ÷ nch
-            G = plan.G[l]
-            tl, gs, nr = _column_tiles(pll, ng, _tile_per(backend))
-            _gather_cols!(backend, gs)(G, Pl, plan.group_parent[l], tl; ndrange=nr)
-            _device_l2l!(plan, l, G, ng, backend)
-            tl, gs, nr = _column_tiles(pll, nch * ng, _tile_per(backend))
-            _add_children!(backend, gs)(Pl, plan.Y[l], pll, plan.lo[l] - 1, eltype(Pl)(plan.l2l_scale[l-1]), tl; ndrange=nr)
-        end
+        l > 3 && _l2l_level!(plan.dev.far, plan, l, backend)
         plan.merged || _device_m2l!(plan, l, backend, empty)
         # the densities of the level's real leaves only (the propagation runs on the partials)
         nq = length(plan.leaf_nodes[l])
@@ -875,11 +888,13 @@ end
 # per chunk of a class, the signed-permutation gather, one GEMM (two with low-rank
 # factors) and the target-owned scatter into the partial locals
 function _device_m2l!(plan::DevicePlan, l::Int, backend, empty::Bool=true)
-    plan.blocks === nothing || _block_m2l!(plan.blocks, plan, backend)      # (merged: l is 3)
+    plan.blocks === nothing || _block_m2l!(plan.blocks, plan, backend, l)   # (merged: l is 3)
     _device_m2l!(plan, l, plan.lists[l], plan.chunks[l], backend)
     empty && _device_m2l!(plan, l, plan.elists[l], plan.echunks[l], backend)
+    plan.blocks === nothing || _m2l_finish!(plan.blocks, plan, backend, l, empty)
     return plan
 end
+_m2l_finish!(::Any, plan, backend, l::Int, empty::Bool) = plan     # a method's own step after the lists
 function _device_m2l!(plan::DevicePlan, l::Int, li::DeviceLevelLists, chunks::Vector{ClassChunk}, backend)
     Mp, Pl = plan.multipoles, plan.plocals
     for ch in chunks
@@ -905,6 +920,32 @@ end
 # block form; the blockwise application of m2m_apply! was measured slower here)
 _device_m2m!(plan::DevicePlan, l::Int, B, ng::Int, backend) = (_gemm!(plan.tM[l], plan.M2M[l], B); plan)
 _device_l2l!(plan::DevicePlan, l::Int, G, ng::Int, backend) = (_gemm!(plan.Y[l], plan.L2L[l-1], G); plan)
+# M2M of the children of level l + 1 into their parents (the children's columns copied into a block, a GEMM,
+# the products into the parents), and L2L of the parents of level l into their children (the parents gathered,
+# a GEMM, the products added); a method's far field (`far`) may have its own (the black box's)
+function _m2m_level!(far, plan::DevicePlan{D}, l::Int, backend) where {D}
+    nch = 1 << D
+    Nm, Mp = plan.nm, plan.multipoles
+    ng = plan.nl[l+1] ÷ nch
+    B = plan.B[l]
+    _copy_range!(backend, 256)(B, Mp, 0, (plan.lo[l+1] - 1) * Nm; ndrange=nch * Nm * ng)
+    _device_m2m!(plan, l, B, ng, backend)
+    tl, gs, nr = _column_tiles(Nm, ng, _tile_per(backend))
+    _scatter_cols!(backend, gs)(Mp, plan.tM[l], plan.group_parent[l+1], eltype(Mp)(plan.m2m_scale[l]), tl; ndrange=nr)
+    return plan
+end
+function _l2l_level!(far, plan::DevicePlan{D}, l::Int, backend) where {D}
+    nch = 1 << D
+    pll, Pl = plan.pll, plan.plocals
+    ng = plan.nl[l] ÷ nch
+    G = plan.G[l]
+    tl, gs, nr = _column_tiles(pll, ng, _tile_per(backend))
+    _gather_cols!(backend, gs)(G, Pl, plan.group_parent[l], tl; ndrange=nr)
+    _device_l2l!(plan, l, G, ng, backend)
+    tl, gs, nr = _column_tiles(pll, nch * ng, _tile_per(backend))
+    _add_children!(backend, gs)(Pl, plan.Y[l], pll, plan.lo[l] - 1, eltype(Pl)(plan.l2l_scale[l-1]), tl; ndrange=nr)
+    return plan
+end
 # columns `cols` (global) of `src` into the columns of `dst`
 @kernel function _gather_cols!(dst, @Const(src), @Const(cols), tl::ColumnTiles)
     q, i0 = _tile_start(@index(Group, Linear), @index(Local, Linear), tl)

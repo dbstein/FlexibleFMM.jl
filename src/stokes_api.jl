@@ -13,7 +13,7 @@ vectors of `SVector` or `D × N` matrices). `method` is `:ki` (kernel independen
 circles, `nequiv` points; 2D), `:square` or `:cube` (synonyms: kernel independent
 on square/cube surfaces, `p` points per edge, `pc = 2p` on the large surface, margin
 `d`, spectral translations; any dimension) or `:bb` (black box, order `p`; stokeslets, doublets and rotlets,
-velocity only; 2D). The first two support every singularity and the pressure. The
+velocity and its gradient; 2D and 3D). The first two support every singularity and the pressure. The
 defaults are `:ki` in 2D and `:cube` in 3D, with `p = 12` in 2D and `p = 8` in 3D; `:harmonics` is the analytic Stokes method
 in 3D (`p = 16`, `tol > 0` for low-rank translations; no rotlets).
 """

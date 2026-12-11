@@ -24,6 +24,12 @@ function FlexibleFMM._gemm!(C::StridedCuMatrix{T}, A::StridedCuMatrix{T}, B::Str
     CUBLAS.gemm!('N', 'N', α, A, B, β, C)
     return C
 end
+function FlexibleFMM._gemm_add!(C::StridedCuMatrix{T}, A::StridedCuMatrix{T}, B::StridedCuMatrix{T}) where {T<:_BlasFloat}
+    (isempty(C) || size(A, 2) == 0) && return C
+    α, _ = _units(T)
+    CUBLAS.gemm!('N', 'N', α, A, B, α, C)
+    return C
+end
 
 # The batched products as one strided-batched GEMM, in place of a GEMM per slice: 3.3
 # times faster at the near field's shapes (27 slices of 335 × 334 by 334 × 512, 18 against

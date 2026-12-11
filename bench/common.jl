@@ -58,9 +58,20 @@ end
 helix(rng, N, ::Val{2}) = error("the helix distribution is 3D")
 const GENERATORS = Dict("uniform" => uniform, "circle" => circle, "sphere" => circle, "clustered" => clustered, "helix" => helix)
 
+# `odd`: a smooth kernel of no closed-form expansion, the black box's case: not the
+# Green's function of a PDE, not covariant under the cube's symmetries, not homogeneous
+struct Oddball{T} end
+@inline function (::Oddball{T})(s, t) where {T}
+    d = t - s
+    r2 = sum(abs2, d)
+    return exp(-r2) / sqrt(r2 + T(0.01) * d[1]^2)
+end
+FlexibleFMM.floattype(::Oddball{T}) where {T} = T
+
 # the kernel of a specification, in precision T; `stresslet` is the Stokes kernel
 # with stresslet densities (see `density`)
 function parse_kernel(s, ::Val{D}, ::Type{T}) where {D,T}
+    s == "odd" && return ("odd", Oddball{T}())
     name, rest = occursin(":", s) ? split(s, ":") : (s, "")
     k = isempty(rest) ? zero(T) : T(parse(Float64, rest))
     if D == 2
@@ -76,7 +87,7 @@ function parse_kernel(s, ::Val{D}, ::Type{T}) where {D,T}
         name == "stokes" && return ("Stokes", Stokeslet3D(T))
         name == "stresslet" && return ("Stresslets", Stokeslet3D(T))
     end
-    error("unknown kernel $s (laplace, helmholtz:k, yukawa:k, stokes, stresslet)")
+    error("unknown kernel $s (laplace, helmholtz:k, yukawa:k, stokes, stresslet, odd)")
 end
 kernel_kind(s) = Symbol(first(split(s, ":")))
 
@@ -95,9 +106,9 @@ function parse_method(s, K, ::Val{D}) where {D}
         K isa Stokeslet3D && return (label, StokesHarmonics(K; p=parse(Int, rest), tol=tol))
         return (label, nothing)                                  # not for this kernel: the scripts skip it
     end
-    D == 2 || error("method $s is 2D; use cube:p[:d] or harmonics:p in 3D")
+    name == "bb" && return ("BB$rest", BlackBox{D}(K; p=parse(Int, rest)))
+    D == 2 || error("method $s is 2D; use cube:p[:d], bb:p or harmonics:p in 3D")
     name == "ki" && return ("KI$rest", KernelIndependent(K; nequiv=parse(Int, rest)))
-    name == "bb" && return ("BB$rest", BlackBox(K; p=parse(Int, rest)))
     error("unknown method $s (ki:nequiv, square:p[:d] / cube:p[:d], bb:p, harmonics:p[:tol])")
 end
 

@@ -180,10 +180,11 @@ the cube method with 3× its error. What would reduce the stage further is the
 gather/scatter traffic (one transform of the level's multipoles per symmetry
 class, as the device plan does), not the rank.
 
-The option applies to any method whose M2L is a dense GEMM (`BlackBox` and the
-circle method could take it the same way; their 2D operators are small enough
-not to need it); the cube method's CPU translation is spectral and its device
-plan already uses low-rank class factors (`docs/kifmm.md`).
+The option applies to any method whose M2L is a dense GEMM (the circle method could
+take it the same way; its 2D operators are small enough not to need it); `BlackBox`
+compresses its translations on shared bases by default (`docs/bbfmm.md`); the cube
+method's CPU translation is spectral and its device plan already uses low-rank class
+factors (`docs/kifmm.md`).
 
 ## Symmetry classes
 

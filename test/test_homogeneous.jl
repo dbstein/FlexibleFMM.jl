@@ -29,6 +29,10 @@ rng = MersenneTwister(16)
     @test abs(tr(H)) < 1e-10 * norm(H)
 end
 
+# one far offset's translation as a matrix: dense, or the black box's compressed U·C·Vt
+m2l_matrix(op) = hasproperty(op, :A) ? op.A : op.U * op.C * op.Vt
+m2l_data(op) = hasproperty(op, :A) ? op.A : op.C
+
 @testset "rescaled operators equal freshly built ones: $(name)" for (name, m) in (
         ("KI, dipole kernel", KernelIndependent(HomogeneousDipole2D(); nequiv=40)),
         ("BB, 1/r²", BlackBox(InverseSquare2D(); p=10)))
@@ -37,10 +41,10 @@ end
         fresh = level_operators(m, w)
         resc = rescale(ref, m, w)
         @test resc.width == w
-        @test resc.M2M === ref.M2M && resc.L2L === ref.L2L && resc.M2L[1].A === ref.M2L[1].A
+        @test resc.M2M === ref.M2M && resc.L2L === ref.L2L && m2l_data(resc.M2L[1]) === m2l_data(ref.M2L[1])
         @test resc.M2M * resc.m2m_scale ≈ fresh.M2M
         @test resc.L2L * resc.l2l_scale ≈ fresh.L2L
-        @test all(resc.M2L[f].A * resc.m2l_scale ≈ fresh.M2L[f].A for f in eachindex(far_offsets(Val(2))))
+        @test all(m2l_matrix(resc.M2L[f]) * resc.m2l_scale ≈ m2l_matrix(fresh.M2L[f]) for f in eachindex(far_offsets(Val(2))))
         if m isa KernelIndependent
             @test resc.extra.small ≈ fresh.extra.small && resc.extra.large ≈ fresh.extra.large
             @test Matrix(resc.extra.P_up) * resc.extra.pinv_scale ≈ Matrix(fresh.extra.P_up)

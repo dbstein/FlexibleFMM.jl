@@ -260,6 +260,7 @@ function _block_m2l!(bm::BlockM2L, plan::DevicePlan, backend)
     end
     return plan
 end
+_block_m2l!(bm::BlockM2L, plan::DevicePlan, backend, l::Int) = _block_m2l!(bm, plan, backend)
 _zero_gemm_outputs!(bm::BlockM2L) = (foreach(A -> fill!(A, zero(eltype(A))), values(bm.Yc)); bm)
 
 # The translations by parent pairs of a particle plan (`DevicePlan`), from its device tree: the pairs (P, Q) of
