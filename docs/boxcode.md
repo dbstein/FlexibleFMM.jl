@@ -457,6 +457,60 @@ What a tolerance cannot do:
   kernels and at `1e-5` with `Stokeslet3D` (the device's section).
 - **Give relative accuracy in a cancelling `u`.** The error is relative to `scale`.
 
+### The planner
+
+`plan_boxcode(kernel, f; bbox, tol, device, eltype)` (`src/volume/plan.jl`)
+chooses the order, the basis (tensor, or total degree `q + 1` to `q + 3`), `p` and
+the refinement tolerance for `Laplace3D` and `Stokeslet3D` with the cube method.
+`BoxCode(kernel, f; …, plan=:estimate)` builds its choice, and
+`DeviceBoxCode(plan)` builds a device plan. It refines `f` at each order, predicts
+each tree's error off the nodes as `E/S ≈ κ·η + (far(p) + ρ)·max|u|/S`, and predicts
+its time from wisdom measured on the machine (`calibrate_boxcode`). It then keeps
+the fastest candidate predicted within `tol`. The head of `plan.jl` describes the
+tables κ, far and ρ.
+
+**The Stokeslet** (measured 2026-12-10; the scripts, logs and tables are in
+`bench/volume/error_model`):
+- **Orders:** 6 to 12. Its tables at order 12 take 4.4 GB.
+- **κ:** 0.9 to 2.1 times Laplace's at the same order and basis.
+- **Far field:** the measured far field is above the method's own envelope
+  (`10^(0.5 - 0.815·p)`) at four of the five `p` from 4 to 12, by up to 2.3 times. So
+  the planner's far field for the Stokeslet ends at the measured `p = 12`. Laplace's
+  continues by its envelope, which bounds its measurements.
+- **Float32 rounding:** it grows with `p`, unlike Laplace's: 2e-6 to 7.5e-6 of
+  `max|u|` at `p ≤ 6`, and 3.65e-5 at `p = 8`. So a Float32 Stokeslet plan stops at
+  about 3e-5 of `S`, and tighter tolerances are refused.
+
+**Wisdom** is kept per kernel, backend, threads, element type and BLAS. Without the
+Stokeslet's own, the planner takes Laplace's scaled to three components, with a
+warning. On an RTX A6000 (Float32), over 36 Stokeslet applications, the predicted
+time over the measured time was:
+- 0.65 to 1.36 (median 1.12) with Laplace's scaled;
+- 0.86 to 1.09 (median 1.00) with the Stokeslet's own. Its calibration
+  (`calibrate_boxcode(kernel=Stokeslet3D(), device=CuArray, eltype=Float32)`) took
+  41 minutes.
+
+The bench's flows on the A6000 in Float32, with the Stokeslet's own wisdom (the
+error off the nodes in `tol·scale`; `bench/volume/bench.jl problem=flow,flowmany
+plan=rule,estimate`):
+
+| problem | `tol` | rule: plan, time, error | planner: plan (q, n, p), time, error |
+|---|---|---|---|
+| flow | `1e-3` | 6, tensor, 6: 4.8 ms, 0.61 | 9, 11, 6: 4.2 ms, 0.48 |
+| flow | `1e-4` | 6, tensor, 6: 13.0 ms, **1.36** | 9, 11, 6: 7.1 ms, 0.25 |
+| flowmany | `1e-3` | 6, tensor, 6: 81.1 ms, **1.05** | 7, 9, 6: 66.7 ms, 0.51 |
+| flowmany | `1e-4` | 6, tensor, 6: 149 ms, **1.40** | 8, 10, 6: 114 ms, 0.35 |
+| flow, flowmany | `1e-5` | 8, tensor, 8: 48 and 568 ms, 1.22 and 1.16 | refused: the floor is 3.5e-5 and 2.9e-5 of `S` |
+
+The planner is 1.1 to 1.8 times faster and within `tol` throughout. The rule goes
+over `tol` in four of the six cases it runs, and the cause is its tree, not its
+`p`. On the host in Float64, the rule's trees at `1e-3` and `1e-4` give the same
+errors at `p = 6`, 8 and 10 (1.36 to 1.38 for flow at `1e-4`; 1.06 and 1.36 to
+1.40 for flowmany). The refinement constant (`10·tol`) was set on Laplace, and the
+Stokeslet's κ is up to 2.1 times Laplace's. Planning is slow on the
+large problems: 239 s for flowmany at `1e-4`, against a 28 s build. Laplace's
+"many" at `1e-5` took 163 s on the same machine.
+
 ## Checks
 
 `test/test_boxcode.jl`: the coverage invariant of `docs/tree.md` on a rule-built

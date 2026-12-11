@@ -112,7 +112,7 @@ struct DeviceBoxCode{PL,M,B,VI,MI,V,BL}
     Yc::Dict{Int,M}                       # per chunk length: their products, 2^D·(nq + ncomp) × length
     nv::Int                               # values per leaf: its nodes, for each component (the densities and potentials)
     co::Bool                              # a degree: the rows are coefficients
-    A::M; V::M                            # with a degree: a leaf's values → its coefficients, and back (else 0 × 0)
+    A::M; V::M                            # with a degree: a component's values → its coefficients, and back (else 0 × 0)
     C::M                                  # with a degree: the leaves' coefficients, of the densities, then of the potentials
     blocks::BL                            # the translations by parent pairs (`BlockM2L`), or nothing: the plan's own
     runs::Dict{Any,Any}                   # the backend's replays of applications (`_run_application!`)
@@ -126,7 +126,10 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     tree = f.tree
     TO = eltype
     R = _device_real(TO, floattype(f.method.kernel))
-    # the translations by parent pairs where they apply and their operators take at most 512 MB (`BlockM2L`)
+    # the translations by parent pairs where they apply and their operators take at most 512 MB (`BlockM2L`). The
+    # Stokeslet's at p = 8 in Float32 take 607 MB, so they are off: with the cap raised they ran 1.4 times as fast as
+    # the plan's own translations (an RTX A6000, a uniform tree of level 5) but tripled the far field's rounding, 9e-6
+    # to 2.8e-5 of max|u|
     blocks = block_m2l && _block_m2l_applies(f.method, nlevels(tree), merge_levels) &&
              _block_m2l_bytes(f.method, Val(D), TO) <= 1 << 29
     plan = _device_plan(DeviceTree(tree, to, R), f.method, f.ops, [to(Int32.(f.s2m_nodes[l])) for l in 1:nlevels(tree)],
@@ -226,7 +229,8 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         [to(reshape(b, nc, :)) for b in cblock], [to(reshape(t, nc, :)) for t in ctgt], [to(f) for f in cfirst], cchunks,
         to(Int32.(nt.nodes)), to(Int32.(nt.invnodes)), up(nt.sgn), up(nt.invsgn),
         to(R.(w .^ bc.wpow)), to(R.(bc.clog .* log.(w))), Int(near_chunk), X, Y, Xc, Yc,
-        nk * length(bc.xhat), co, co ? up(bc.A) : mk(0, 0), co ? up(bc.V) : mk(0, 0), co ? mk(nq, nleaves) : mk(0, 0),
+        nk * length(bc.xhat), co, co ? up(_component_block(bc.A, nk)) : mk(0, 0), co ? up(_component_block(bc.V, nk)) : mk(0, 0),
+        co ? mk(nq, nleaves) : mk(0, 0),
         bm, Dict{Any,Any}())
 end
 # the rows of a leaf in every stage: its values, or with a degree its coefficients (the host's `BoxWorkspace`)
@@ -662,17 +666,23 @@ end
 function _volume_stages!(u, dbc::DeviceBoxCode, fv, backend)
     _zero_gemm_outputs!(dbc)
     U = dbc.co ? dbc.C : u                       # the potentials as every stage has them: values, or coefficients
-    dbc.co && _gemm!(U, dbc.A, fv)               # the densities' coefficients
+    dbc.co && _to_coefficients!(U, dbc, fv)      # the densities' coefficients
     _device_volume_densities!(dbc, dbc.co ? U : fv, backend)
     _device_volume_passes!(dbc; sync=false)
     _device_volume_far!(U, dbc, backend)
     _device_volume_near!(U, dbc, backend)
     if dbc.co
         _gemm_reads_output(u) && fill!(u, zero(eltype(u)))    # Metal's GEMM reads its output, at β = 0
-        _gemm!(u, dbc.V, U)
+        _to_values!(u, dbc, U)
     end
     return u
 end
+# With a degree, the leaves' values → their coefficients and back: the box code's A and V are I_C ⊗ A₁ and I_C ⊗ V₁
+# for C components, so a product of A₁ (V₁) with the columns of each component, the columns reshaped (component
+# major, so a component's rows of a leaf are a column of the reshape): a third of the work at C = 3
+_component_block(A::AbstractMatrix, C::Int) = A[1:size(A, 1)÷C, 1:size(A, 2)÷C]
+_to_coefficients!(C, d::DeviceBoxCode, fv) = (_gemm!(reshape(C, size(d.A, 1), :), d.A, reshape(fv, size(d.A, 2), :)); C)
+_to_values!(u, d::DeviceBoxCode, C) = (_gemm!(reshape(u, size(d.V, 1), :), d.V, reshape(C, size(d.V, 2), :)); u)
 # the plan's passes with the box code's leaf steps, and its translations by parent pairs where it has them
 function _device_volume_passes!(dbc::DeviceBoxCode; sync::Bool=true)
     bm = dbc.blocks

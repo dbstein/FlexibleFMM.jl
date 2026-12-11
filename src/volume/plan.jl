@@ -2,15 +2,15 @@ using KernelAbstractions: CPU
 
 # ---- the planner's error model ----
 #
-# For `CubeKernelIndependent{3}` with `Laplace3D`, the error of a box code off the nodes (through the leaves'
-# interpolants), over S, is predicted as
+# For `CubeKernelIndependent{3}` with `Laplace3D` or `Stokeslet3D`, the error of a box code off the nodes (through the
+# leaves' interpolants; for the Stokeslet the Euclidean norm of the error), over S, is predicted as
 #
 #     E/S ≈ κ(basis, q)·η + (far(p) + ρ(T, q))·max|u|/S
 #
-# with η the refinement's measure of its tree (`_refine`), max|u| the potential's largest value at the nodes, and
-# S = ĝ₆·m BoxCode's scale at order 6. At another order the scale is ĝ_q·m with ĝ_q/ĝ₆ in [1, 1.039] for q ≥ 6 (the
-# potential of the unit box at the node nearest its center, in closed form), so in units of that order's scale the
-# prediction is high by at most that much. The tables are measured (2026-12-07) and rounded up at the third digit:
+# with η the refinement's measure of its tree (`_refine`), max|u| the potential's largest value at the nodes (its
+# largest norm), and S = ĝ₆·m BoxCode's scale at order 6 (ĝ₆ the kernel's). At another order the scale is ĝ_q·m with
+# ĝ_q/ĝ₆ in [1, 1.039] for q ≥ 6 (the potential of the unit box at the node nearest its center, in closed form; the
+# Stokeslet's up to 1.028 at order 12), so in units of that order's scale the prediction is high by at most that much. The tables are measured (2026-12-07) and rounded up at the third digit:
 #
 # - κ: the error of the tree alone off the nodes (the exact u at the nodes, projected onto the basis, through the
 #   leaves' interpolants at q³ first-kind Chebyshev and 64 random points per leaf) over S·η, over the trees of four
@@ -45,36 +45,92 @@ const _PLAN_FAR = Dict(4 => 3.72e-4, 6 => 4.34e-6, 8 => 8.25e-8, 10 => 1.49e-9, 
 const _PLAN_RHO32 = Dict(6 => 3.34e-6, 7 => 3.34e-6, 8 => 3.34e-6, 9 => 3.34e-6, 10 => 3.6e-6, 11 => 3.6e-6,
                          12 => 4.01e-6, 13 => 4.71e-6, 14 => 6.3e-6, 16 => 8.57e-6)
 
-function _kappa(q::Int, degree::Union{Nothing,Int}, aggressive::Bool)
-    v = get(_PLAN_KAPPA, (degree === nothing ? nothing : degree - q, q), nothing)
-    v === nothing && throw(ArgumentError("no planner calibration at order $q" * (degree === nothing ? "" : " with degree $degree")))
+# The Stokeslet's (`Stokeslet3D`), measured 2026-12-10 by bench/volume/error_model (its README; the logs there) as
+# above, with the calibration problems as Stokes flows (u = ∇ψ × e for the Laplace problem's u = ψ, a Gaussian
+# pressure), at the orders 6 to 12 (its tables of order 12 take 4.4 GB, 46 s; 14 would take 12 GB): κ on the host,
+# far(p) against p = 14 at order 6 (it ends at p = 12: `_far`), and ρ on an RTX A6000 (CUDA, Float32) over the
+# problems, flow and many. ρ grows with p, unlike Laplace's: 2e-6 to 7.5e-6 at p = 4 and 6, 3.65e-5 at p = 8 (the
+# block translations off, above their cap), the far field's rounding (in Float64 alike, the Stokeslet's operators
+# amplifying it), so it is per (q, p). At p = 8 it falls with the order at tol = 1e-3 (1.8e-5 at 12), the trees
+# shallower; it is made nondecreasing in q as well, for the deeper trees of smaller tolerances.
+const _PLAN_KAPPA_STOKES = Dict{Tuple{Union{Nothing,Int},Int},NTuple{2,Float64}}(
+    (nothing, 6) => (0.202, 0.158), (nothing, 7) => (0.183, 0.154), (nothing, 8) => (0.175, 0.121),
+    (nothing, 9) => (0.182, 0.104), (nothing, 10) => (0.124, 0.0962), (nothing, 11) => (0.0887, 0.0636),
+    (nothing, 12) => (0.125, 0.0666),
+    (1, 6) => (0.277, 0.203), (1, 7) => (0.832, 0.21), (1, 8) => (0.512, 0.235), (1, 9) => (0.286, 0.188),
+    (1, 10) => (0.333, 0.181), (1, 11) => (0.279, 0.174), (1, 12) => (0.218, 0.155),
+    (2, 6) => (0.205, 0.164), (2, 7) => (0.198, 0.143), (2, 8) => (0.188, 0.124), (2, 9) => (0.129, 0.109),
+    (2, 10) => (0.148, 0.121), (2, 11) => (0.167, 0.122), (2, 12) => (0.175, 0.128),
+    (3, 6) => (0.202, 0.158), (3, 7) => (0.184, 0.156), (3, 8) => (0.172, 0.119), (3, 9) => (0.171, 0.104),
+    (3, 10) => (0.162, 0.109), (3, 11) => (0.109, 0.0878), (3, 12) => (0.151, 0.107))
+const _PLAN_FAR_STOKES = Dict(4 => 2.16e-3, 6 => 5.37e-5, 8 => 8.61e-7, 10 => 3.16e-8, 12 => 1.23e-9)
+# (q, p) => ρ(Float32, q, p): the largest over the trees (of tol = 1e-3) of the orders ≤ q and p ≤ p
+const _PLAN_RHO32_STOKES = Dict{Tuple{Int,Int},Float64}(
+    (6, 4) => 2.02e-6, (7, 4) => 2.47e-6, (8, 4) => 3.42e-6, (9, 4) => 3.88e-6, (10, 4) => 4.83e-6, (11, 4) => 7.53e-6,
+    (12, 4) => 7.53e-6,
+    (6, 6) => 6.24e-6, (7, 6) => 6.68e-6, (8, 6) => 6.68e-6, (9, 6) => 6.68e-6, (10, 6) => 6.68e-6, (11, 6) => 7.53e-6,
+    (12, 6) => 7.53e-6,
+    (6, 8) => 3.65e-5, (7, 8) => 3.65e-5, (8, 8) => 3.65e-5, (9, 8) => 3.65e-5, (10, 8) => 3.65e-5, (11, 8) => 3.65e-5,
+    (12, 8) => 3.65e-5)
+# the Stokeslet's ĝ₆: a component's largest row sum of the order-6 self table, 2/3 of Laplace's (∫ r₁²/r³ = ∫ 1/(3r)
+# over a cube about its center)
+const _GHAT6_STOKES = 0.12158790133865761
+
+# the error model of a kernel: (κ, far, ρ in Float32, ĝ₆)
+_plan_model(::Laplace3D{Float64,PreciseMath}) = (kappa=_PLAN_KAPPA, far=_PLAN_FAR, rho32=_PLAN_RHO32, ghat6=_GHAT6)
+_plan_model(::Stokeslet3D{Float64,PreciseMath}) =
+    (kappa=_PLAN_KAPPA_STOKES, far=_PLAN_FAR_STOKES, rho32=_PLAN_RHO32_STOKES, ghat6=_GHAT6_STOKES)
+_plan_model(K) = throw(ArgumentError("plan_boxcode is calibrated for Laplace3D() and Stokeslet3D() with CubeKernelIndependent{3} alone"))
+# the kernels the planner is calibrated for, by name (the wisdom's `kernel`)
+const _PLAN_KERNELS = Dict("Laplace3D" => Laplace3D(), "Stokeslet3D" => Stokeslet3D())
+_kernel_name(K) = string(nameof(typeof(K)))
+
+function _kappa(q::Int, degree::Union{Nothing,Int}, aggressive::Bool, K=Laplace3D())
+    v = get(_plan_model(K).kappa, (degree === nothing ? nothing : degree - q, q), nothing)
+    v === nothing && throw(ArgumentError("no planner calibration of $(_kernel_name(K)) at order $q" *
+                                         (degree === nothing ? "" : " with degree $degree")))
     return aggressive ? v[2] : v[1]
 end
-function _far(p::Int)
-    haskey(_PLAN_FAR, p) && return _PLAN_FAR[p]
-    p > 12 && iseven(p) && return _delivered(CubeKernelIndependent{3}, Laplace3D(), p)
-    throw(ArgumentError("no planner calibration of the far field at p = $p"))
+# beyond the measured p, the method's envelope (`method_tolerance`) at the even p above them, where it bounds the
+# measured values: Laplace's, by 1.3 to 2.7; the Stokeslet's is below its measured far field at p = 4, 6, 10 and 12
+# (by up to 2.3 times, at 12), and its far field ends at the measured p = 12
+function _far(p::Int, K=Laplace3D())
+    far = _plan_model(K).far
+    haskey(far, p) && return far[p]
+    _far_beyond(far, K, p) && return _delivered(CubeKernelIndependent{3}, K, p)
+    throw(ArgumentError("no planner calibration of the far field of $(_kernel_name(K)) at p = $p"))
 end
-_rho(::Type{Float64}, q::Int, p::Int) = 0.0
-function _rho(::Type{Float32}, q::Int, p::Int)
-    p <= 8 && haskey(_PLAN_RHO32, q) && return _PLAN_RHO32[q]
-    throw(ArgumentError("no planner calibration of Float32 at order $q and p = $p"))
+_far_beyond(far, K, p::Int) = p > maximum(keys(far)) && iseven(p) &&
+                              all(v <= _delivered(CubeKernelIndependent{3}, K, q) for (q, v) in far)
+_rho(::Type{Float64}, q::Int, p::Int, K=Laplace3D()) = (_plan_model(K); 0.0)
+function _rho(::Type{Float32}, q::Int, p::Int, K=Laplace3D())
+    v = _rho32(_plan_model(K).rho32, q, p)
+    v === nothing && throw(ArgumentError("no planner calibration of $(_kernel_name(K)) in Float32 at order $q and p = $p"))
+    return v
 end
-_rho(::Type{T}, q::Int, p::Int) where {T} = throw(ArgumentError("no planner calibration of $T"))
-# whether `_far(p)` and `_rho(T, q, p)` are calibrated
-_modeled(::Type{T}, q::Int, p::Int) where {T} =
-    (haskey(_PLAN_FAR, p) || (p > 12 && iseven(p))) && (T === Float64 || (T === Float32 && p <= 8 && haskey(_PLAN_RHO32, q)))
+# ρ in Float32 from a table by order (p ≤ 8 alike), or by order and p; `nothing` where it has none
+_rho32(t::Dict{Int,Float64}, q::Int, p::Int) = p <= 8 ? get(t, q, nothing) : nothing
+_rho32(t::Dict{Tuple{Int,Int},Float64}, q::Int, p::Int) = get(t, (q, p), nothing)
+_rho(::Type{T}, q::Int, p::Int, K=Laplace3D()) where {T} = throw(ArgumentError("no planner calibration of $T"))
+# whether `_far(p, K)` and `_rho(T, q, p, K)` are calibrated
+function _modeled(::Type{T}, q::Int, p::Int, K=Laplace3D()) where {T}
+    m = _plan_model(K)
+    return (haskey(m.far, p) || _far_beyond(m.far, K, p)) &&
+           (T === Float64 || (T === Float32 && _rho32(m.rho32, q, p) !== nothing))
+end
 
 # the predicted error off the nodes over S (above) of the box code of order q in the basis of `degree` on a tree of
 # measure η, with the method's p, in arithmetic T, for max|u|/S = `umax_over_S`; `aggressive` takes κ's 90% quantile
-_predicted_error(q::Int, degree::Union{Nothing,Int}, η::Real, p::Int, umax_over_S::Real, ::Type{T}; aggressive::Bool=false) where {T} =
-    _kappa(q, degree, aggressive) * η + (_far(p) + _rho(T, q, p)) * umax_over_S
+_predicted_error(q::Int, degree::Union{Nothing,Int}, η::Real, p::Int, umax_over_S::Real, ::Type{T}; aggressive::Bool=false,
+                 kernel=Laplace3D()) where {T} =
+    _kappa(q, degree, aggressive, kernel) * η + (_far(p, kernel) + _rho(T, q, p, kernel)) * umax_over_S
 
 # ---- the planner's cost model: the work of an application, counted on the tree alone ----
 #
 # A box code's time is a sum over its stages, each linear in units of work that the tree alone gives, with the leaf
-# rows of the basis (`_leaf_rows`: q^D values, or with a degree that many coefficients, per component); the
-# coefficients are the wisdom's (below). The units are those the box code lists and cuts, by the same functions.
+# rows of the basis (`_leaf_rows`: q^D values, or with a degree that many coefficients, per component, C·that for C
+# components); the coefficients are the wisdom's (below). The units are those the box code lists and cuts, by the
+# same functions.
 
 # leaves; boxes with children (M2M); boxes of the levels ≥ 3 (M2L, L2L); the M2L pairs (for a box of level ≥ 3, the
 # children of its parent's refined colleagues, the parent included, that are not its own colleagues); the widest level
@@ -149,8 +205,8 @@ end
 
 # ---- the wisdom: the unit costs of one machine ----
 #
-# The stages and their coefficients, by name (a basis's, a p's, or `shared`), in seconds, with r the leaf rows and
-# the counts above:
+# The stages and their coefficients, by name (a basis's, a p's, or `shared`), in seconds, with r the leaf rows (of
+# every component) and the counts above, for the wisdom's kernel:
 #
 #   host     near    near[1]·calls + near[2]·r²·pairs
 #            dens    dens[1] + dens[2]·leaves                  the densities in (with a degree their coefficients, a product)
@@ -171,12 +227,21 @@ end
 # left out in turn predicted its unit trees within 0.95 to 1.04 (median) of its own coefficients, on the host and on
 # Metal, but for the last order (16, 0.87 on the host, where its near field is held); extrapolated along the last
 # segment, the host's noisy constants (dens[1]) went wild at the ends. So the calibration measures the ends.
+#
+# A kernel without wisdom of its own takes Laplace's (`_plan_wisdom`), scaled by s = C, its components: the near
+# field's coefficient at its r (C times the basis's rows: its products are r × r whatever the kernel), the per-leaf
+# products and the densities' moves (io, dens, values; S2M and L2T, against multipoles C times as long) times s, the
+# translations (M2M, M2L, L2L: the passes) times s². On an RTX A6000 (CUDA, Float32, 2026-12-10), over 36 applications
+# of the Stokeslet (the planner's three best per problem and tolerance; six flows, 1e-3 and 1e-4), the time predicted
+# over the measured was 0.65 to 1.36 (median 1.12) with Laplace's wisdom so scaled, high on the large trees and low at
+# p = 8, and 0.86 to 1.09 (median 1.00) with the Stokeslet's own (`calibrate_boxcode(kernel=Stokeslet3D())`, 41
+# minutes).
 
 """
     BoxWisdom
 
-The unit costs of the box code (`CubeKernelIndependent{3}` with `Laplace3D`) on one machine, as
-`calibrate_boxcode` measures them, for one backend (`"host"` for `BoxCode`, else the `DeviceBoxCode`'s
+The unit costs of the box code (`CubeKernelIndependent{3}` with `kernel`, `"Laplace3D"` or `"Stokeslet3D"`) on one
+machine, as `calibrate_boxcode` measures them, for one backend (`"host"` for `BoxCode`, else the `DeviceBoxCode`'s
 KernelAbstractions backend, as `"MetalBackend"`), thread count and BLAS (those of the host's products; `0` and
 `""` on a device, whose products are its own) and element type. `meta` holds the machine's name, Julia's and the
 package's versions and the date; the coefficients of the cost model's stages are by name, per measured basis
@@ -193,9 +258,13 @@ struct BoxWisdom
     basis::Vector{Dict{String,Vector{Float64}}}
     ps::Vector{Int}
     perp::Vector{Dict{String,Vector{Float64}}}
+    kernel::String
 end
+BoxWisdom(backend, threads, eltype, blas, meta, shared, bases, basis, ps, perp) =
+    BoxWisdom(backend, threads, eltype, blas, meta, shared, bases, basis, ps, perp, "Laplace3D")
 function Base.show(io::IO, w::BoxWisdom)
-    print(io, "BoxWisdom(", w.backend, w.threads > 0 ? ", $(w.threads) threads" : "", ", ", w.eltype, ", ",
+    print(io, "BoxWisdom(", w.kernel == "Laplace3D" ? "" : "$(w.kernel), ", w.backend,
+          w.threads > 0 ? ", $(w.threads) threads" : "", ", ", w.eltype, ", ",
           get(w.meta, "machine", "?"), ", ", get(w.meta, "date", "?"), ": ", length(w.bases), " bases, p ", join(w.ps, " "), ")")
 end
 _is_host(w::BoxWisdom) = w.backend == "host"
@@ -206,7 +275,8 @@ function _wisdom_names(w::BoxWisdom)
     return (basis=("near" => 1, "io" => 2, "tables" => 1, "build" => 1), degree=(), p=("pass" => 2,), shared=("launch" => 1,))
 end
 function _check_wisdom(w::BoxWisdom)
-    bad(s) = throw(ArgumentError("box code wisdom ($(w.backend), $(w.eltype)): $s"))
+    bad(s) = throw(ArgumentError("box code wisdom ($(w.kernel), $(w.backend), $(w.eltype)): $s"))
+    haskey(_PLAN_KERNELS, w.kernel) || bad("no planner for this kernel")
     names = _wisdom_names(w)
     ok(c, req) = all(((n, k),) -> haskey(c, n) && length(c[n]) == k && all(x -> isfinite(x) && x >= 0, c[n]), req)
     (isempty(w.bases) || isempty(w.ps)) && bad("no basis or no p")
@@ -222,6 +292,8 @@ end
 
 # the rows of a leaf of order q in the basis of `degree` (3D, one component), and the basis's size in its family
 _basis_rows(q::Int, degree::Union{Nothing,Int}) = degree === nothing ? q^3 : length(coefficient_set(Val(3), q, degree))
+# the components of the wisdom's kernel
+_ncomp(w::BoxWisdom) = ncomp(_PLAN_KERNELS[w.kernel], Val(3))
 _family_size(q::Int, degree::Union{Nothing,Int}) = degree === nothing ? Float64(q^3) : Float64(_basis_rows(q, degree) * q^3)
 
 # y at x from the points (xs, ys): piecewise linear in log x, of log y where both ends are positive (else of y),
@@ -236,19 +308,23 @@ function _interpolate(xs::AbstractVector{<:Real}, ys::AbstractVector{<:Real}, x:
     a, b = uy[i], uy[i+1]
     return a > 0 && b > 0 ? a * (b / a)^t : a + t * (b - a)
 end
-# the coefficients of the basis of order q and `degree`: its own if measured, else from the measured ones (above)
-function _basis_costs(w::BoxWisdom, q::Int, degree::Union{Nothing,Int})
+# the coefficients of the basis of order q and `degree` for a kernel of C components: its own if measured (and C the
+# wisdom's), else from the measured ones (above; the near field's at the rows of C components)
+function _basis_costs(w::BoxWisdom, q::Int, degree::Union{Nothing,Int}, C::Int=_ncomp(w))
+    Cw = _ncomp(w)
     i = findfirst(==((q, degree)), w.bases)
-    i === nothing || return w.basis[i]
+    i === nothing || C == Cw && return w.basis[i]
     fam = [j for j in eachindex(w.bases) if (w.bases[j][2] === nothing) == (degree === nothing)]
     isempty(fam) && throw(ArgumentError("no calibration of the $(degree === nothing ? "tensor" : "total-degree") basis"))
-    r = _basis_rows(q, degree)
+    r = C * _basis_rows(q, degree)
     xf = _family_size(q, degree)
     out = Dict{String,Vector{Float64}}()
     for (name, v) in w.basis[first(fam)]
         out[name] = map(eachindex(v)) do k
             if name == "near"
-                _interpolate([_basis_rows(b...) for b in w.bases], [c[name][k] for c in w.basis], r)
+                _interpolate([Cw * _basis_rows(b...) for b in w.bases], [c[name][k] for c in w.basis], r)
+            elseif i !== nothing
+                w.basis[i][name][k]
             elseif name == "tables"
                 _interpolate([b[1] for b in w.bases], [c[name][k] for c in w.basis], q)
             else
@@ -267,27 +343,31 @@ function _p_costs(w::BoxWisdom, p::Int)
     return w.perp[i]
 end
 
-# The predicted time of one application of the box code of order q in the basis of `degree`, with p, on a tree of
-# counts c (`_host_counts` or `_device_counts`, as the wisdom's backend, with the basis's rows), by stage
-function _predicted_stages(w::BoxWisdom, q::Int, degree::Union{Nothing,Int}, p::Int, c)
-    b = _basis_costs(w, q, degree)
+# The predicted time of one application of the box code of order q in the basis of `degree`, with p, for a kernel of
+# C components (the wisdom's, or scaled from it: above), on a tree of counts c (`_host_counts` or `_device_counts`, as
+# the wisdom's backend, with the leaf rows), by stage
+function _predicted_stages(w::BoxWisdom, q::Int, degree::Union{Nothing,Int}, p::Int, c, C::Int=_ncomp(w))
+    b = _basis_costs(w, q, degree, C)
     P = _p_costs(w, p)
-    r = _basis_rows(q, degree)
+    r = C * _basis_rows(q, degree)
+    s = C / _ncomp(w)
     if _is_host(w)
         return (near=b["near"][1] * c.calls + b["near"][2] * r^2 * c.pairs,
-                dens=b["dens"][1] + b["dens"][2] * c.leaves,
-                values=degree === nothing ? 0.0 : b["values"][1] + b["values"][2] * c.leaves,
-                up=(P["s2m"][1] + P["s2m"][2] * r) * c.leaves + P["m2m"][1] + P["m2m"][2] * c.nonleaf,
-                down=P["down"][1] + P["down"][2] * c.boxes3 + P["down"][3] * c.m2l,
-                far=(P["l2t"][1] + P["l2t"][2] * r) * c.leaves)
+                dens=s * (b["dens"][1] + b["dens"][2] * c.leaves),
+                values=degree === nothing ? 0.0 : s * (b["values"][1] + b["values"][2] * c.leaves),
+                up=s * (P["s2m"][1] + P["s2m"][2] * r) * c.leaves + s^2 * (P["m2m"][1] + P["m2m"][2] * c.nonleaf),
+                down=s^2 * (P["down"][1] + P["down"][2] * c.boxes3 + P["down"][3] * c.m2l),
+                far=s * (P["l2t"][1] + P["l2t"][2] * r) * c.leaves)
     end
-    return (io=b["io"][1] + b["io"][2] * c.leaves,
+    return (io=s * (b["io"][1] + b["io"][2] * c.leaves),
             near=3 * w.shared["launch"][1] * c.gemms + b["near"][1] * r^2 * (27 * c.same + 8 * (c.fine + c.coarse)),
-            passes=P["pass"][1] + P["pass"][2] * c.m2l)
+            passes=P["pass"][1] + s^2 * P["pass"][2] * c.m2l)
 end
-_predicted_time(w::BoxWisdom, q::Int, degree::Union{Nothing,Int}, p::Int, c) = sum(_predicted_stages(w, q, degree, p, c))
-# the predicted time of a build from the tree (the refinement apart)
-_predicted_build(w::BoxWisdom, q::Int, degree::Union{Nothing,Int}) = (b = _basis_costs(w, q, degree); b["tables"][1] + b["build"][1])
+_predicted_time(w::BoxWisdom, q::Int, degree::Union{Nothing,Int}, p::Int, c, C::Int=_ncomp(w)) =
+    sum(_predicted_stages(w, q, degree, p, c, C))
+# the predicted time of a build from the tree (the refinement apart): the tables of C components take about C² times
+_predicted_build(w::BoxWisdom, q::Int, degree::Union{Nothing,Int}, C::Int=_ncomp(w)) =
+    (b = _basis_costs(w, q, degree, C); (C / _ncomp(w))^2 * (b["tables"][1] + b["build"][1]))
 
 # x ≥ 0 minimizing |A·x − y| (Lawson and Hanson's active set)
 function _nnls(A::AbstractMatrix{Float64}, y::AbstractVector{Float64})
@@ -321,14 +401,14 @@ _fit(X::AbstractMatrix{<:Real}, y::AbstractVector{<:Real}) = _nnls(Float64.(X) .
 # ---- the store, and the wisdom on disk ----
 
 const _WISDOM_LOCK = ReentrantLock()
-const _WISDOM = Dict{Tuple{String,Int,String,String},BoxWisdom}()
-_wisdom_key(w::BoxWisdom) = (w.backend, w.threads, w.eltype, w.blas)
+const _WISDOM = Dict{Tuple{String,String,Int,String,String},BoxWisdom}()
+_wisdom_key(w::BoxWisdom) = (w.kernel, w.backend, w.threads, w.eltype, w.blas)
 function _register_wisdom!(w::BoxWisdom)
     _check_wisdom(w)
     lock(() -> (_WISDOM[_wisdom_key(w)] = w), _WISDOM_LOCK)
     return w
 end
-_wisdom(key::Tuple{String,Int,String,String}) = lock(() -> get(_WISDOM, key, nothing), _WISDOM_LOCK)
+_wisdom(key::Tuple{String,String,Int,String,String}) = lock(() -> get(_WISDOM, key, nothing), _WISDOM_LOCK)
 _registered_wisdom() = sort!(lock(() -> collect(values(_WISDOM)), _WISDOM_LOCK); by=_wisdom_key)
 # the BLAS of the host's products: the libraries forwarded to
 _blas_name() = join(sort!(unique([basename(l.libname) for l in BLAS.get_config().loaded_libs])), "+")
@@ -342,7 +422,8 @@ function _session_key(device, eltype::Type)
 end
 
 function _wisdom_dict(w::BoxWisdom)
-    d = Dict{String,Any}("backend" => w.backend, "threads" => w.threads, "eltype" => w.eltype, "blas" => w.blas, "meta" => w.meta)
+    d = Dict{String,Any}("kernel" => w.kernel, "backend" => w.backend, "threads" => w.threads, "eltype" => w.eltype,
+                         "blas" => w.blas, "meta" => w.meta)
     isempty(w.shared) || (d["shared"] = w.shared)
     d["basis"] = [merge(Dict{String,Any}("order" => q), n === nothing ? Dict{String,Any}() : Dict{String,Any}("degree" => n), c)
                   for ((q, n), c) in zip(w.bases, w.basis)]
@@ -357,7 +438,8 @@ function _wisdom_from_dict(d::AbstractDict)
                   Dict{String,String}(k => string(v) for (k, v) in get(d, "meta", Dict())),
                   coefs(get(d, "shared", Dict()), ()),
                   Tuple{Int,Union{Nothing,Int}}[(Int(e["order"]), haskey(e, "degree") ? Int(e["degree"]) : nothing) for e in bs],
-                  [coefs(e, ("order", "degree")) for e in bs], Int[Int(e["p"]) for e in ps], [coefs(e, ("p",)) for e in ps])
+                  [coefs(e, ("order", "degree")) for e in bs], Int[Int(e["p"]) for e in ps], [coefs(e, ("p",)) for e in ps],
+                  String(get(d, "kernel", "Laplace3D")))       # a file of before the Stokeslet's: Laplace's
     return _check_wisdom(w)
 end
 function _read_wisdom(path::AbstractString)
@@ -393,7 +475,7 @@ export_boxcode_wisdom(path::AbstractString) = _write_wisdom(path, _registered_wi
     import_boxcode_wisdom(path) -> Vector{BoxWisdom}
 
 Reads the wisdom of a TOML file written by `export_boxcode_wisdom` into this session, in place of any of the same
-backend, threads, element type and BLAS.
+kernel, backend, threads, element type and BLAS.
 """
 function import_boxcode_wisdom(path::AbstractString)
     ws = _read_wisdom(path)
@@ -421,15 +503,34 @@ end
 # order-6 self table (`_boxcode`)
 const _GHAT6 = 0.18238185200798232
 
-# the session's wisdom for the key, else the shipped one of its backend and element type, with a warning: (w, shipped)
-function _plan_wisdom(key::Tuple{String,Int,String,String})
-    w = _wisdom(key)
+# The wisdom of kernel K for the session's key (backend, threads, element type, BLAS): the session's own; else for a
+# kernel other than Laplace the session's Laplace wisdom, scaled (the cost model above); else the shipped one of the
+# kernel, backend and element type; else the shipped Laplace wisdom of the backend and element type, scaled. With a
+# warning but for the first: (w, shipped)
+function _plan_wisdom(key::Tuple{String,Int,String,String}, K=Laplace3D())
+    _plan_model(K)                                               # a kernel the planner is not calibrated for is refused
+    name = _kernel_name(K)
+    w = _wisdom((name, key...))
     w === nothing || return w, false
-    i = findfirst(x -> x.backend == key[1] && x.eltype == key[3], _DEFAULT_WISDOM)
+    at = "$(key[1]) in $(key[3]) ($(key[2]) threads$(isempty(key[4]) ? "" : ", $(key[4])"))"
+    hint = "`calibrate_boxcode($(name == "Laplace3D" ? "" : "kernel=$name()"))` measures this machine's (`export_boxcode_wisdom` keeps it)."
+    if name != "Laplace3D"
+        w = _wisdom(("Laplace3D", key...))
+        if w !== nothing
+            @warn "plan_boxcode: no $name wisdom of this session for $at; this session's Laplace3D wisdom is used, scaled. $hint" maxlog = 1
+            return w, false
+        end
+    end
+    shipped(n) = findfirst(x -> x.kernel == n && x.backend == key[1] && x.eltype == key[3], _DEFAULT_WISDOM)
+    i = shipped(name)
+    if i === nothing && name != "Laplace3D" && (j = shipped("Laplace3D")) !== nothing
+        w = _DEFAULT_WISDOM[j]
+        @warn "plan_boxcode: no $name wisdom of this session for $at; the shipped $w is used, scaled. $hint" maxlog = 1
+        return w, true
+    end
     i === nothing && throw(ArgumentError("no box code wisdom for $(key[1]) in $(key[3]): `calibrate_boxcode` measures it"))
     w = _DEFAULT_WISDOM[i]
-    @warn "plan_boxcode: no wisdom of this session for $(key[1]) in $(key[3]) ($(key[2]) threads$(isempty(key[4]) ? "" : ", $(key[4])")); " *
-          "the shipped $w is used. `calibrate_boxcode` measures this machine's (`export_boxcode_wisdom` keeps it)." maxlog = 1
+    @warn "plan_boxcode: no wisdom of this session for $at; the shipped $w is used. $hint" maxlog = 1
     return w, true
 end
 
@@ -454,11 +555,12 @@ end
 # The most leaves a tree of order q in the basis of `degree` with p may have and cost no more than `cost`, its counts
 # per leaf those of the tree of counts c (the best so far; the predicted time is linear in the counts); negative if
 # the build alone costs more
-function _leaf_budget(w::BoxWisdom, q::Int, degree::Union{Nothing,Int}, p::Int, c, cost::Float64, solves::Float64)
+function _leaf_budget(w::BoxWisdom, q::Int, degree::Union{Nothing,Int}, p::Int, c, cost::Float64, solves::Float64,
+                      C::Int=_ncomp(w))
     unit = map(x -> x / c.leaves, c)
-    t0 = _predicted_time(w, q, degree, p, map(zero, unit))
-    t1 = _predicted_time(w, q, degree, p, unit) - t0
-    room = cost - _predicted_build(w, q, degree) / solves - t0
+    t0 = _predicted_time(w, q, degree, p, map(zero, unit), C)
+    t1 = _predicted_time(w, q, degree, p, unit, C) - t0
+    room = cost - _predicted_build(w, q, degree, C) / solves - t0
     return room <= 0 ? -1.0 : t1 > 0 ? room / t1 : Inf
 end
 
@@ -475,7 +577,7 @@ problem (`kernel`, `f`, `bbox`, `tol`), where it runs (`device`, `nothing` for t
 planner's inputs (`solves`, `aggressive`, `umax`: the bound on |u| used), its prediction for the choice (`predicted`:
 the error off the nodes over S = ĝ₆·m, the time of an application and of the build in seconds, the leaves, η and
 max|u|/S), the best of each order and basis tried (`candidates`, by `build/solves + time`), and the wisdom the costs
-came from (`shipped`: the package's, not this session's).
+came from (`shipped`: the package's, not this session's; of another kernel than the plan's, Laplace's scaled).
 """
 struct BoxPlan{K,F,Dv}
     kernel::K
@@ -510,7 +612,8 @@ function Base.show(io::IO, pl::BoxPlan)
 end
 function Base.show(io::IO, ::MIME"text/plain", pl::BoxPlan)
     show(io, pl)
-    print(io, "\n  wisdom ", pl.wisdom, pl.shipped ? " (shipped)" : "", "; max|u| ", _sig3(pl.umax), ", solves ", pl.solves,
+    print(io, "\n  wisdom ", pl.wisdom, pl.shipped ? " (shipped)" : "", pl.wisdom.kernel == _kernel_name(pl.kernel) ? "" : " (scaled)",
+          "; max|u| ", _sig3(pl.umax), ", solves ", pl.solves,
           pl.aggressive ? ", aggressive" : "")
     print(io, "\n  order degree  p  refine_tol  leaves      error   time (s)  build (s)")
     for c in first(pl.candidates, 10)
@@ -523,20 +626,23 @@ end
     plan_boxcode(kernel, f; bbox, tol, device=nothing, eltype=Float64, basis=:any, orders=nothing, solves=Inf,
                  umax=nothing, aggressive=false, min_level=3, max_level=20, threaded=false) -> BoxPlan
 
-The box code of `f` (as `BoxCode`'s) with `CubeKernelIndependent{3}` for `Laplace3D()`, the planner's only
-calibration, predicted fastest among those predicted within `tol` off the nodes: at any point of the box, through the
-leaves' interpolants, the error at most `tol·S`, `S = ĝ₆·m` (`BoxCode`'s `scale` at order 6; at another order
-`scale` is up to 4% larger). Every order of the error model (6 to 14, and 16; or those of `orders`), in the tensor
-basis and with total degree `order + 1` to `order + 3` (`basis = :any`; `:tensor` or `:degree` for one family), is
-refined on `f` at a few tolerances; each tree's error is predicted from its own measure η (`E/S ≈ κ·η + (far(p) +
-ρ)·max|u|/S`), its cost from the wisdom of this machine (`calibrate_boxcode`, `import_boxcode_wisdom`; without it the
-wisdom shipped with the package, with a warning). `build/solves + time` of an application is minimized: `solves`, the
-applications the box code is built for.
+The box code of `f` (as `BoxCode`'s) with `CubeKernelIndependent{3}` for `Laplace3D()` or `Stokeslet3D()` (`f` of
+three components), the planner's calibrations, predicted fastest among those predicted within `tol` off the nodes:
+at any point of the box, through the leaves' interpolants, the error (for the Stokeslet its Euclidean norm) at most
+`tol·S`, `S = ĝ₆·m` (`BoxCode`'s `scale` at order 6; at another order `scale` is up to 4% larger, 3% for the
+Stokeslet). Every order of the error model (6 to 14, and 16; for the Stokeslet 6 to 12; or those of `orders`), in
+the tensor basis and with total degree `order + 1` to `order + 3` (`basis = :any`; `:tensor` or `:degree` for one
+family), is refined on `f` at a few tolerances; each tree's error is predicted from its own measure η (`E/S ≈ κ·η +
+(far(p) + ρ)·max|u|/S`), its cost from the wisdom of this machine for the kernel (`calibrate_boxcode`,
+`import_boxcode_wisdom`; without it, with a warning, for the Stokeslet this machine's wisdom of Laplace scaled to
+its three components, else the wisdom shipped with the package). `build/solves + time` of an application is
+minimized: `solves`, the applications the box code is built for.
 
-`max|u|` is that of a small box code's potential at its nodes (order 6, p = 4, refined at `max(1e-3, 10·tol)`), times
-1.05, unless `umax` is given. `aggressive` takes the 90% quantile of κ in place of its largest value. `device` and
-`eltype` plan `DeviceBoxCode` on that device (`DeviceBoxCode`'s `to`) in that element type: in Float32 the arithmetic
-adds 3e-6 to 9e-6 of max|u| (and p stops at 8). A `tol` no box code is predicted to reach is refused.
+`max|u|` is that of a small box code's potential at its nodes (order 6, p = 4, refined at `max(1e-3, 10·tol)`; for
+the Stokeslet the largest norm), times 1.05, unless `umax` is given. `aggressive` takes the 90% quantile of κ in
+place of its largest value. `device` and `eltype` plan `DeviceBoxCode` on that device (`DeviceBoxCode`'s `to`) in
+that element type: in Float32 the arithmetic adds 3e-6 to 9e-6 of max|u| (the Stokeslet's 2e-6 to 7.5e-6 at p ≤ 6,
+3.7e-5 at p = 8), and p stops at 8. A `tol` no box code is predicted to reach is refused.
 
     pl = plan_boxcode(Laplace3D(), f; bbox, tol=1e-8)
     bc = BoxCode(pl)                  # or BoxCode(Laplace3D(), f; bbox, tol=1e-8, plan=:estimate)
@@ -545,8 +651,8 @@ adds 3e-6 to 9e-6 of max|u| (and p stops at 8). A `tol` no box code is predicted
 function plan_boxcode(K, f; bbox, tol::Real, device=nothing, eltype::Type=Float64, basis::Symbol=:any, orders=nothing,
                       solves::Real=Inf, umax::Union{Nothing,Real}=nothing, aggressive::Bool=false, min_level::Integer=3,
                       max_level::Integer=20, threaded::Bool=false)
-    K isa Laplace3D{Float64,PreciseMath} ||
-        throw(ArgumentError("plan_boxcode is calibrated for Laplace3D() with CubeKernelIndependent{3} alone"))
+    em = _plan_model(K)                                          # a kernel the planner is not calibrated for is refused
+    C = ncomp(K, Val(3))
     500 * eps() <= tol < 1 || throw(ArgumentError("tol must lie in [$(500 * eps()), 1)"))
     basis in (:any, :tensor, :degree) || throw(ArgumentError("basis must be :any, :tensor or :degree"))
     solves > 0 || throw(ArgumentError("solves must be positive"))
@@ -554,16 +660,16 @@ function plan_boxcode(K, f; bbox, tol::Real, device=nothing, eltype::Type=Float6
     1 <= min_level <= max_level || throw(ArgumentError("expected 1 ≤ min_level ≤ max_level"))
     device === nothing && eltype !== Float64 && throw(ArgumentError("the host box code is planned in Float64"))
     eltype in (Float32, Float64) || throw(ArgumentError("eltype must be Float32 or Float64"))
-    qs = orders === nothing ? sort!(unique([q for (_, q) in keys(_PLAN_KAPPA)])) : sort!(unique(Int.(collect(orders))))
+    qs = orders === nothing ? sort!(unique([q for (_, q) in keys(em.kappa)])) : sort!(unique(Int.(collect(orders))))
     isempty(qs) && throw(ArgumentError("no order to try"))
-    foreach(q -> _kappa(q, nothing, false), qs)                  # an order the error model does not know is refused
-    w, shipped = _plan_wisdom(_session_key(device, eltype))
+    foreach(q -> _kappa(q, nothing, false, K), qs)               # an order the error model does not know is refused
+    w, shipped = _plan_wisdom(_session_key(device, eltype), K)
     origin, W = SVector{3,Float64}(bbox[1]), Float64(bbox[2])
     W > 0 || throw(ArgumentError("box width must be positive"))
     f0 = f(Tuple(origin .+ W / 2)...)
-    length(f0) == 1 || throw(ArgumentError("the density must have 1 component"))
+    length(f0) == C || throw(ArgumentError("the density must have $C component" * (C == 1 ? "" : "s")))
     Tf = promote_type(Float64, Base.eltype(f0))
-    Tf <: Number || throw(ArgumentError("the density must be a number"))
+    Tf <: Number || throw(ArgumentError("the density must be a number" * (C == 1 ? "" : ", or $C of them")))
     T = eltype                                                   # the arithmetic, of the error model
     host = device === nothing
     tol, solves = Float64(tol), Float64(solves)
@@ -572,7 +678,7 @@ function plan_boxcode(K, f; bbox, tol::Real, device=nothing, eltype::Type=Float6
     if umax === nothing
         probe = BoxCode(CubeKernelIndependent{3}(K; p=4), f; bbox=(origin, W), tol=tol, order=6,
                         refine_tol=max(1e-3, 10 * tol), min_level=min_level, max_level=max_level, threaded=threaded)
-        umax = 1.05 * maximum(abs, volume_potential(probe))
+        umax = 1.05 * _field_max(volume_potential(probe), C)
     end
     umax = Float64(umax)
     q0 = default_order(tol, Val(3))
@@ -581,14 +687,14 @@ function plan_boxcode(K, f; bbox, tol::Real, device=nothing, eltype::Type=Float6
     best_counts = nothing
     first_order = true
     for q in sort(qs; by=q -> (abs(q - q0), -q))
-        ps = [p for p in w.ps if _modeled(T, q, p)]
+        ps = [p for p in w.ps if _modeled(T, q, p, K)]
         isempty(ps) && continue
         bs = Union{Nothing,Int}[b for b in (nothing, q + 1, q + 2, q + 3)
                                 if basis === :any || (b === nothing) == (basis === :tensor)]
         # the boxes each basis may examine: those of a tree of about twice the best's cost
         cap = Dict{Union{Nothing,Int},Int}()
         for b in bs
-            L = best === nothing ? Inf : maximum(p -> _leaf_budget(w, q, b, p, best_counts, best.cost, solves), ps)
+            L = best === nothing ? Inf : maximum(p -> _leaf_budget(w, q, b, p, best_counts, best.cost, solves, C), ps)
             cap[b] = L <= 0 ? 0 : L >= 1e15 ? typemax(Int) : ceil(Int, 16 / 7 * L)
         end
         filter!(b -> cap[b] > 0, bs)
@@ -601,14 +707,14 @@ function plan_boxcode(K, f; bbox, tol::Real, device=nothing, eltype::Type=Float6
         t = @elapsed begin
             # S at this order, of the loosest tree of the first basis without a floor: its m is at most a tighter
             # tree's, so the floors it places are if anything high (each rung's own S below)
-            r0 = DensityRule(f, Tf, origin, W, q, a, 10 * tol / _kappa(q, bs[1], aggressive), min_level, max_level,
-                             threaded, 1; degree=bs[1], samples=samples, err=errs[bs[1]])
+            r0 = DensityRule(f, Tf, origin, W, q, a, 10 * tol / _kappa(q, bs[1], aggressive, K), min_level, max_level,
+                             threaded, C; degree=bs[1], samples=samples, err=errs[bs[1]])
             if _refine(r0; max_boxes=cap[bs[1]]) !== nothing
-                uS = umax / (_GHAT6 * r0.mass)
-                floors = [(_far(p) + _rho(T, q, p)) * uS for p in ps]
+                uS = umax / (em.ghat6 * r0.mass)
+                floors = [(_far(p, K) + _rho(T, q, p, K)) * uS for p in ps]
                 if first_order
                     # a tol below every order's floor is refused before any order is refined at it
-                    fl = minimum((_far(p) + _rho(T, q1, p)) * uS for q1 in qs for p in w.ps if _modeled(T, q1, p))
+                    fl = minimum((_far(p, K) + _rho(T, q1, p, K)) * uS for q1 in qs for p in w.ps if _modeled(T, q1, p, K))
                     fl < tol || throw(ArgumentError("plan_boxcode: tol = $tol is below the far field's and the arithmetic's " *
                                                     "error, $(_sig3(fl)) of S at best (max|u|/S = $(_sig3(uS)))"))
                     first_order = false
@@ -616,30 +722,30 @@ function plan_boxcode(K, f; bbox, tol::Real, device=nothing, eltype::Type=Float6
                 # loosest first: a tighter tree only adds leaves, so at a p the first rung within tol is its best tree,
                 # and a rung past the cap or max_level leaves the tighter ones there too
                 for b in bs
-                    ts, open = _rungs(tol, _kappa(q, b, aggressive), floors)
+                    ts, open = _rungs(tol, _kappa(q, b, aggressive, K), floors)
                     for rt in reverse(ts)
-                        rule = DensityRule(f, Tf, origin, W, q, a, rt, min_level, max_level, threaded, 1; degree=b,
+                        rule = DensityRule(f, Tf, origin, W, q, a, rt, min_level, max_level, threaded, C; degree=b,
                                            samples=samples, err=errs[b])
                         r = _refine(rule; max_boxes=cap[b])
                         (r === nothing || rule.unresolved > 0) && break
                         push!(rungs, (b, rt, rule, r...))
-                        uSr = umax / (_GHAT6 * rule.mass)
-                        filter!(i -> _predicted_error(q, b, r[2], ps[i], uSr, T; aggressive=aggressive) > tol, open)
+                        uSr = umax / (em.ghat6 * rule.mass)
+                        filter!(i -> _predicted_error(q, b, r[2], ps[i], uSr, T; aggressive=aggressive, kernel=K) > tol, open)
                         isempty(open) && break
                     end
                 end
             end
         end
         for (b, rt, rule, tree, η) in rungs
-            uS = umax / (_GHAT6 * rule.mass)
-            rows = _basis_rows(q, b)
-            build = t * nnodes(tree) / length(samples) + _predicted_build(w, q, b)
+            uS = umax / (em.ghat6 * rule.mass)
+            rows = C * _basis_rows(q, b)
+            build = t * nnodes(tree) / length(samples) + _predicted_build(w, q, b, C)
             dc = host ? nothing : _device_counts(tree, CubeKernelIndependent{3}(K; p=first(ps)), rows, device)
             for p in ps
-                e = _predicted_error(q, b, η, p, uS, T; aggressive=aggressive)
+                e = _predicted_error(q, b, η, p, uS, T; aggressive=aggressive, kernel=K)
                 e <= tol || continue
                 c = host ? _host_counts(tree, CubeKernelIndependent{3}(K; p=p), rows) : dc
-                time = _predicted_time(w, q, b, p, c)
+                time = _predicted_time(w, q, b, p, c, C)
                 cand = _Candidate((q, b, p, rt, c.leaves, η, uS, e, time, build, time + build / solves))
                 push!(cands, cand)
                 if best === nothing || (cand.cost, cand.error) < (best.cost, best.error)
@@ -658,6 +764,13 @@ function plan_boxcode(K, f; bbox, tol::Real, device=nothing, eltype::Type=Float6
     return BoxPlan(K, f, (origin, W), tol, device, eltype, best.order, best.degree, best.p, best.refine_tol, min_level,
                    max_level, threaded, solves, aggressive, umax, best, sort!(collect(values(top)); by=c -> (c.cost, c.error)),
                    w, shipped)
+end
+
+# the largest of a field at the nodes: of |u|, or of its Euclidean norm (C components, component major columns)
+function _field_max(U::AbstractMatrix, C::Int)
+    C == 1 && return maximum(abs, U)
+    n = size(U, 1) ÷ C
+    return maximum(sqrt(sum(abs2(U[a*n+k, j]) for a in 0:C-1)) for j in axes(U, 2) for k in 1:n)
 end
 
 BoxCode(pl::BoxPlan) = BoxCode(CubeKernelIndependent{3}(pl.kernel; p=pl.p), pl.f; bbox=pl.bbox, tol=pl.tol, order=pl.order,

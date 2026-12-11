@@ -18,6 +18,7 @@
 #   off                a Gaussian of width 0.03 near a corner
 #   aniso              a Gaussian of widths 0.09, 0.035 and 0.015 along the axes
 #   flow               a Stokes flow (the Stokeslet): u = ∇⊥ψ in 2D and ∇ψ × e in 3D, ψ two Gaussians, a Gaussian pressure
+#   flowmany[:n[:seed]] the flow of many's Gaussians, each with a pressure of half its amplitude
 #   ring[:ε]           (2D) a ring exp(-((|x - c| - 0.3)/ε)²) of width ε (default 5e-4), refined along a curve: its
 #                      leaves grow as 1/ε. Its min_level defaults to 4: from 3, order 8 misses a quarter of it (in four
 #                      level-3 boxes its nodes and its children's all fall off the ring), with no warning
@@ -30,7 +31,8 @@
 #
 # plan= the box codes, a list of:
 #   rule               BoxCode's default (`plan = :rule`): the method and order of the tolerance (circles in 2D, cubes in 3D)
-#   estimate           `plan_boxcode` (3D, Laplace): the box code predicted fastest within tol off the nodes
+#   estimate           `plan_boxcode` (3D, Laplace and the flow's Stokeslet): the box code predicted fastest within tol
+#                      off the nodes
 #   q:p[:n]            order q, the cube (square) method with p, the total degree n (the tensor basis without)
 # solves=, basis=any|tensor|degree, aggressive=true, orders=6,8,10:12: the planner's keywords (solves also gives the
 # column (plan + build)/solves + run, the time per solve of `solves` solves with one box code).
@@ -142,8 +144,11 @@ function problem(s, ::Val{D}) where {D}
     name == "flow" && return (D == 2 ? Stokeslet2D() : Stokeslet3D(),
                               D == 2 ? Flow([(P(0.40, 0.45), 0.05, 1.0, 0.7), (P(0.66, 0.58), 0.02, 0.5, -1.0)]) :
                                        Flow([(P(0.40, 0.45, 0.52), 0.06, 1.0, 0.7), (P(0.62, 0.57, 0.44), 0.035, 0.6, -1.0)]))
+    name == "flowmany" && return (D == 2 ? Stokeslet2D() : Stokeslet3D(),
+                                  Flow([(c, σ, a, a / 2) for (c, σ, a) in many(length(parts) >= 2 ? parse(Int, parts[2]) : D == 2 ? 400 : 60,
+                                                                               length(parts) >= 3 ? parse(Int, parts[3]) : 1, Val(D)).g]))
     name == "ring" && D == 2 && return Kl, Ring(P(0.5, 0.5), 0.3, length(parts) >= 2 ? parse(Float64, parts[2]) : 5e-4)
-    error("unknown problem $s (paper, two, many[:n[:seed]], multi, packet, off, aniso, flow, and in 2D ring[:ε])")
+    error("unknown problem $s (paper, two, many[:n[:seed]], multi, packet, off, aniso, flow, flowmany[:n[:seed]], and in 2D ring[:ε])")
 end
 
 # ---- the error against the exact potential ----
@@ -371,13 +376,16 @@ elseif !isempty(wpath)
 end
 if "estimate" in specs && dim == 3
     key = FlexibleFMM._session_key(to, T)
-    w = try
-        FlexibleFMM._plan_wisdom(key)
-    catch e
-        e isa ArgumentError || rethrow()
-        println("wisdom: ", e.msg); nothing
+    for K in unique(first(problem(p, Val(dim))) for p in problems)
+        w = try
+            FlexibleFMM._plan_wisdom(key, K)
+        catch e
+            e isa ArgumentError || rethrow()
+            println("wisdom: ", e.msg); nothing
+        end
+        w === nothing || println("wisdom of ", FlexibleFMM._kernel_name(K), " for ", key, ": ", w[2] ? "the shipped " : "this session's ", w[1],
+                                 w[1].kernel == FlexibleFMM._kernel_name(K) ? "" : ", scaled")
     end
-    w === nothing || println("wisdom for ", key, ": ", w[2] ? "the shipped " : "this session's ", w[1])
 end
 flush(stdout)
 

@@ -415,3 +415,47 @@ What to check on the M3 Max, against the commit before this round:
 - **Behaviour change**: `device_matvec!` now skips the translations to leaves
   without points and leaves a NaN in their locals. For `evaluate!` at other targets
   afterwards, pass `empty_leaves=true` (or call `device_build_expansions!`).
+
+## 8. The planner for `Stokeslet3D`, and what Metal needs
+
+`plan_boxcode` (and the bench's `plan=estimate`) now plans `Stokeslet3D` as well as
+`Laplace3D`. Before, it refused the Stokeslet, and a Stokes box code took the
+default rule. `docs/boxcode.md` ("The planner") has the model and the A6000's
+results. On the bench's flows the planner was 1.1–1.8× faster than the rule and
+within `tol`, where the rule went over it in four of six cases. In short:
+
+- **Error tables** (`_PLAN_KAPPA_STOKES`, `_PLAN_FAR_STOKES`, `_PLAN_RHO32_STOKES` in
+  `src/volume/plan.jl`; scripts, logs and a README in `bench/volume/error_model/`):
+  - κ and far were measured on the host and hold for any device.
+  - ρ, the Float32 rounding, was measured on CUDA only, and it grows with `p`: 2e-6
+    to 7.5e-6 of `max|u|` at `p ≤ 6`, 3.65e-5 at `p = 8`.
+- **Wisdom** is now per kernel (a `kernel` key in the TOML; files without one are
+  read as Laplace's). Metal has no Stokeslet wisdom, so the planner takes the
+  shipped Metal Laplace wisdom scaled to three components, with a warning. On CUDA
+  that scaling predicted 0.65–1.36 of the measured times (median 1.12), against
+  0.86–1.09 with the Stokeslet's own.
+- **Values ↔ coefficients** with a total-degree basis now go per component: the box
+  code's `A` and `V` are `I_C ⊗ A₁`, so the device keeps `A₁` and multiplies the
+  columns reshaped (`_to_coefficients!`, `_to_values!` in
+  `src/volume/device_boxcode.jl`). Laplace is unchanged, and the Stokeslet does a
+  third of the work. These reshapes are of whole `MtlArray`s; check that Metal's
+  `_gemm!` takes them without a copy.
+- **The parent-pair cap stays 512 MB.** The Stokeslet's parent-pair operators at
+  `p = 8` take 607 MB in Float32, so they are off. With the cap raised they ran
+  1.4× faster on CUDA but tripled the far field's rounding. Metal sums GEMMs
+  differently (section 3), so don't raise the cap there without measuring.
+
+What to do on the M3 Max:
+1. **Measure ρ on Metal**:
+   ```
+   julia --project=bench/gpu -t auto bench/volume/error_model/rho32.jl device=metal log=bench/volume/error_model/logs/rho32_stokes_metal.log
+   ```
+   It took about an hour on the A6000. If Metal's ρ is larger at any `(q, p)`, the
+   table should take the larger of the two, since it serves every device.
+2. **Calibrate the Stokeslet on Metal**:
+   `calibrate_boxcode(kernel=Stokeslet3D(), device=MtlArray, eltype=Float32)`
+   (41 minutes on the A6000). Then consider shipping it in
+   `src/volume/boxcode_wisdom.toml` beside the Laplace entries (with a
+   `kernel = "Stokeslet3D"` line).
+3. **Bench** `problem=flow,flowmany tol=1e-3,1e-4 plan=rule,estimate` before and
+   after step 2. Check that the predicted run times match the measured ones.

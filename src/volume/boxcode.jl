@@ -854,10 +854,10 @@ function _set_densities!(ws::BoxWorkspace, bc::BoxCode{D}, fv::AbstractMatrix) w
             end
         end
     else
-        # the coefficients of the leaves, a product per piece of consecutive leaves
+        # the coefficients of the leaves, a product per piece of consecutive leaves (and component: A is block diagonal)
         for ch in _pieces(length(bc.leaves), size(ws.R, 2))
             R = view(ws.R, 1:nq, 1:length(ch))
-            mul!(R, bc.A, view(fv, :, ch))
+            _by_component!(R, bc.A, view(fv, :, ch), bc.ncomp)
             @inbounds for (c, i) in enumerate(view(bc.leaves, ch))
                 @simd for k in 1:nq
                     F[k, i] = R[k, c]
@@ -1109,9 +1109,20 @@ function volume_potential!(u::AbstractMatrix, bc::BoxCode, fv::AbstractMatrix=bc
     else
         _far!(ws.U, bc, ws)
         _near!(ws.U, bc, ws)
-        mul!(u, bc.V, ws.U)
+        _by_component!(u, bc.V, ws.U, bc.ncomp)
     end
     return u
+end
+# Y = A·X for A = I_C ⊗ A₁ (the projections A and V of a kernel of C components), a product per component with A₁:
+# a third of the work of A's at C = 3
+function _by_component!(Y::AbstractMatrix, A::AbstractMatrix, X::AbstractMatrix, C::Int)
+    C == 1 && return mul!(Y, A, X)
+    r, c = size(A, 1) ÷ C, size(A, 2) ÷ C
+    A1 = view(A, 1:r, 1:c)
+    for a in 0:C-1
+        mul!(view(Y, a*r+1:(a+1)*r, :), A1, view(X, a*c+1:(a+1)*c, :))
+    end
+    return Y
 end
 
 """
