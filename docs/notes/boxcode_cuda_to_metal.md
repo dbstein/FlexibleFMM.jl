@@ -509,3 +509,60 @@ precision=float32 tree=device fast=true` with `method=bb:4,bb:6,bb:8` against
 (a smooth user kernel no other method covers; drop `fast=true`), and the device black
 box tests of `test/test_device_passes.jl`. The CUDA numbers to compare with are in
 `docs/bbfmm.md`.
+
+## 10. GhostFMM, and the CPU through KernelAbstractions on the Mac
+
+FlexibleFMM stops growing here. New work goes into a new package, GhostFMM.jl: the
+black box only, written for KernelAbstractions, devices first, the CPU through
+KernelAbstractions' CPU backend. The design, what carries over and the milestones are
+in `docs/notes/ghostfmm_design.md`.
+
+Before the pull request of `boxcode-cuda` into `main`, which freezes FlexibleFMM:
+- the Metal checks of sections 7–9: the particle FMM's parent pairs, the Stokes
+  planner, and the black box on Metal;
+- the test suite on the Mac.
+
+**The measurement that decides whether GhostFMM needs a host path.** GhostFMM would
+reach the CPU only through KernelAbstractions. Nobody has measured that path against
+FlexibleFMM's threaded host black box. On the Mac the CPU backend is
+KernelAbstractions 0.9's, pinned there by Metal.jl. It runs on Julia threads and
+cannot build the kernels that use local memory (`_local_tiles` is false), so it runs
+the older kernels.
+
+The same comparison under KernelAbstractions 0.10, whose CPU backend is POCL, is
+being run on ccblin013. Its results will go into `docs/notes/ghostfmm_design.md`,
+open problem 1.
+
+Run both paths with the same thread count, the performance cores, and the same
+points, `p` and `ppl`, in Float64. Pass the same `-t` and `cores=` to both runs. Take
+each path's best `ppl`, since their optima differ:
+
+```
+for ppl in 100 200 400 800; do
+  julia --project=. -t 12 bench/bench.jl dim=3 N=1000000 ppl=$ppl kernel=laplace,stokes \
+      method=bb:6,bb:8 dist=uniform,clustered cores=12                     # the threaded host
+  julia --project=. -t 12 bench/bench.jl dim=3 N=1000000 ppl=$ppl kernel=laplace,stokes \
+      method=bb:6,bb:8 dist=uniform,clustered cores=12 device=ka_cpu      # KernelAbstractions' CPU backend
+done
+julia --project=. -t 12 bench/bench.jl dim=2 N=1000000 ppl=200 kernel=laplace method=bb:12 \
+    dist=uniform,clustered cores=12 [device=ka_cpu]                       # 2D, both ways
+```
+
+For the box code, a fixed plan, both ways (cube method):
+
+```
+julia --project=. -t 12 bench/volume/bench.jl problem=paper,two,many tol=1e-4,1e-6 plan=rule device=cpu
+julia --project=. -t 12 bench/volume/bench.jl problem=paper,two,many tol=1e-4,1e-6 plan=rule device=ka_cpu
+```
+
+**What to report:**
+- the matvec times of the two paths, each at its best `ppl`;
+- the KernelAbstractions rows' error against direct sums (the host rows print none,
+  so the error is to match at the same `p`);
+- the plan or tree times;
+- the same black box on Metal in Float32 as a reference
+  (`device=metal precision=float32 tree=device`).
+
+**Why the host and KA rows are not like for like:** FlexibleFMM's host black box still
+does its M2M and L2L as dense GEMMs, while the device path uses tensor products. The
+host numbers are what exists today, not the best a host path could do.
