@@ -511,6 +511,11 @@ Stokeslet's κ is up to 2.1 times Laplace's. Planning is slow on the
 large problems: 239 s for flowmany at `1e-4`, against a 28 s build. Laplace's
 "many" at `1e-5` took 163 s on the same machine.
 
+The Stokeslet's 3×3 blocks could be applied with fewer products, by their symmetry
+or as four Laplace far fields. Measured on an RTX A6000 at the planner's plans, the
+first would gain at most 1.13×, and the second at most 1.4× at `tol ≈ 1e-3` with a
+loss at `1e-4`, so neither is built: `docs/notes/stokes_operator_split.md`.
+
 ## Checks
 
 `test/test_boxcode.jl`: the coverage invariant of `docs/tree.md` on a rule-built

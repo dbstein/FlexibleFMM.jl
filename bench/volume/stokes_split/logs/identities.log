@@ -1,0 +1,19 @@
+TG identity, max rel err over 1000 random pairs: 8.64e-16
+biharmonic identity:                              6.60e-16
+near tables, order 4 (22 classes, 8.7 s): max block asymmetry 0.00e+00
+cube M2L p=4: N=56, size (169, 169), block asymmetry 0.00e+00 and 0.00e+00 (the 3N×3N part)
+   P_down (pinv) folded is block symmetric? asym 1.34e+00
+cube M2L p=6: N=152, size (457, 457), block asymmetry 0.00e+00 and 0.00e+00 (the 3N×3N part)
+   P_down (pinv) folded is block symmetric? asym 1.15e+00
+near class 1, random density                 Float64 6-vs-9 9.2e-16 | Float32 err/max|y|: 9 products 6.73e-07, 6 products 1.76e-07 (ratio 0.26)
+near class 1, positive density               Float64 6-vs-9 1.3e-15 | Float32 err/max|y|: 9 products 6.85e-07, 6 products 2.38e-07 (ratio 0.35)
+near class 2, random density                 Float64 6-vs-9 9.2e-16 | Float32 err/max|y|: 9 products 5.40e-07, 6 products 2.62e-07 (ratio 0.49)
+near class 2, positive density               Float64 6-vs-9 1.7e-15 | Float32 err/max|y|: 9 products 7.11e-07, 6 products 3.16e-07 (ratio 0.44)
+near class 3, random density                 Float64 6-vs-9 1.7e-15 | Float32 err/max|y|: 9 products 7.23e-07, 6 products 3.51e-07 (ratio 0.49)
+near class 3, positive density               Float64 6-vs-9 1.7e-15 | Float32 err/max|y|: 9 products 7.15e-07, 6 products 3.99e-07 (ratio 0.56)
+near class 4, random density                 Float64 6-vs-9 1.1e-15 | Float32 err/max|y|: 9 products 5.31e-07, 6 products 2.65e-07 (ratio 0.50)
+near class 4, positive density               Float64 6-vs-9 1.7e-15 | Float32 err/max|y|: 9 products 1.08e-06, 6 products 4.38e-07 (ratio 0.41)
+M2L p=4 (2,1,0), random multipoles           Float64 6-vs-9 8.8e-16 | Float32 err/max|y|: 9 products 5.58e-07, 6 products 2.33e-07 (ratio 0.42)
+M2L p=4 (2,1,0), multipoles of point forces  Float64 6-vs-9 1.1e-15 | Float32 err/max|y|: 9 products 6.26e-07, 6 products 2.90e-07 (ratio 0.46)
+M2L p=6 (2,1,0), random multipoles           Float64 6-vs-9 1.5e-15 | Float32 err/max|y|: 9 products 6.64e-07, 6 products 4.26e-07 (ratio 0.64)
+M2L p=6 (2,1,0), multipoles of point forces  Float64 6-vs-9 1.3e-15 | Float32 err/max|y|: 9 products 6.79e-07, 6 products 4.62e-07 (ratio 0.68)

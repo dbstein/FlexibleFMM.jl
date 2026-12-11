@@ -1,0 +1,9 @@
+p=4 o=(2, 0, 0): truncation (F64 vs exact) Stokes 4.21e-03  TG 7.82e-03 (×1.86) | Float32 rounding Stokes 5.20e-07  TG 1.18e-06
+p=4 o=(2, 2, 2): truncation (F64 vs exact) Stokes 1.27e-03  TG 1.92e-03 (×1.51) | Float32 rounding Stokes 4.53e-07  TG 3.01e-06
+p=4 o=(3, 1, 0): truncation (F64 vs exact) Stokes 1.46e-03  TG 2.25e-03 (×1.54) | Float32 rounding Stokes 4.98e-07  TG 2.39e-06
+p=6 o=(2, 0, 0): truncation (F64 vs exact) Stokes 1.01e-04  TG 2.61e-04 (×2.60) | Float32 rounding Stokes 3.99e-06  TG 6.97e-06
+p=6 o=(2, 2, 2): truncation (F64 vs exact) Stokes 1.66e-05  TG 2.09e-05 (×1.25) | Float32 rounding Stokes 1.80e-06  TG 1.07e-05
+p=6 o=(3, 1, 0): truncation (F64 vs exact) Stokes 2.28e-05  TG 5.11e-05 (×2.24) | Float32 rounding Stokes 2.28e-06  TG 9.99e-06
+p=8 o=(2, 0, 0): truncation (F64 vs exact) Stokes 1.67e-06  TG 9.31e-07 (×0.56) | Float32 rounding Stokes 2.77e-05  TG 1.09e-05
+p=8 o=(2, 2, 2): truncation (F64 vs exact) Stokes 4.26e-07  TG 4.50e-07 (×1.06) | Float32 rounding Stokes 9.57e-05  TG 2.74e-05
+p=8 o=(3, 1, 0): truncation (F64 vs exact) Stokes 2.81e-07  TG 8.05e-07 (×2.87) | Float32 rounding Stokes 1.85e-05  TG 2.22e-05

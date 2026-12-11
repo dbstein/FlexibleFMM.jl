@@ -1,0 +1,10 @@
+q  6 n  8 k 135 len  2048 | Stokes 27×(3k)²   1.017 ms  17.8 TF/s | six 162×k²   1.073 ms  11.3 TF/s + adds  1.169 | Laplace 27×k²  0.211 ms   9.6 TF/s | six+adds / Stokes 2.21
+q  6 n  8 k 135 len  8192 | Stokes 27×(3k)²   4.009 ms  18.1 TF/s | six 162×k²   4.805 ms  10.1 TF/s + adds  4.674 | Laplace 27×k²  0.839 ms   9.6 TF/s | six+adds / Stokes 2.36
+q  7 n  9 k 190 len  2048 | Stokes 27×(3k)²   1.785 ms  20.1 TF/s | six 162×k²   1.707 ms  14.0 TF/s + adds  1.652 | Laplace 27×k²  0.317 ms  12.6 TF/s | six+adds / Stokes 1.88
+q  7 n  9 k 190 len  4096 | Stokes 27×(3k)²   3.556 ms  20.2 TF/s | six 162×k²   3.427 ms  14.0 TF/s + adds  3.305 | Laplace 27×k²  0.606 ms  13.2 TF/s | six+adds / Stokes 1.89
+q  8 n 10 k 256 len  1024 | Stokes 27×(3k)²   1.461 ms  22.3 TF/s | six 162×k²   1.134 ms  19.2 TF/s + adds  1.117 | Laplace 27×k²  0.225 ms  16.1 TF/s | six+adds / Stokes 1.54
+q  8 n 10 k 256 len  4096 | Stokes 27×(3k)²   5.576 ms  23.4 TF/s | six 162×k²   4.455 ms  19.5 TF/s + adds  4.431 | Laplace 27×k²  0.802 ms  18.1 TF/s | six+adds / Stokes 1.59
+q  9 n 11 k 334 len  1024 | Stokes 27×(3k)²   2.513 ms  22.1 TF/s | six 162×k²   2.221 ms  16.7 TF/s + adds  1.454 | Laplace 27×k²  0.399 ms  15.4 TF/s | six+adds / Stokes 1.46
+q  9 n 11 k 334 len  2048 | Stokes 27×(3k)²   4.982 ms  22.3 TF/s | six 162×k²   4.427 ms  16.7 TF/s + adds  2.886 | Laplace 27×k²  0.779 ms  15.8 TF/s | six+adds / Stokes 1.47
+q 10 n 13 k 500 len   512 | Stokes 27×(3k)²   2.838 ms  21.9 TF/s | six 162×k²   2.211 ms  18.8 TF/s + adds  1.097 | Laplace 27×k²  0.426 ms  16.2 TF/s | six+adds / Stokes 1.17
+q 10 n 13 k 500 len  2048 | Stokes 27×(3k)²  10.948 ms  22.7 TF/s | six 162×k²   8.696 ms  19.1 TF/s + adds  4.325 | Laplace 27×k²  1.501 ms  18.4 TF/s | six+adds / Stokes 1.19

@@ -1,0 +1,127 @@
+identity, 1000 random pairs: largest relative difference 7.6e-16
+flow   q 6 tol 1e-03 | leaves   876 | max|u| 1.4698e+01 | reference p 14 in 77 s
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  4 | far error over max|u|: Stokeslet 1.005e-03, four fields 3.360e-03 (3.34x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  6 | far error over max|u|: Stokeslet 2.828e-05, four fields 5.737e-05 (2.03x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  8 | far error over max|u|: Stokeslet 6.491e-07, four fields 1.276e-06 (1.97x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p 10 | far error over max|u|: Stokeslet 2.207e-08, four fields 2.775e-08 (1.26x)
+flow   q 8 tol 1e-05 | leaves  1814 | max|u| 1.4704e+01 | reference p 14 in 73 s
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  4 | far error over max|u|: Stokeslet 1.105e-03, four fields 4.312e-03 (3.90x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  6 | far error over max|u|: Stokeslet 2.881e-05, four fields 1.136e-04 (3.94x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  8 | far error over max|u|: Stokeslet 6.669e-07, four fields 3.071e-06 (4.60x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p 10 | far error over max|u|: Stokeslet 2.331e-08, four fields 7.502e-08 (3.22x)
+aniso  q 6 tol 1e-03 | leaves  2570 | max|u| 5.2818e+01 | reference p 14 in 71 s
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  4 | far error over max|u|: Stokeslet 1.331e-03, four fields 3.361e-03 (2.52x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  6 | far error over max|u|: Stokeslet 4.721e-05, four fields 8.422e-05 (1.78x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  8 | far error over max|u|: Stokeslet 8.588e-07, four fields 2.036e-06 (2.37x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p 10 | far error over max|u|: Stokeslet 2.479e-08, four fields 2.555e-08 (1.03x)
+aniso  q 8 tol 1e-05 | leaves  4488 | max|u| 5.2992e+01 | reference p 14 in 90 s
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  4 | far error over max|u|: Stokeslet 1.878e-03, four fields 4.079e-03 (2.17x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  6 | far error over max|u|: Stokeslet 4.947e-05, four fields 9.803e-05 (1.98x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  8 | far error over max|u|: Stokeslet 8.661e-07, four fields 3.182e-06 (3.67x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p 10 | far error over max|u|: Stokeslet 2.734e-08, four fields 4.487e-08 (1.64x)
+multi  q 6 tol 1e-03 | leaves  2416 | max|u| 5.3644e+01 | reference p 14 in 73 s
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  4 | far error over max|u|: Stokeslet 1.042e-03, four fields 3.120e-03 (2.99x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  6 | far error over max|u|: Stokeslet 2.715e-05, four fields 9.326e-05 (3.44x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  8 | far error over max|u|: Stokeslet 7.374e-07, four fields 2.226e-06 (3.02x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p 10 | far error over max|u|: Stokeslet 1.938e-08, four fields 4.879e-08 (2.52x)
+multi  q 8 tol 1e-05 | leaves  2675 | max|u| 5.3677e+01 | reference p 14 in 84 s
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  4 | far error over max|u|: Stokeslet 1.059e-03, four fields 3.682e-03 (3.48x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  6 | far error over max|u|: Stokeslet 2.875e-05, four fields 1.132e-04 (3.94x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p  8 | far error over max|u|: Stokeslet 7.576e-07, four fields 2.950e-06 (3.89x)
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  L2T check at level 4: 0.0e+00
+  p 10 | far error over max|u|: Stokeslet 2.193e-08, four fields 7.226e-08 (3.30x)
