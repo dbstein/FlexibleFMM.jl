@@ -1,0 +1,26 @@
+Julia threads 18, BLAS threads 9, Intel(R) Xeon(R) 6960P, kernel Laplace3D
+p 10  N 1000  forms 3.0 s  interpolation error 3.7e-07  cutoff 3.7e-09
+  qr          24.2 s  ranks 275 275  error 2.52e-09
+  plain        5.4 s  ranks 275 275  error 2.52e-09
+  sectors      2.9 s  ranks 275 275  error 2.52e-09
+  level_operators, the default route: 4.3 s
+p 12  N 1728  forms 0.9 s  interpolation error 9.4e-09  cutoff 9.4e-11
+  qr          66.5 s  ranks 409 409  error 5.05e-11
+  plain       12.3 s  ranks 409 409  error 5.05e-11
+  sectors      6.6 s  ranks 409 409  error 5.05e-11
+  level_operators, the default route: 8.4 s
+Julia threads 18, BLAS threads 9, Intel(R) Xeon(R) 6960P, kernel Laplace3D
+p 14  N 2744  forms 6.0 s  interpolation error 7.4e-10  cutoff 7.4e-12
+  plain       42.5 s  ranks 511 512  error 2.94e-12
+  sectors     19.8 s  ranks 511 511  error 2.94e-12
+  level_operators, the default route: 25.3 s
+Julia threads 18, BLAS threads 9, Intel(R) Xeon(R) 6960P, kernel Stokeslet3D
+p  8  N 1536  forms 3.9 s  interpolation error 4.5e-05  cutoff 4.5e-07
+  gram         6.4 s  ranks 473 473  error 1.95e-07
+  sectors      6.6 s  ranks 473 473  error 1.95e-07
+  level_operators, the default route: 5.2 s
+p 10  N 3000  forms 3.3 s  interpolation error 2.2e-06  cutoff 2.2e-08
+  gram        13.1 s  ranks 696 697  error 1.52e-08
+  sectors     22.6 s  ranks 697 697  error 1.50e-08
+  level_operators, the default route: 18.9 s
+exit 0

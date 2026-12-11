@@ -313,8 +313,8 @@ end
         s = far.scales[Int(level[i])]
         c0 = centers[i]
         L = view(locals, :, i)
-        accs = map((acc, x) -> acc + convert(typeof(acc), _harmonic_far(L, (x - c0) * s, s, far.p, far.tb, output, Val(nb))),
-                   accs, xs)
+        accs = map((acc, u) -> acc + convert(typeof(acc), u), accs,
+                   _harmonic_far_at(L, map(x -> (x - c0) * s, xs), s, far.p, far.tb, output, Val(nb)))
     end
     return accs
 end
@@ -360,6 +360,12 @@ end
 @inline _harmonic_far(L, x̂, s, p, tb, ::Potential, ::Val{1}) = _harmonic_potential(L, x̂, p, tb)
 @inline _harmonic_far(L, x̂, s, p, tb, ::Gradient, ::Val{1}) = _harmonic_gradient(L, x̂, p, tb) * s
 @inline _harmonic_far(L, x̂, s, p, tb, output, ::Val{4}) = _stokes_output(L, (p + 1)^2, x̂, s, p, tb, output)
+# at a work-item's targets: the Laplace potentials by one fold at all of them (the coefficients read once:
+# the leaf evaluation of the bench's 10⁶ points, p = 12, Float32, 5.0 → 4.7 and 7.2 → 6.6 ms on an RTX
+# A6000, uniform and clustered), the other outputs target by target (the Stokes velocity's at all four
+# was slower, 18 → 21 and 28 → 34 ms: its twelve coefficients a term, live for four targets, spill)
+@inline _harmonic_far_at(L, x̂s::Tuple, s, p, tb, output, ::Val{nb}) where {nb} = map(x̂ -> _harmonic_far(L, x̂, s, p, tb, output, Val(nb)), x̂s)
+@inline _harmonic_far_at(L, x̂s::Tuple, s, p, tb, ::Potential, ::Val{1}) = _harmonic_potential(L, x̂s, p, tb)
 @kernel function _evaluate_harmonic_kernel!(out, @Const(oidx), @Const(targets), @Const(tnode), @Const(tskip), @Const(locals),
                                             far, @Const(level), @Const(centers), @Const(colleagues), @Const(gplo),
                                             @Const(gphi), sources, τ, sg::Int32, K, output, ::Val{nb}) where {nb}

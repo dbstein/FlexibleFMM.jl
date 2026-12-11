@@ -1,0 +1,35 @@
+Precompiling packages...
+   8485.6 ms  ✓ FlexibleFMM
+  1 dependency successfully precompiled in 9 seconds. 98 already precompiled.
+Precompiling packages...
+   4537.4 ms  ✓ FlexibleFMM → FlexibleFMMCUDAExt
+  1 dependency successfully precompiled in 5 seconds. 150 already precompiled.
+device NVIDIA H100 PCIe, Float64, kernel laplace, N 1000000, threads 8
+clustered BB10         ppl   800 |  9 levels | build   26.6 s | plan   32.5 ms | matvec    47.39 ms (  21.1 Mpts/s) | err 9.5e-09 | rank 275/1000 groups true
+      25.514 ms     1  gpu__evaluate_leaves_kernel_
+       6.796 ms     2  sm90_xmma_gemm_f64f64_f64f64_f64_nn_n_tilesize64x64x16_stage
+       3.951 ms    11  sm90_xmma_gemm_f64f64_f64f64_f64_nn_n_tilesize64x64x32_stage
+       2.039 ms     6  gpu__bb_l2l_kernel_
+       1.751 ms     3  gpu__s2m_cheb_kernel_
+       1.603 ms     1  sm90_xmma_gemm_f64f64_f64f64_f64_nn_n_tilesize64x128x32_stag
+       1.370 ms     6  gpu__bb_m2m_kernel_
+       1.032 ms     4  gpu_fill_kernel_
+clustered BB12         ppl   800 |  9 levels | build   99.2 s | plan   43.3 ms | matvec    94.61 ms (  10.6 Mpts/s) | err 3.4e-10 | rank 409/1728 groups true
+      32.027 ms    10  sm90_xmma_gemm_f64f64_f64f64_f64_nn_n_tilesize64x64x16_stage
+      30.340 ms     1  gpu__evaluate_leaves_kernel_
+       9.350 ms    13  sm90_xmma_gemm_f64f64_f64f64_f64_nn_n_tilesize64x64x32_stage
+       8.376 ms     2  sm90_xmma_gemm_f64f64_f64f64_f64_nn_n_tilesize64x128x32_stag
+       2.768 ms     3  gpu__s2m_cheb_kernel_
+       1.887 ms     6  gpu__add_children_
+       1.771 ms     4  gpu_fill_kernel_
+       1.177 ms     6  gpu__copy_range_
+clustered Cube10 d=0.1 ppl   800 |  9 levels | build    7.3 s | plan   32.4 ms | matvec    81.20 ms (  12.3 Mpts/s) | err 3.0e-10 | rank 439/488 groups true
+      42.118 ms     1  gpu__evaluate_leaves_kernel_
+      18.199 ms     7  sm90_xmma_gemm_f64f64_f64f64_f64_nn_n_tilesize64x64x16_stage
+       6.794 ms    27  sm90_xmma_gemm_f64f64_f64f64_f64_nn_n_tilesize64x64x32_stage
+       5.851 ms     3  gpu__s2m_tiles_kernel_
+       2.263 ms     9  sm90_xmma_gemm_f64f64_f64f64_f64_nn_n_tilesize128x64x16_stag
+       1.862 ms    22  gpu__bb_list_sum_
+       1.627 ms     1  sm90_xmma_gemm_f64f64_f64f64_f64_nn_n_tilesize64x128x32_stag
+       1.135 ms     4  gpu_fill_kernel_
+exit 0

@@ -120,7 +120,7 @@ end
 
 function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_eltype(bc.fmm.method), chunk::Integer=32768,
                        merge_levels::Bool=true, near_chunk::Integer=_near_chunk(Val(D), _leaf_rows(bc), to),
-                       block_m2l::Bool=true) where {D,T}
+                       block_m2l::Bool=true, compress::Bool=false) where {D,T}
     near_chunk >= 1 || throw(ArgumentError("near_chunk must be positive"))
     f = bc.fmm
     tree = f.tree
@@ -130,11 +130,16 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     # Stokeslet's at p = 8 in Float32 take 607 MB, so they are off: with the cap raised they ran 1.4 times as fast as
     # the plan's own translations (an RTX A6000, a uniform tree of level 5) but tripled the far field's rounding, 9e-6
     # to 2.8e-5 of max|u|
-    blocks = block_m2l && _block_m2l_applies(f.method, nlevels(tree), merge_levels) &&
+    blocks = !compress && block_m2l && _block_m2l_applies(f.method, nlevels(tree), merge_levels) &&
              _block_m2l_bytes(f.method, Val(D), TO) <= 1 << 29
+    # where they do not apply, the class products, as calibrated (`plan_boxcode`'s wisdom). `compress`: the particle
+    # FMM's compressed translations (sibling groups and lists by offset) for every pair instead. On the bench's plans
+    # (an RTX A6000, Float32) they ran 0.72 to 1.08 times as fast as the parent pairs; the translations are 17 to 41%
+    # of an application, and at p = 4 to 8 the compression's rank is close to the multipole's length
     plan = _device_plan(DeviceTree(tree, to, R), f.method, f.ops, [to(Int32.(f.s2m_nodes[l])) for l in 1:nlevels(tree)],
                         [to(Int32.(f.leaf_nodes[l])) for l in 1:nlevels(tree)], to; cache=f.cache, eltype=TO, real=R,
-                        chunk=chunk, merge_levels=merge_levels, class_lists=!blocks)
+                        chunk=chunk, merge_levels=merge_levels, class_lists=!blocks, compress=compress,
+                        block_m2l=block_m2l)
     plan.pinv || throw(ArgumentError("the device box code is written for the kernel-independent methods"))
     blocks && (plan.merged || error("the translations by parent pairs need the levels' merged"))
     # a GEMM of parent pairs holds as many values as one of the plan's pairs would (a pair is 2^D multipoles)

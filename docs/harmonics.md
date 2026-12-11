@@ -266,20 +266,60 @@ point and one small column per box. On uniform data (above) the two are level.
 
 ## On the device
 
-`DevicePlan` takes the harmonic methods: the S2M kernel (one work-item per
-childless node and order `m`: the chain of an order needs only its sectoral
-start, a product of `m` factors, so the chains are independent and write
-disjoint entries; a dipole's contributions to order `m` come from the chains
-`m−1`, `m`, `m+1`, which the work-item computes itself) and the evaluation kernel
-run the same folds as the CPU (`_fold_chain`, `_accumulate_order!`,
-`_harmonic_potential`, `_stokes_output`, …) on the coefficient tables adapted to
-device arrays (`DeviceHarmonic`); the 34 class representatives,
-dense or low rank, go through the class gather/GEMM/scatter of the
-kernel-independent plan, generalised to apply the target-side permutations in the
-scatter and, for the Stokes method, to lay the four expansions of a pair out as
-four columns with the coupling `Ψ̂ += o·Φ` added in the scatter; there are no
-pseudo-inverse stages. The CPU-backend tests compare the device multipoles with
-the CPU pass to `1e-13` and the matvec and every output to `1e-11`.
+`DevicePlan` takes the harmonic methods. The kernels run the same folds as the
+host (`_fold_chain`, `_accumulate_order!`, `_harmonic_potential`,
+`_stokes_output`, …) on the coefficient tables adapted to device arrays
+(`DeviceHarmonic`); there are no pseudo-inverse stages.
+
+- **S2M** (`_s2m_harmonic_local_kernel!`): a workgroup per childless node, its
+  work-items the orders `m` and slices of the node's sources. The chain of an order
+  needs only its sectoral start, a product of `m` factors, so the orders are
+  independent and write disjoint entries; each work-item accumulates its order over
+  its slice in its own column of local memory, and the workgroup sums the columns
+  into the node's. A dipole's contributions to order `m` come from the chains `m−1`,
+  `m`, `m+1`. For the Stokes method each chain serves the four blocks at once (the
+  force's three components and `ŷ·f`, or the stresslet's four dipole vectors). On
+  the bench's 10⁶ points (Laplace, `p = 12`, Float32, RTX A6000) the step went from
+  3.9 and 7.2 ms (uniform, clustered; one work-item per node and order, adding into
+  global memory) to 1.0 and 1.05 ms. Where the backend has no local memory
+  (KernelAbstractions 0.9's CPU backend) the kernel of one work-item per node and
+  order remains.
+- **Translations:** by default compressed on shared bases as the black box's
+  (`BBCompressedM2L`, `docs/bbfmm.md`): the stack of the offsets' operators has full
+  rank for the harmonics, so the bases are identities and the compression is the
+  dense operators in the black box's sibling groups (one GEMM a group of eight
+  targets) and lists by offset (batched GEMMs). The Stokes method lays its four
+  expansions out as four columns of each box (block-major), and its coupling
+  `Ψ̂ += o·Φ̂` (`o = s − t`, the pair's offset in the level's units) splits at the
+  group's parent `P`, `o = (s − P) − (t − P)`: `Ψ_s + (s − P)·Φ_s` in the gather,
+  `− (t − P)·Φ̂_t` when the group's products are stored; the lists add `o·Φ` to the
+  gathered `Ψ` with the offset of their batch. `DevicePlan(…; compress=false)` keeps
+  the class gather/GEMM/scatter of the kernel-independent plan (the 34 class
+  representatives, dense or low rank; the coupling in the scatter).
+- **Evaluation:** the Laplace potential at a work-item's four targets in one fold,
+  the coefficients of a term read once for the four. The Stokes velocity combines
+  the three terms of `Φ − G·x̂ + ∇̂Ψ̂` per harmonic before multiplying,
+  `L_i + a₄[i] − Σ_k x̂_k a_k[i]` (`a_k` the gradient coefficients of block `k`), three
+  sums in the place of fifteen; at four targets at once its twelve coefficients a
+  term spilled and it ran slower, so it goes target by target.
+
+The CPU-backend tests compare the device multipoles with the host's to `1e-13`
+and the locals, the matvec and every output to `1e-11`, through the class lists,
+the sibling groups (forced on) and the lists by offset alone.
+
+On CUDA (RTX A6000, Float32, `10⁶` points, 800 a leaf, the tree on the device;
+`p = 12`, `tol = 1e-6`), the matvec before and after this pass:
+
+| | Laplace uniform | Laplace clustered | Stokes uniform | Stokes clustered |
+|---|---|---|---|---|
+| class translations, S2M by order | 16.2 ms | 29.0 | 80 | 144 |
+| compressed translations | 12.8 | 25.2 | – | – |
+| and the S2M by node, the folds above | 9.6 | 18.6 | 38.6 | 80.3 |
+
+`docs/notes/method_comparison.md` sets them beside the cube method and the black
+box, in Float32 and in Float64.
+
+Earlier, on Metal (the class translations, the S2M by node and order):
 
 Measured on an M3 Max in Float32 (`bench/bench.jl … device=metal`, `10⁵` points,
 `ppl = 200`; the device matvec, and the evaluation at `10⁶` uniform targets):

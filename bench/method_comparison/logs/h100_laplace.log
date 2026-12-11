@@ -1,0 +1,80 @@
+Precompiling packages...
+   9393.5 ms  ✓ FlexibleFMM
+  1 dependency successfully precompiled in 10 seconds. 98 already precompiled.
+Precompiling packages...
+   4459.5 ms  ✓ FlexibleFMM → FlexibleFMMCUDAExt
+  1 dependency successfully precompiled in 5 seconds. 150 already precompiled.
+device NVIDIA H100 PCIe, Float64, kernel laplace, N 1000000, threads 8
+uniform   Harmonics12  ppl   800 |  5 levels | build    1.0 s | plan    8.1 ms | matvec    25.53 ms (  39.2 Mpts/s) | err 1.1e-06 | rank 169/169 groups true
+uniform   Harmonics12  ppl  1600 |  5 levels | build    NaN s | plan    8.0 ms | matvec    25.48 ms (  39.3 Mpts/s) | err 1.1e-06 | rank 169/169 groups true
+uniform   Harmonics12  ppl  3200 |  4 levels | build    NaN s | plan    7.0 ms | matvec   136.61 ms (   7.3 Mpts/s) | err 1.2e-06 | rank 169/169 groups true
+uniform   Harmonics16  ppl   800 |  5 levels | build    2.7 s | plan    9.0 ms | matvec    30.40 ms (  32.9 Mpts/s) | err 1.2e-07 | rank 289/289 groups true
+uniform   Harmonics16  ppl  1600 |  5 levels | build    NaN s | plan    9.1 ms | matvec    30.48 ms (  32.8 Mpts/s) | err 1.2e-07 | rank 289/289 groups true
+uniform   Harmonics16  ppl  3200 |  4 levels | build    NaN s | plan    7.6 ms | matvec   138.34 ms (   7.2 Mpts/s) | err 1.4e-07 | rank 289/289 groups true
+uniform   Harmonics20  ppl   800 |  5 levels | build    6.6 s | plan   10.3 ms | matvec    37.70 ms (  26.5 Mpts/s) | err 8.5e-09 | rank 441/441 groups true
+uniform   Harmonics20  ppl  1600 |  5 levels | build    NaN s | plan    9.8 ms | matvec    37.46 ms (  26.7 Mpts/s) | err 8.5e-09 | rank 441/441 groups true
+uniform   Harmonics20  ppl  3200 |  4 levels | build    NaN s | plan    8.4 ms | matvec   140.87 ms (   7.1 Mpts/s) | err 7.0e-09 | rank 441/441 groups true
+uniform   Harmonics24  ppl   800 |  5 levels | build   13.9 s | plan   11.8 ms | matvec    59.52 ms (  16.8 Mpts/s) | err 1.6e-09 | rank 625/625 groups true
+uniform   Harmonics24  ppl  1600 |  5 levels | build    NaN s | plan   11.1 ms | matvec    60.07 ms (  16.6 Mpts/s) | err 1.6e-09 | rank 625/625 groups true
+uniform   Harmonics24  ppl  3200 |  4 levels | build    NaN s | plan   10.2 ms | matvec   145.40 ms (   6.9 Mpts/s) | err 1.3e-09 | rank 625/625 groups true
+uniform   Cube6 d=0.1  ppl   800 |  5 levels | build    0.4 s | plan    8.7 ms | matvec    24.09 ms (  41.5 Mpts/s) | err 1.6e-06 | rank 152/152 groups true
+uniform   Cube6 d=0.1  ppl  1600 |  5 levels | build    NaN s | plan    8.6 ms | matvec    23.96 ms (  41.7 Mpts/s) | err 1.6e-06 | rank 152/152 groups true
+uniform   Cube6 d=0.1  ppl  3200 |  4 levels | build    NaN s | plan    7.3 ms | matvec   120.02 ms (   8.3 Mpts/s) | err 1.6e-06 | rank 152/152 groups true
+uniform   Cube8 d=0.1  ppl   800 |  5 levels | build    2.4 s | plan    9.7 ms | matvec    31.20 ms (  32.1 Mpts/s) | err 2.7e-08 | rank 281/296 groups true
+uniform   Cube8 d=0.1  ppl  1600 |  5 levels | build    NaN s | plan    9.0 ms | matvec    31.45 ms (  31.8 Mpts/s) | err 2.7e-08 | rank 281/296 groups true
+uniform   Cube8 d=0.1  ppl  3200 |  4 levels | build    NaN s | plan    8.2 ms | matvec   124.03 ms (   8.1 Mpts/s) | err 2.6e-08 | rank 281/296 groups true
+uniform   Cube10 d=0.1 ppl   800 |  5 levels | build    7.5 s | plan   10.8 ms | matvec    43.79 ms (  22.8 Mpts/s) | err 6.9e-10 | rank 439/488 groups true
+uniform   Cube10 d=0.1 ppl  1600 |  5 levels | build    NaN s | plan   10.4 ms | matvec    43.53 ms (  23.0 Mpts/s) | err 6.9e-10 | rank 439/488 groups true
+uniform   Cube10 d=0.1 ppl  3200 |  4 levels | build    NaN s | plan    9.2 ms | matvec   129.63 ms (   7.7 Mpts/s) | err 5.8e-10 | rank 439/488 groups true
+uniform   Cube12 d=0.1 ppl   800 |  5 levels | build   17.8 s | plan   12.4 ms | matvec    71.70 ms (  13.9 Mpts/s) | err 1.3e-11 | rank 623/728 groups true
+uniform   Cube12 d=0.1 ppl  1600 |  5 levels | build    NaN s | plan   12.2 ms | matvec    71.54 ms (  14.0 Mpts/s) | err 1.3e-11 | rank 623/728 groups true
+uniform   Cube12 d=0.1 ppl  3200 |  4 levels | build    NaN s | plan   11.3 ms | matvec   137.44 ms (   7.3 Mpts/s) | err 1.4e-11 | rank 623/728 groups true
+uniform   BB8          ppl   800 |  5 levels | build    1.6 s | plan    9.4 ms | matvec    21.32 ms (  46.9 Mpts/s) | err 2.6e-07 | rank 182/512 groups true
+uniform   BB8          ppl  1600 |  5 levels | build    NaN s | plan    8.9 ms | matvec    21.34 ms (  46.9 Mpts/s) | err 2.6e-07 | rank 182/512 groups true
+uniform   BB8          ppl  3200 |  4 levels | build    NaN s | plan    7.6 ms | matvec   114.94 ms (   8.7 Mpts/s) | err 2.4e-07 | rank 182/512 groups true
+uniform   BB10         ppl   800 |  5 levels | build   28.1 s | plan   10.6 ms | matvec    25.45 ms (  39.3 Mpts/s) | err 1.6e-08 | rank 275/1000 groups true
+uniform   BB10         ppl  1600 |  5 levels | build    NaN s | plan   10.2 ms | matvec    25.51 ms (  39.2 Mpts/s) | err 1.6e-08 | rank 275/1000 groups true
+uniform   BB10         ppl  3200 |  4 levels | build    NaN s | plan    8.5 ms | matvec   116.67 ms (   8.6 Mpts/s) | err 1.6e-08 | rank 275/1000 groups true
+uniform   BB12         ppl   800 |  5 levels | build  101.3 s | plan   14.7 ms | matvec    35.62 ms (  28.1 Mpts/s) | err 4.4e-10 | rank 409/1728 groups true
+uniform   BB12         ppl  1600 |  5 levels | build    NaN s | plan   11.8 ms | matvec    35.49 ms (  28.2 Mpts/s) | err 4.4e-10 | rank 409/1728 groups true
+uniform   BB12         ppl  3200 |  4 levels | build    NaN s | plan   10.2 ms | matvec   120.35 ms (   8.3 Mpts/s) | err 4.8e-10 | rank 409/1728 groups true
+uniform   BB14         ppl   800 |  5 levels | build  316.3 s | plan   17.6 ms | matvec    44.47 ms (  22.5 Mpts/s) | err 2.6e-11 | rank 511/2744 groups true
+uniform   BB14         ppl  1600 |  5 levels | build    NaN s | plan   15.8 ms | matvec    45.56 ms (  21.9 Mpts/s) | err 2.6e-11 | rank 511/2744 groups true
+uniform   BB14         ppl  3200 |  4 levels | build    NaN s | plan   13.1 ms | matvec   122.76 ms (   8.1 Mpts/s) | err 3.5e-11 | rank 511/2744 groups true
+clustered Harmonics12  ppl   800 |  9 levels | build    0.7 s | plan   25.8 ms | matvec    39.30 ms (  25.4 Mpts/s) | err 1.3e-06 | rank 169/169 groups true
+clustered Harmonics12  ppl  1600 |  9 levels | build    NaN s | plan   22.1 ms | matvec    56.72 ms (  17.6 Mpts/s) | err 1.2e-06 | rank 169/169 groups true
+clustered Harmonics12  ppl  3200 |  8 levels | build    NaN s | plan   18.5 ms | matvec   116.09 ms (   8.6 Mpts/s) | err 7.8e-07 | rank 169/169 groups true
+clustered Harmonics16  ppl   800 |  9 levels | build    2.3 s | plan   26.1 ms | matvec    50.12 ms (  20.0 Mpts/s) | err 1.8e-07 | rank 289/289 groups true
+clustered Harmonics16  ppl  1600 |  9 levels | build    NaN s | plan   23.3 ms | matvec    63.89 ms (  15.7 Mpts/s) | err 1.6e-07 | rank 289/289 groups true
+clustered Harmonics16  ppl  3200 |  8 levels | build    NaN s | plan   19.3 ms | matvec   119.09 ms (   8.4 Mpts/s) | err 1.6e-07 | rank 289/289 groups true
+clustered Harmonics20  ppl   800 |  9 levels | build    6.0 s | plan   29.0 ms | matvec    69.32 ms (  14.4 Mpts/s) | err 6.3e-09 | rank 441/441 groups true
+clustered Harmonics20  ppl  1600 |  9 levels | build    NaN s | plan   26.2 ms | matvec    78.46 ms (  12.7 Mpts/s) | err 5.9e-09 | rank 441/441 groups true
+clustered Harmonics20  ppl  3200 |  8 levels | build    NaN s | plan   20.8 ms | matvec   126.56 ms (   7.9 Mpts/s) | err 5.9e-09 | rank 441/441 groups true
+clustered Harmonics24  ppl   800 |  9 levels | build   12.7 s | plan   31.6 ms | matvec   111.42 ms (   9.0 Mpts/s) | err 5.2e-09 | rank 625/625 groups true
+clustered Harmonics24  ppl  1600 |  9 levels | build    NaN s | plan   28.2 ms | matvec   109.49 ms (   9.1 Mpts/s) | err 5.0e-09 | rank 625/625 groups true
+clustered Harmonics24  ppl  3200 |  8 levels | build    NaN s | plan   22.9 ms | matvec   136.61 ms (   7.3 Mpts/s) | err 5.0e-09 | rank 625/625 groups true
+clustered Cube6 d=0.1  ppl   800 |  9 levels | build    0.4 s | plan   24.7 ms | matvec    36.93 ms (  27.1 Mpts/s) | err 2.1e-06 | rank 152/152 groups true
+clustered Cube6 d=0.1  ppl  1600 |  9 levels | build    NaN s | plan   23.1 ms | matvec    51.46 ms (  19.4 Mpts/s) | err 2.1e-06 | rank 152/152 groups true
+clustered Cube6 d=0.1  ppl  3200 |  8 levels | build    NaN s | plan   19.0 ms | matvec   101.34 ms (   9.9 Mpts/s) | err 2.1e-06 | rank 152/152 groups true
+clustered Cube8 d=0.1  ppl   800 |  9 levels | build    2.3 s | plan   28.7 ms | matvec    54.86 ms (  18.2 Mpts/s) | err 3.1e-08 | rank 281/296 groups true
+clustered Cube8 d=0.1  ppl  1600 |  9 levels | build    NaN s | plan   25.2 ms | matvec    64.04 ms (  15.6 Mpts/s) | err 3.1e-08 | rank 281/296 groups true
+clustered Cube8 d=0.1  ppl  3200 |  8 levels | build    NaN s | plan   20.5 ms | matvec   108.54 ms (   9.2 Mpts/s) | err 1.8e-08 | rank 281/296 groups true
+clustered Cube10 d=0.1 ppl   800 |  9 levels | build    7.0 s | plan   32.3 ms | matvec    84.01 ms (  11.9 Mpts/s) | err 3.5e-10 | rank 439/488 groups true
+clustered Cube10 d=0.1 ppl  1600 |  9 levels | build    NaN s | plan   28.1 ms | matvec    85.22 ms (  11.7 Mpts/s) | err 3.5e-10 | rank 439/488 groups true
+clustered Cube10 d=0.1 ppl  3200 |  8 levels | build    NaN s | plan   22.5 ms | matvec   119.64 ms (   8.4 Mpts/s) | err 2.4e-10 | rank 439/488 groups true
+clustered Cube12 d=0.1 ppl   800 |  9 levels | build   17.3 s | plan   37.6 ms | matvec   134.03 ms (   7.5 Mpts/s) | err 5.9e-12 | rank 623/728 groups true
+clustered Cube12 d=0.1 ppl  1600 |  9 levels | build    NaN s | plan   35.9 ms | matvec   124.31 ms (   8.0 Mpts/s) | err 5.9e-12 | rank 623/728 groups true
+clustered Cube12 d=0.1 ppl  3200 |  8 levels | build    NaN s | plan   28.0 ms | matvec   135.77 ms (   7.4 Mpts/s) | err 4.7e-12 | rank 623/728 groups true
+clustered BB8          ppl   800 |  9 levels | build    1.6 s | plan   26.1 ms | matvec    34.67 ms (  28.8 Mpts/s) | err 3.0e-07 | rank 182/512 groups true
+clustered BB8          ppl  1600 |  9 levels | build    NaN s | plan   24.7 ms | matvec    48.62 ms (  20.6 Mpts/s) | err 3.0e-07 | rank 182/512 groups true
+clustered BB8          ppl  3200 |  8 levels | build    NaN s | plan   20.1 ms | matvec    98.17 ms (  10.2 Mpts/s) | err 2.4e-07 | rank 182/512 groups true
+clustered BB10         ppl   800 |  9 levels | build   23.6 s | plan   32.4 ms | matvec    48.26 ms (  20.7 Mpts/s) | err 7.4e-09 | rank 275/1000 groups true
+clustered BB10         ppl  1600 |  9 levels | build    NaN s | plan   29.4 ms | matvec    60.24 ms (  16.6 Mpts/s) | err 7.4e-09 | rank 275/1000 groups true
+clustered BB10         ppl  3200 |  8 levels | build    NaN s | plan   23.0 ms | matvec   103.95 ms (   9.6 Mpts/s) | err 7.9e-09 | rank 275/1000 groups true
+clustered BB12         ppl   800 |  9 levels | build  101.7 s | plan   40.3 ms | matvec    94.06 ms (  10.6 Mpts/s) | err 3.7e-10 | rank 409/1728 groups true
+clustered BB12         ppl  1600 |  9 levels | build    NaN s | plan   34.3 ms | matvec    92.73 ms (  10.8 Mpts/s) | err 3.7e-10 | rank 409/1728 groups true
+clustered BB12         ppl  3200 |  8 levels | build    NaN s | plan   26.7 ms | matvec   124.22 ms (   8.1 Mpts/s) | err 3.4e-10 | rank 409/1728 groups true
+clustered BB14         ppl   800 |  9 levels | build  331.7 s | plan   50.3 ms | matvec   149.51 ms (   6.7 Mpts/s) | err 1.4e-11 | rank 511/2744 groups true
+clustered BB14         ppl  1600 |  9 levels | build    NaN s | plan   46.7 ms | matvec   139.58 ms (   7.2 Mpts/s) | err 1.3e-11 | rank 511/2744 groups true
+clustered BB14         ppl  3200 |  8 levels | build    NaN s | plan   35.5 ms | matvec   149.78 ms (   6.7 Mpts/s) | err 1.2e-11 | rank 511/2744 groups true
+exit 0

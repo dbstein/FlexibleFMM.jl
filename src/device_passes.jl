@@ -23,18 +23,23 @@ through the same folds as the CPU, no pseudo-inverse stages) or of the black box
 (folded M2M and L2L, the pseudo-inverse factors, the class operators of the dense
 translations), the per-level node lists, the interaction lists by class built on
 the device from the tree's flat arrays (`device_lists.jl`), the signed
-permutations of the far offsets, and the work buffers. With `tol > 0`
-the class operators of the cube method are replaced by their low-rank factors
-(`class_factors`: singular values above `tol` times the largest), two GEMMs per
-chunk instead of one, `4·n·k` flops per pair instead of `2·n²`; `tol` should sit
-below the accuracy of the order used (`1e-8` for Laplace at `p = 8`, `1e-6` for
-Stokes). `verbose` prints the build's stages (evaluator, operators, pair lists, buffers
-and uploads). `chunk` is the most pairs of one class a translation GEMM takes (4096; the
-CUDA extension's 16384, `_m2l_chunk`). With `block_m2l` (the default) the translations
-between parents whose children all have points go by parent pairs where the method
-allows (`BlockM2L`: a homogeneous covariant cube method, the levels merged), and the
-black box's compressed ones by sibling groups where most of a group's pairs are of use
-(`block_m2l=false`: by offset only).
+permutations of the far offsets, and the work buffers.
+
+With `compress` (the default) the 3D cube method and the Laplace harmonic method
+translate as the black box does (`BBCompressedM2L`): their operators compressed on
+bases shared by all far offsets, singular values above `tol` times the largest (by
+default, the cube's a hundredth of its worst translation error at its order, and no
+finer than the device's precision; the harmonic expansions keep every dimension),
+then the sibling groups and the lists by offset. `compress=false` translates by
+class: with `tol > 0` the class operators of the cube method are replaced by their
+low-rank factors (`class_factors`), two GEMMs per chunk instead of one. `verbose`
+prints the build's stages (evaluator, operators, pair lists, buffers and uploads).
+`chunk` is the most pairs of one class a translation GEMM takes (4096; the CUDA
+extension's 16384, `_m2l_chunk`). With `block_m2l` (the default) the compressed
+translations go by sibling groups where most of a group's pairs are of use, and
+those by class between parents whose children all have points by parent pairs
+where the method allows (`BlockM2L`: a homogeneous covariant cube method, the levels
+merged); `block_m2l=false`: by offset or by class only.
 """
 struct DevicePlan{D,E,M,V,VI,MI,MB,VO,BL}
     dev::E
@@ -50,9 +55,8 @@ struct DevicePlan{D,E,M,V,VI,MI,MB,VO,BL}
     group_parent::Vector{VI}      # per level: parent of each sibling group (global)
     M2M::Vector{M}; m2m_scale::Vector{Float64}
     L2L::Vector{M}; l2l_scale::Vector{Float64}
-    Uh_up::Vector{M}; invS_up::Vector{V}; V_up::Vector{M}
-    Uh_dn::Vector{M}; invS_dn::Vector{V}; V_dn::Vector{M}
-    pinv_scale::Vector{Float64}
+    Uh_up::Vector{M}; V_up::Vector{M}                        # per level the pseudo-inverses V·(s·S⁻¹·Uᴴ): s·S⁻¹·Uᴴ and V,
+    Uh_dn::Vector{M}; V_dn::Vector{M}                        # s the level's scale (`_pinv_left`)
     M2Lc::Vector{Vector{M}}                                  # class operators per level (dense, or A of A·Bt)
     merged::Bool                                             # one list for all levels (in the slot of level 3), which share their operators
     m2l_scale::V; level_log::V                               # per level, on the device: the scale of a translation and of its log term
@@ -110,11 +114,12 @@ _m2l_chunk(to) = 4096
 const _BLOCK_FILL = 32
 
 function DevicePlan(f::FMM{D,T}, to=identity; tol::Real=0, fast::Bool=false, eltype::Type=operator_eltype(f.method),
-                    verbose::Bool=false, chunk::Integer=_m2l_chunk(to), merge_levels::Bool=true, block_m2l::Bool=true) where {D,T}
+                    verbose::Bool=false, chunk::Integer=_m2l_chunk(to), merge_levels::Bool=true, block_m2l::Bool=true,
+                    compress::Bool=true) where {D,T}
     dt = DeviceTree(f.tree, to)
     return _device_plan(dt, f.method, f.ops, [to(Int32.(f.s2m_nodes[l])) for l in 1:nlevels(dt)],
                         [to(Int32.(f.leaf_nodes[l])) for l in 1:nlevels(dt)], to; cache=f.cache, tol=tol, fast=fast, eltype=eltype,
-                        verbose=verbose, chunk=chunk, merge_levels=merge_levels, block_m2l=block_m2l)
+                        verbose=verbose, chunk=chunk, merge_levels=merge_levels, block_m2l=block_m2l, compress=compress)
 end
 
 """
@@ -135,7 +140,7 @@ DevicePlan(m::AbstractMethod, xs::AbstractVector{<:SVector}; kwargs...) = Device
 function DevicePlan(m::AbstractMethod, groups::Tuple{Vararg{AbstractVector{SVector{D,T}}}}; ppl::Integer=50, bbox,
                     cache::OperatorCache=OperatorCache(m), max_levels::Integer=30, tol::Real=0, fast::Bool=false,
                     eltype::Type=operator_eltype(m), verbose::Bool=false, chunk::Union{Nothing,Integer}=nothing,
-                    block_m2l::Bool=true) where {D,T}
+                    block_m2l::Bool=true, compress::Bool=true) where {D,T}
     cache.method === m || throw(ArgumentError("the cache was built for a different method"))
     D == dimension(m) || throw(ArgumentError("$(D)-dimensional points with a $(dimension(m))-dimensional method"))
     isempty(groups) && throw(ArgumentError("no groups"))
@@ -154,7 +159,7 @@ function DevicePlan(m::AbstractMethod, groups::Tuple{Vararg{AbstractVector{SVect
     end
     verbose && println("DevicePlan: tree ", round(t_tree, digits=3), " s (", L, " levels, ", nnodes(dt), " nodes)")
     return _device_plan(dt, m, ops, s2m_nodes, leaf_nodes, to; cache=cache, tol=tol, fast=fast, eltype=eltype, verbose=verbose,
-                        chunk=chunk === nothing ? _m2l_chunk(to) : chunk, block_m2l=block_m2l)
+                        chunk=chunk === nothing ? _m2l_chunk(to) : chunk, block_m2l=block_m2l, compress=compress)
 end
 
 # Device copies of the operators live in the operator cache (`cache.device`) and are
@@ -180,7 +185,7 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
                       cache::Union{Nothing,OperatorCache}=nothing, tol::Real=0, fast::Bool=false,
                       eltype::Type=operator_eltype(m), verbose::Bool=false, chunk::Integer=4096,
                       merge_levels::Bool=true, real::Type=floattype(m.kernel), class_lists::Bool=true,
-                      block_m2l::Bool=true) where {D,T}
+                      block_m2l::Bool=true, compress::Bool=true) where {D,T}
     t_start = time()
     m isa AbstractKernelIndependent || m isa HarmonicMethod || m isa BlackBox ||
         throw(ArgumentError("the device passes are written for the kernel-independent, harmonic and black-box methods"))
@@ -222,7 +227,21 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     ranks = Int[]
     rankl = [Int[] for _ in 1:L]                # per level: the low-rank class ranks (empty: dense)
     wl(l) = Float64(ops[l].width)        # the key of a level's operators in the cache
-    if m isa CubeKernelIndependent && covariant(K)
+    # the compressed translations on shared bases, the sibling groups and the lists by offset
+    # (`BBCompressedM2L`): the black box's, and with `compress` the cube's and the Laplace harmonic
+    # method's (3D); none for a caller with its own lists (the box code)
+    bbc = class_lists && (m isa BlackBox ? _bb_compressed(m) : compress && _device_compresses(m, Val(D)))
+    if bbc && !(m isa BlackBox)
+        # no class operators on the device; the permutation tables of the class path stay trivial
+        offs = far_offsets(Val(D))
+        nfo = length(offs)
+        sc = SymmetryClasses{D}(offs, collect(1:nfo), [collect(1:Ns) for _ in 1:nfo], [ones(Int8, Ns) for _ in 1:nfo])
+        for l in 1:L
+            M2Lc[l] = typeof(to(zeros(TO, 1, 1)))[]
+            m2l_scale[l] = m isa HarmonicMethod ? Float64(ops[l].m2l_scale) :
+                           perlevel && l >= 3 ? 1.0 : a === nothing ? 1.0 : (ops[l].width / ops[l3].width)^a
+        end
+    elseif m isa CubeKernelIndependent && covariant(K)
         # the class operators (or their low-rank factors) at the width of level l, on the device
         classes(l) = _device_memo(cache, (:cube_classes, wl(l), Float64(tol), to, TO, loglaw)) do
             e = ops[l].extra
@@ -344,9 +363,8 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     chunk = Int(chunk)
     VI = typeof(to(Int32[]))
     m2l_d = to(R.(m2l_scale))
-    blocks = class_lists && block_m2l && merged && _block_m2l_applies(m, L, merge_levels) &&
+    blocks = class_lists && block_m2l && merged && !bbc && _block_m2l_applies(m, L, merge_levels) &&
              _block_m2l_bytes(m, Val(D), TO) <= 1 << 29
-    bbc = m isa BlackBox && _bb_compressed(m)        # the black box's compressed translations (`BBCompressedM2L`)
     t_lists = @elapsed begin
         far_index_d = to(Int32.(far_index_table(Val(D))))
         class_d = to(Int32.(sc.class))
@@ -356,8 +374,13 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
             bflag = similar(dt.ghost, UInt8, 2, nnodes(dt))
             _block_flags!(get_backend(bflag), 256)(bflag, dt.child_first, dt.ghost, dt.has_source, Val(D); ndrange=nnodes(dt))
         end
-        bm = blocks ? BlockM2L(dt, bflag, bfill, m, ops, m2l_d, to, TO, max(1, chunk >> D); cache=cache) :
-             bbc ? _bb_compressed_m2l(dt, m, ops, merged, to, TO, cache; groups=block_m2l) : nothing
+        if bbc
+            ckeys, cset = m isa BlackBox ? _bb_level_compressions(ops, L, merged) :
+                          _device_compressions(m, ops, L, perlevel, _device_cut(m, tol, R), cache)
+            bm = _bb_compressed_m2l(dt, ckeys, cset, merged, to, TO, cache; groups=block_m2l, nb=nb)
+        else
+            bm = blocks ? BlockM2L(dt, bflag, bfill, m, ops, m2l_d, to, TO, max(1, chunk >> D); cache=cache) : nothing
+        end
         lists = Vector{DeviceLevelLists{VI}}(undef, L); elists = similar(lists)
         chunks = Vector{Vector{ClassChunk}}(undef, L); echunks = similar(chunks)
         for l in 1:L
@@ -397,7 +420,7 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     end
     # the pseudo-inverse factors (placeholders for the harmonic methods)
     pm(get) = pinv ? [_device_copy(cache, get(ops[l].extra), to, TO) for l in 1:L] : [mk(1, 1) for l in 1:L]
-    pv(get) = pinv ? [_device_copy(cache, get(ops[l].extra), to, R) for l in 1:L] : [to(zeros(R, 1)) for l in 1:L]
+    pl(get) = pinv ? [_pinv_left(cache, get(ops[l].extra), ops[l].extra.pinv_scale, to, TO) for l in 1:L] : [mk(1, 1) for l in 1:L]
     rup(l) = pinv ? rank(ops[l].extra.P_up) : 1
     rdn(l) = pinv ? rank(ops[l].extra.P_down) : 1
     nq(l) = length(leaf_nodes[l])
@@ -408,9 +431,7 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
         s2m_nodes, leaf_nodes, dt.group_parent,
         [mops[l][1] for l in 1:L], [Float64(ops[l].m2m_scale) for l in 1:L],
         [mops[l][2] for l in 1:L], [Float64(ops[l].l2l_scale) for l in 1:L],
-        pm(e -> e.P_up.Uh), pv(e -> e.P_up.invS), pm(e -> e.P_up.V),
-        pm(e -> e.P_down.Uh), pv(e -> e.P_down.invS), pm(e -> e.P_down.V),
-        pinv ? [Float64(ops[l].extra.pinv_scale) for l in 1:L] : ones(L),
+        pl(e -> e.P_up), pm(e -> e.P_up.V), pl(e -> e.P_down), pm(e -> e.P_down.V),
         M2Lc, merged, m2l_d, to(R.(level_log)), mk(1, loglaw ? nnodes(dt) : 1), M2Lb,
         Dict(key => mk(max(1, r), nb * key[2]) for (key, r) in zranks),
         to(idx), to(inv), to(sgn), to(sgn_t), nb, offs, pinv, lists, chunks, elists, echunks, bm, chunk,
@@ -432,9 +453,60 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     return plan
 end
 
-# multipoles of the childless nodes of the harmonic methods: one work-item per node
-# and order m, the order's chain of harmonics.jl on the node's sources (the chains
-# of different orders are independent and write disjoint entries)
+# multipoles of the childless nodes of the harmonic methods: one workgroup per node, its
+# work-items (m, k) the orders m and S slices k of the node's sources. Each accumulates the
+# entries of order m over its slice, the order's chain of harmonics.jl, into its own column
+# k of local memory (the orders write disjoint entries), and the workgroup sums the S columns
+# into the node's. On the bench's trees of 10⁶ points (Laplace, p = 12, Float32) this took
+# the step from 3.9 and 7.2 ms (uniform, clustered) to <<TBD>> on an RTX A6000.
+@kernel function _s2m_harmonic_local_kernel!(M, @Const(nodes), @Const(centers), @Const(level), far, @Const(gplo), @Const(gphi),
+                                             sources, τ, ::Val{nb}, ::Val{P}, ::Val{S}, ::Val{R}) where {nb,P,S,R}
+    q = @index(Group, Linear)
+    t = @index(Local, Linear)
+    loc = @localmem eltype(M) (R * S,)
+    @inbounds begin
+        WG = @groupsize()[1]
+        NB = nb * (P + 1)^2
+        for e in t:WG:R*S
+            loc[e] = zero(eltype(M))
+        end
+        @synchronize()
+        if t <= (P + 1) * S
+            t0 = (t - 1) % Int32
+            m = Int(t0 ÷ Int32(S))
+            k = Int(t0 % Int32(S)) + 1
+            node = Int(nodes[q])
+            c = centers[node]
+            s = far.scales[Int(level[node])]
+            _s2m_harmonic_groups!(_LocalColumn(loc, (k - 1) * R), sources, τ, gplo, gphi, node, c, s, P, far.tb, m, Val(nb), 1, k, S)
+        end
+        @synchronize()
+        for e in t:WG:NB
+            acc = zero(eltype(M))
+            for k in 0:S-1
+                acc += loc[k*R+e]
+            end
+            M[e, q] = acc
+        end
+    end
+end
+# a column of a local array: R entries from offset off
+struct _LocalColumn{A}
+    a::A
+    off::Int
+end
+Base.@propagate_inbounds Base.getindex(c::_LocalColumn, i::Int) = c.a[c.off+i]
+Base.@propagate_inbounds Base.setindex!(c::_LocalColumn, v, i::Int) = (c.a[c.off+i] = v; c)
+# slices S and workgroup size of the local S2M kernel: ~128 work-items, the S columns (rows R,
+# odd so that the slices of one order fall in different banks) in 32 KiB of local memory
+function _s2m_harmonic_shape(p::Int, nb::Int, ::Type{T}) where {T}
+    R = (nb * (p + 1)^2) | 1
+    S = max(1, min(128 ÷ (p + 1), (32 * 1024) ÷ (R * sizeof(T))))
+    return S, 32 * cld((p + 1) * S, 32), R
+end
+
+# multipoles of the childless nodes of the harmonic methods where the backend has no local
+# memory: one work-item per node and order m
 @kernel function _s2m_harmonic_kernel!(M, @Const(nodes), @Const(centers), @Const(level), far, @Const(gplo), @Const(gphi),
                                        sources, τ, ::Val{nb}) where {nb}
     g = @index(Global, Linear)
@@ -450,20 +522,22 @@ end
         for a in 1:nb
             _zero_order!(_block(col, N, a), p, m)
         end
-        _s2m_harmonic_groups!(col, sources, τ, gplo, gphi, node, c, s, p, far.tb, m, Val(nb), 1)
+        _s2m_harmonic_groups!(col, sources, τ, gplo, gphi, node, c, s, p, far.tb, m, Val(nb), 1, 1, 1)
     end
 end
-@inline function _s2m_harmonic_groups!(col, sources::Tuple, τ::Tuple, gplo, gphi, node, c, s, p, tb, m, ::Val{nb}, g::Int) where {nb}
+# the sources k, k + S, k + 2S, … of the node, group by group
+@inline function _s2m_harmonic_groups!(col, sources::Tuple, τ::Tuple, gplo, gphi, node, c, s, p, tb, m, ::Val{nb}, g::Int,
+                                       k::Int, S::Int) where {nb}
     τg = first(τ)
     if τg !== nothing
         xs = first(sources)
-        @inbounds for j in Int(gplo[g, node]):Int(gphi[g, node])
+        @inbounds for j in Int(gplo[g, node])+k-1:S:Int(gphi[g, node])
             _device_accumulate!(col, (xs[j] - c) * s, p, tb, τg[j], s, m, Val(nb))
         end
     end
-    return _s2m_harmonic_groups!(col, Base.tail(sources), Base.tail(τ), gplo, gphi, node, c, s, p, tb, m, Val(nb), g + 1)
+    return _s2m_harmonic_groups!(col, Base.tail(sources), Base.tail(τ), gplo, gphi, node, c, s, p, tb, m, Val(nb), g + 1, k, S)
 end
-@inline _s2m_harmonic_groups!(col, ::Tuple{}, ::Tuple{}, gplo, gphi, node, c, s, p, tb, m, ::Val{nb}, g::Int) where {nb} = col
+@inline _s2m_harmonic_groups!(col, ::Tuple{}, ::Tuple{}, gplo, gphi, node, c, s, p, tb, m, ::Val{nb}, g::Int, k::Int, S::Int) where {nb} = col
 @inline _device_accumulate!(col, ŷ, p, tb, τ, s, m, ::Val{1}) = _accumulate_order!(col, ŷ, p, tb, _scaled_density(τ, s), m)
 @inline _device_accumulate!(col, ŷ, p, tb, τ, s, m, ::Val{4}) = _stokes_accumulate_order!(col, (p + 1)^2, ŷ, p, tb, τ, s, m)
 
@@ -761,14 +835,18 @@ function _zero_gemm_outputs!(plan::DevicePlan)
     return plan
 end
 
-function _pinv_apply!(out, Uh, invS, V, X, tmp, α)
+# out = V·(s·S⁻¹·Uᴴ)·X: two GEMMs, the scales folded into the left factor at the plan
+# (`_pinv_left`; they were a broadcast each, 0.6 ms of a cube matvec on clustered points)
+function _pinv_apply!(out, Uh, V, X, tmp)
     _gemm_reads_output(out) && (fill!(tmp, zero(eltype(tmp))); fill!(out, zero(eltype(out))))
     _gemm!(tmp, Uh, X)
-    tmp .= invS .* tmp
     _gemm!(out, V, tmp)
-    α == 1 || (out .*= eltype(out)(α))
     return out
 end
+# s·S⁻¹·Uᴴ of a pseudo-inverse P on the device, formed in its own precision (the rows of Uᴴ
+# scaled: a product of it rounds as Uᴴ's would, scaled after), one copy per scale
+_pinv_left(c, P, s, to, ::Type{T}) where {T} =
+    _device_memo(() -> to(Matrix{T}((s .* P.invS) .* P.Uh)), c, (:pinv_left, objectid(P), Float64(s), to, T))
 
 """
     device_build_expansions!(plan::DevicePlan, ds; sorted=false)
@@ -807,9 +885,14 @@ function _device_s2m!(plan::DevicePlan{D}, ds, l::Int, backend) where {D}
             _s2m_kernel!(backend, 256)(pM, plan.s2m_nodes[l], dev.centers, ysoa, l, dev.gplo, dev.gphi,
                                        ds.sources, ds.τ, K, Val(D), Val(nc); ndrange=nq * size(ysoa, 1))
         end
-        _pinv_apply!(plan.Mup[l], plan.Uh_up[l], plan.invS_up[l], plan.V_up[l], pM, plan.tup[l], plan.pinv_scale[l])
+        _pinv_apply!(plan.Mup[l], plan.Uh_up[l], plan.V_up[l], pM, plan.tup[l])
     elseif dev.far isa DeviceChebyshev
         _device_s2m_cheb!(plan, ds, l, backend)
+    elseif _local_tiles(backend)
+        p = dev.far.p
+        S, WG, R = _s2m_harmonic_shape(p, plan.nb, eltype(plan.Mup[l]))
+        _s2m_harmonic_local_kernel!(backend, WG)(plan.Mup[l], plan.s2m_nodes[l], dev.centers, dev.level, dev.far, dev.gplo,
+                                                 dev.gphi, ds.sources, ds.τ, Val(plan.nb), Val(p), Val(S), Val(R); ndrange=nq * WG)
     else
         _s2m_harmonic_kernel!(backend, 256)(plan.Mup[l], plan.s2m_nodes[l], dev.centers, dev.level, dev.far, dev.gplo, dev.gphi,
                                             ds.sources, ds.τ, Val(plan.nb); ndrange=nq * (dev.far.p + 1))
@@ -822,7 +905,7 @@ function _device_leaf_locals!(plan::DevicePlan, l::Int, backend)
     nq = length(plan.leaf_nodes[l])
     Lc = plan.locals
     if plan.pinv
-        _pinv_apply!(plan.Ldn[l], plan.Uh_dn[l], plan.invS_dn[l], plan.V_dn[l], plan.pLq[l], plan.tdn[l], plan.pinv_scale[l])
+        _pinv_apply!(plan.Ldn[l], plan.Uh_dn[l], plan.V_dn[l], plan.pLq[l], plan.tdn[l])
         tl, gs, nr = _column_tiles(plan.nloc, nq, _tile_per(backend))
         _scatter_cols!(backend, gs)(Lc, plan.Ldn[l], plan.leaf_nodes[l], one(eltype(Lc)), tl; ndrange=nr)
     else                                # the locals are the partial locals
@@ -994,8 +1077,8 @@ function device_matvec!(outs::Tuple, plan::DevicePlan, ds; outputs::Tuple=ntuple
     _device_build_expansions!(plan, ds, empty_leaves)
     dsl = (locals=plan.locals, sources=ds.sources, τ=ds.τ)
     leaves = _eval_leaves(plan)
-    !empty_leaves && any(!isempty, plan.echunks) && _mark_empty!(get_backend(plan.locals), 256)(plan.locals, leaves, plan.dev.gplo, plan.dev.gphi;
-                                                                             ndrange=length(leaves))
+    !empty_leaves && _skips_empty(plan) && _mark_empty!(get_backend(plan.locals), 256)(plan.locals, leaves, plan.dev.gplo, plan.dev.gphi;
+                                                                     ndrange=length(leaves))
     for g in 1:G
         outs[g] === nothing || _evaluate_leaves!(outs[g], plan.dev, _eval_items(plan, g), dsl, g; output=outputs[g])
     end
@@ -1015,6 +1098,10 @@ end
         empty && (locals[1, i] = eltype(locals)(NaN))
     end
 end
+# whether a plan has translations to targets without points, which a matvec skips: in its class
+# lists, or in a method's own (the compressed ones' `elists`)
+_skips_empty(plan::DevicePlan) = any(!isempty, plan.echunks) || _skips_empty(plan.blocks)
+_skips_empty(::Any) = false
 # the plan's real leaves of all levels, for the evaluation by leaves (kept with the plan's buffers)
 _eval_leaves(plan::DevicePlan) = get!(() -> reduce(vcat, plan.leaf_nodes), plan.scratch, :eval_leaves)
 # The work items of the self evaluation of group g (kept with the plan's buffers): the passes of

@@ -1,0 +1,17 @@
+Precompiling packages...
+   8550.3 ms  ✓ FlexibleFMM
+  1 dependency successfully precompiled in 9 seconds. 98 already precompiled.
+Precompiling packages...
+   4468.7 ms  ✓ FlexibleFMM → FlexibleFMMCUDAExt
+  1 dependency successfully precompiled in 5 seconds. 150 already precompiled.
+device NVIDIA H100 PCIe, Float64, kernel laplace, N 1000000, threads 8
+uniform   Cube12 d=0.1 ppl   800 |  5 levels | build   17.0 s | plan   12.8 ms | matvec    72.11 ms (  13.9 Mpts/s) | err 1.3e-11 | rank 623/728 groups true
+Precompiling packages...
+   8479.2 ms  ✓ FlexibleFMM
+  1 dependency successfully precompiled in 9 seconds. 98 already precompiled.
+Precompiling packages...
+   4556.4 ms  ✓ FlexibleFMM → FlexibleFMMCUDAExt
+  1 dependency successfully precompiled in 5 seconds. 150 already precompiled.
+device NVIDIA H100 PCIe, Float64, kernel stokes, N 1000000, threads 8
+uniform   Cube8 d=0.1  ppl   800 |  5 levels | build   27.9 s | plan   16.1 ms | matvec    98.31 ms (  10.2 Mpts/s) | err 3.6e-07 | rank 871/889 groups true
+exit 0

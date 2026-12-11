@@ -342,8 +342,30 @@ Velocity `½[Φ − x̂·∇̂Φ + ∇̂Ψ̂]`, pressure `−∇·Φ` or velocit
 end
 # the bodies, shared with the device kernels
 @inline function _stokes_output(L, N::Int, x̂::SVector{3}, s, p::Int, tb::HarmonicTables, ::Potential)
-    Φ, G, gΨ = _stokes_fold1(L, N, x̂, p, tb)
-    return (Φ - G * x̂ + gΨ) / 2
+    return _stokes_fold_velocity(L, N, x̂, p, tb) / 2
+end
+# Φ − G·x̂ + ∇̂Ψ̂ at x̂ (twice the velocity): the three terms of each component share the
+# harmonic of the fold, so their coefficients are combined first, L_i + a₄[i] − Σ_k x̂_k a_k[i]
+# (a_k the gradient coefficients of block k, G[i,k] = ∂̂_iΦ_k), three sums in the place of
+# _stokes_fold1's fifteen: the device's leaf evaluation of the bench's 10⁶ points (p = 12,
+# Float32) 27 → 18 and 45 → 28 ms on an RTX A6000, uniform and clustered. (The same fold at a
+# work-item's four targets at once, or without the branch at n = p, where the gradient
+# coefficients vanish, took 21–25 and 34–39 ms.)
+@inline function _stokes_fold_velocity(L, N::Int, x̂::SVector{3}, p::Int, tb::HarmonicTables)
+    S = promote_type(eltype(L), typeof(x̂[1]))
+    return _fold_regular(zero(SVector{3,S}), x̂, p, tb) do acc, n, mm, vr, vi
+        v = complex(vr, vi)
+        wt = mm == 0 ? 1 : 2
+        c1 = _cget(L, 0, p, n, mm); c2 = _cget(L, N, p, n, mm); c3 = _cget(L, 2N, p, n, mm)
+        if n < p
+            a1 = _dcoef(L, 0, p, tb, n, mm); a2 = _dcoef(L, N, p, tb, n, mm); a3 = _dcoef(L, 2N, p, tb, n, mm)
+            a4 = _dcoef(L, 3N, p, tb, n, mm)
+            c1 += a4[1] - (x̂[1] * a1[1] + x̂[2] * a2[1] + x̂[3] * a3[1])
+            c2 += a4[2] - (x̂[1] * a1[2] + x̂[2] * a2[2] + x̂[3] * a3[2])
+            c3 += a4[3] - (x̂[1] * a1[3] + x̂[2] * a2[3] + x̂[3] * a3[3])
+        end
+        acc + wt * SVector(_re(c1, v), _re(c2, v), _re(c3, v))
+    end
 end
 @inline function _stokes_output(L, N::Int, x̂::SVector{3}, s, p::Int, tb::HarmonicTables, ::Pressure)
     _, G, _ = _stokes_fold1(L, N, x̂, p, tb)
@@ -371,25 +393,18 @@ function multipole_field(m::StokesHarmonics, ops::LevelOperators, M::AbstractVec
     return (Φ(xrel) - transpose(J) * xrel + g / s) / 2
 end
 
-# the four blocks of one source, order m only (the device S2M kernel)
+# the four blocks of one source, order m only (the device S2M kernel), each chain once for the four
 @inline function _stokes_accumulate_order!(col, N::Int, ŷ::SVector{3}, p::Int, tb::HarmonicTables, f::SVector{3}, s, m::Int)
-    for k in 1:3
-        _accumulate_order!(_block(col, N, k), ŷ, p, tb, f[k], m)
-    end
-    _accumulate_order!(_block(col, N, 4), ŷ, p, tb, sum(ŷ .* f), m)
-    return col
+    return _accumulate_order!(col, (0, N, 2N, 3N), ŷ, p, tb, (f[1], f[2], f[3], sum(ŷ .* f)), m)
 end
 @inline function _stokes_accumulate_order!(col, N::Int, ŷ::SVector{3}, p::Int, tb::HarmonicTables, τ::Stresslet{3}, s, m::Int)
     f, ν = τ.f, τ.ν
-    for k in 1:3
-        _accumulate_order!(_block(col, N, k), ŷ, p, tb, Dipole(-(f[k] * ν + ν[k] * f) * s), m)
-    end
-    _accumulate_order!(_block(col, N, 4), ŷ, p, tb, Dipole(-(sum(ν .* ŷ) * f + sum(f .* ŷ) * ν) * s), m)
-    return col
+    ds = (-(f[1] * ν + ν[1] * f) * s, -(f[2] * ν + ν[2] * f) * s, -(f[3] * ν + ν[3] * f) * s,
+          -(sum(ν .* ŷ) * f + sum(f .* ŷ) * ν) * s)
+    return _accumulate_order!(col, (0, N, 2N, 3N), ŷ, p, tb, ds, m)
 end
 @inline function _stokes_accumulate_order!(col, N::Int, ŷ::SVector{3}, p::Int, tb::HarmonicTables, τ::Doublet{3}, s, m::Int)
-    _accumulate_order!(_block(col, N, 4), ŷ, p, tb, Dipole(τ.g * (s * s)), m)
-    return col
+    return _accumulate_order!(col, (3N,), ŷ, p, tb, (τ.g * (s * s),), m)
 end
 @inline function _stokes_accumulate_order!(col, N::Int, ŷ::SVector{3}, p::Int, tb::HarmonicTables, τ::Tuple, s, m::Int)
     _stokes_accumulate_order!(col, N, ŷ, p, tb, first(τ), s, m)

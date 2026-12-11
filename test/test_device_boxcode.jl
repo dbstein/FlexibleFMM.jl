@@ -159,6 +159,10 @@ end
     @test all(c[4] <= 27 for ch in dch.coarse_chunks for c in ch)
     @test all(sum(c[2] for c in ch) == size(t, 2) for (ch, t) in zip(dch.coarse_chunks, dch.coarse_tgt))
     @test mrd(volume_potential!(u, dch, g), v0) < 1e-13
+    # the particle FMM's compressed translations in place of the parent pairs (their cutoff at 2e-8 or below)
+    dco = DeviceBoxCode(bc; compress=true)
+    @test dco.blocks === nothing && dbc.blocks !== nothing
+    @test mrd(volume_potential!(u, dco, g), v0) < 1e-6
     X = box_nodes(bc)
     volume_potential!(u, dbc, bc.density)
     @test maximum(abs(u[k] - box3_u(X[k]...)) for k in eachindex(u)) < 1e-3 * bc.scale

@@ -144,9 +144,14 @@ end
 const _BB_GROUP_FILL = Ref(0.4)
 # the entries of the groups' gather and of the lists' gather and products (a batch's), at most (settings for the tests)
 const _BB_GROUP_ENTRIES = Ref(1 << 25)
-# the groups' operators, at most: 2 GiB (512 MiB left the Stokeslet at p = 8 without groups, 1.5–1.8
-# times slower on a million points; no other case changed by more than 10%)
-const _BB_GROUP_BYTES = Ref(1 << 31)
+# the groups' operators, at most (0: an eighth of the device's memory where the backend reports it,
+# `_device_memory`, and at least 2 GiB). 512 MiB left the Stokeslet at p = 8 without groups, 1.5–1.8
+# times slower on a million points; no other case changed by more than 10%. The operators grow with
+# the ranks squared, those of Float64 at high orders past 2 GiB (the cube's Stokeslet at p = 10 is
+# 8 GB): without groups all pairs go through the lists by offset, three times slower.
+const _BB_GROUP_BYTES = Ref(0)
+_device_memory(backend) = 0
+_bb_group_budget(backend) = _BB_GROUP_BYTES[] > 0 ? _BB_GROUP_BYTES[] : max(1 << 31, _device_memory(backend) ÷ 8)
 const _BB_LIST_ENTRIES = Ref(1 << 25)
 
 # the pairs of a level (merged: of all levels) by offset, those of targets with points or of those without
@@ -166,6 +171,7 @@ end
 
 struct BBCompressedM2L{M,M3,V,VI}
     merged::Bool
+    nb::Int                              # scalar expansions per box (4: the Stokes harmonic method's), each its own columns
     cf::VI                               # the tree's first children
     set::Vector{Int}                     # per level: its compression (0: levels 1 and 2)
     Vt::Vector{M}; U::Vector{M}          # per compression, padded to the plan's ranks rv and ru
@@ -176,9 +182,9 @@ struct BBCompressedM2L{M,M3,V,VI}
     groups::Vector{VI}                   # per level (merged: level 3's): the parents whose children go as a group
     lists::Vector{Union{Nothing,BBList{VI}}}    # per level (merged: level 3's): the other pairs, of targets
     elists::Vector{Union{Nothing,BBList{VI}}}   # with points and without
-    Mt::M; Lt::M                         # rv × nodes, ru × nodes: the compressed multipoles and sums
-    Bg::M; Yg::M; gcap::Int              # the groups' gather and products, `gcap` groups a GEMM
-    G::V; Y::V                           # the lists' gather and products (rv, ru × lb × offsets)
+    Mt::M; Lt::M                         # rv × nb·nodes, ru × nb·nodes: the compressed multipoles and sums, block-major
+    Bg::M; Yg::M; gcap::Int              # the groups' gather and products (nb columns a group), `gcap` groups a GEMM
+    G::V; Y::V                           # the lists' gather and products (rv, ru × nb·lb × offsets)
 end
 _zero_gemm_outputs!(b::BBCompressedM2L) = (foreach(A -> fill!(A, zero(eltype(A))), (b.Mt, b.Lt, b.Yg, b.Y)); b)
 
@@ -196,6 +202,67 @@ function _bb_level_compressions(ops::Vector, L::Int, merged::Bool)
     isempty(keys) && push!(keys, ops[l3].extra.comp)
     return keys, set
 end
+# The cube and harmonic methods' translations as the black box's: their dense operators (by class with the
+# classes' permutations, else one per offset) compressed on shared bases at `cut`, per width (the levels of
+# a homogeneous kernel share level 3's). Where a basis keeps every dimension (the harmonic expansions, which
+# do not compress), the identity and the dense operators. Not the Stokes harmonic method: its translations
+# couple its four expansions through the offset.
+_device_compresses(m, ::Val) = false
+_device_compresses(m::BlackBox, ::Val) = _bb_compressed(m)
+_device_compresses(m::CubeKernelIndependent, ::Val{3}) = true
+_device_compresses(m::SphericalHarmonics{<:Laplace3D}, ::Val{3}) = true
+_device_compresses(m::StokesHarmonics, ::Val{3}) = true
+# a thousandth of the cube method's worst translation error at d = 0.1, from the Laplace measurements of
+# docs/kifmm.md (2e-5, 1e-6, 3e-8 at p = 6, 8, 10); no finer than the device's precision resolves. (A
+# hundredth, the black box's share of its own error, raised the FMM's error 1.4 times at p = 10 and 1.1 at
+# p = 6 for the Stokeslet's stresslets; a thousandth left it within 10%: the cube's ranks are 95% of its
+# expansion at p = 6 for the Stokeslet, 85% at p = 8 and 10 for Laplace.) In Float32 no finer than 8ε
+# (1e-6), where the arithmetic sets the error: at ε the Stokeslet's ranks at p = 8 (~600) put its groups'
+# operator past `_BB_GROUP_BYTES`, and the translations by offset took 99 and 277 ms on the bench's
+# uniform and clustered 10⁶ points on an RTX A6000, against 38 and 95 at 8ε with the same errors; the
+# Laplace kernel's ran 5–8% faster at 8ε, its errors within the Float32 spread.
+_device_cut(m::CubeKernelIndependent, tol::Real, ::Type{R}) where {R} = tol > 0 ? Float64(tol) : max(2e-8 * 10^(-0.7 * (m.p - 6)), 8 * Float64(eps(R)))
+_device_cut(m::Union{SphericalHarmonics,StokesHarmonics}, tol::Real, ::Type{R}) where {R} = tol > 0 ? Float64(tol) : Float64(eps(R))
+function _method_compression(m::CubeKernelIndependent{D}, ops, cut::Float64) where {D}
+    K = m.kernel; e = ops.extra; w = ops.width
+    if covariant(K)
+        sc, A = class_operators(K, e.small, e.embed, w, e.p)
+        return _bb_full(_bb_compress(A, sc, cut, NaN, length(sc.class)), A, sc)
+    end
+    A = [_cube_m2l_matrix(K, e, w, o) for o in far_offsets(Val(D))]
+    return _bb_full(_bb_compress(A, nothing, cut, NaN, length(A)), A, nothing)
+end
+function _method_compression(m::Union{SphericalHarmonics,StokesHarmonics}, ops, cut::Float64)
+    e = ops.extra
+    A = [r isa LowRankM2L ? r.U * r.Vt : Matrix(r.A) for r in e.reps]
+    return _bb_full(_bb_compress(A, e.sc, cut, NaN, length(e.sc.class)), A, e.sc)
+end
+# a compression that kept every dimension: the identity bases and the dense operators
+function _bb_full(c::BBCompression{T}, A, sc) where {T}
+    N1, N2 = size(A[1])
+    (size(c.U, 2) == N1 && size(c.Vt, 1) == N2) || return c
+    C = Array{T,3}(undef, N1, N2, size(c.C, 3))
+    for f in axes(C, 3)
+        C[:, :, f] = _bb_dense(A, sc, f)
+    end
+    return BBCompression{T}(Matrix{T}(I, N1, N1), Matrix{T}(I, N2, N2), C, c.tol, c.interp)
+end
+# per level its compression (merged or homogeneous: level 3's), from the cache
+function _device_compressions(m, ops::Vector, L::Int, perlevel::Bool, cut::Float64, cache)
+    l3 = min(3, L)
+    comp(l) = _device_memo(() -> _method_compression(m, ops[l], cut), cache, (:m2l_comp, Float64(ops[l].width), cut))
+    keys = BBCompression[]
+    set = zeros(Int, L)
+    for l in 3:L
+        c = comp(perlevel ? l : l3)
+        k = findfirst(x -> x === c, keys)
+        k === nothing && (push!(keys, c); k = length(keys))
+        set[l] = k
+    end
+    isempty(keys) && push!(keys, comp(l3))
+    return keys, set
+end
+
 # the largest ranks of the compressions (the bases and operators of a lower rank padded with zeros)
 _bb_ranks(keys) = (maximum(c -> size(c.U, 2), keys), maximum(c -> size(c.Vt, 1), keys))
 
@@ -309,19 +376,18 @@ end
 
 # the compressed translations of a plan: its bases and operators on the device, the groups (with `groups`) and
 # the lists of the other pairs, by level or merged
-function _bb_compressed_m2l(dt::DeviceTree{D}, m::BlackBox, ops::Vector, merged::Bool, to, ::Type{TO}, cache;
-                            groups::Bool=true) where {D,TO}
+function _bb_compressed_m2l(dt::DeviceTree{D}, keys::Vector, set::Vector{Int}, merged::Bool, to, ::Type{TO}, cache;
+                            groups::Bool=true, nb::Int=1) where {D,TO}
     L = nlevels(dt)
     n = nnodes(dt)
     nch = 1 << D
-    keys, set = _bb_level_compressions(ops, L, merged)
     ru, rv = _bb_ranks(keys)
-    N = size(keys[1].U, 1)
+    N1, N2 = size(keys[1].U, 1), size(keys[1].Vt, 2)        # the partial locals', the multipoles' lengths
     nfar = length(far_offsets(Val(D)))
     nslot = 3^D - 1
     K = nslot * nch * rv
-    padv(c) = (A = zeros(TO, rv, N); A[1:size(c.Vt, 1), :] .= c.Vt; A)
-    padu(c) = (A = zeros(TO, N, ru); A[:, 1:size(c.U, 2)] .= c.U; A)
+    padv(c) = (A = zeros(TO, rv, N2); A[1:size(c.Vt, 1), :] .= c.Vt; A)
+    padu(c) = (A = zeros(TO, N1, ru); A[:, 1:size(c.U, 2)] .= c.U; A)
     wkey(c) = (objectid(c), ru, rv)
     Vt = [_device_memo(() -> to(padv(c)), cache, (:bb_vt, wkey(c), to, TO)) for c in keys]
     U = [_device_memo(() -> to(padu(c)), cache, (:bb_u, wkey(c), to, TO)) for c in keys]
@@ -355,7 +421,7 @@ function _bb_compressed_m2l(dt::DeviceTree{D}, m::BlackBox, ops::Vector, merged:
         for l in parts
             ngk[set[l]] += length(sels[l])
         end
-        budget = _BB_GROUP_BYTES[]
+        budget = _bb_group_budget(get_backend(proto))
         for k in sortperm(ngk; rev=true)
             (ngk[k] > 0 && budget >= nch * ru * K * sizeof(TO)) || break
             keep[k] = true
@@ -374,7 +440,7 @@ function _bb_compressed_m2l(dt::DeviceTree{D}, m::BlackBox, ops::Vector, merged:
     fat = [keep[k] ? _device_memo(() -> to(_bb_group_operator(c, Val(D), TO, ru, rv)), cache, (:bb_group, wkey(c), to, TO)) :
            similar(proto, 0, 0) for (k, c) in enumerate(keys)]
     far_index = to(Int32.(far_index_table(Val(D))))
-    cap = _BB_LIST_ENTRIES[] ÷ (nfar * (ru + rv))             # columns per offset of a batch
+    cap = _BB_LIST_ENTRIES[] ÷ (nfar * (ru + rv) * nb)        # pairs per offset of a batch
     lists = Union{Nothing,BBList{VI}}[nothing for _ in 1:L]
     elists = Union{Nothing,BBList{VI}}[nothing for _ in 1:L]
     M3 = typeof(to(zeros(TO, 1, 1, 1)))
@@ -398,24 +464,31 @@ function _bb_compressed_m2l(dt::DeviceTree{D}, m::BlackBox, ops::Vector, merged:
         stack[l] = st[:, :, ord]
     end
     ng = maximum(length, grp; init=0)
-    gcap = max(1, min(ng, _BB_GROUP_ENTRIES[] ÷ K))
+    gcap = max(1, min(ng, _BB_GROUP_ENTRIES[] ÷ (K * nb)))
     lbs = [li.lb for li in Iterators.flatten((lists, elists)) if li !== nothing]
     lb = maximum(lbs; init=1)
-    return BBCompressedM2L(merged, dt.child_first, set, Vt, U, fat, stack, order, slab, grp, lists, elists, mk(rv, n), mk(ru, n),
-                           mk(groups ? K : 1, groups ? gcap : 1), mk(groups ? nch * ru : 1, groups ? gcap : 1), gcap,
-                           vec(mk(rv * lb * nfar, 1)), vec(mk(ru * lb * nfar, 1)))
+    return BBCompressedM2L(merged, nb, dt.child_first, set, Vt, U, fat, stack, order, slab, grp, lists, elists, mk(rv, nb * n),
+                           mk(ru, nb * n), mk(groups ? K : 1, groups ? nb * gcap : 1), mk(groups ? nch * ru : 1, groups ? nb * gcap : 1),
+                           gcap, vec(mk(rv * lb * nfar * nb, 1)), vec(mk(ru * lb * nfar * nb, 1)))
 end
 
-# gather the compressed multipoles of the colleagues' children of the groups g1:g1+ncol−1 (parents grp), each
-# slot's block scaled by the targets' level's scale (a zero block for a colleague without children)
+# gather the compressed multipoles of the colleagues' children of the groups g1:g1+nc−1 (parents grp), each
+# slot's block scaled by the targets' level's scale (a zero block for a colleague without children); with nb
+# blocks a box, column (a − 1)·nc + j the group j's block a. The Stokes harmonic method's coupling Ψ̂ += o·Φ̂
+# (o = s − t, of the pair's centers in the scaled units of the level) splits at the parent P, o = (s − P) −
+# (t − P): Ψ_s + (s − P)·Φ_s here, − (t − P)·Φ̂_t at the store (`_bb_group_store!`)
 @kernel function _bb_group_gather!(Bg, @Const(Mt), @Const(grp), @Const(cf), @Const(col), @Const(level), @Const(scale),
-                                   g1::Int, self::Int32, ::Val{nch}, tl::ColumnTiles) where {nch}
-    j, i0 = _tile_start(@index(Group, Linear), @index(Local, Linear), tl)
+                                   g1::Int, self::Int32, ::Val{nch}, ::Val{nb}, nc::Int, @Const(centers), @Const(cscale),
+                                   tl::ColumnTiles) where {nch,nb}
+    jj, i0 = _tile_start(@index(Group, Linear), @index(Local, Linear), tl)
     @inbounds begin
         rv = size(Mt, 1)
+        n = size(Mt, 2) ÷ nb
         blk = nch * rv
         for _ in 1:Int(tl.K)
-            j > tl.ncol && break
+            jj > tl.ncol && break
+            a = 1 + (jj > nc) + (jj > 2nc) + (jj > 3nc)            # the block (nb ≤ 4), without a division
+            j = jj - (a - 1) * nc
             P = Int(grp[g1+j-1])
             s = scale[Int(level[Int(cf[P])])]
             κ = 0
@@ -424,51 +497,81 @@ end
                 Q = Int(col[k, P])
                 q0 = Q == 0 ? 0 : Int(cf[Q])
                 o = κ * blk
-                m0 = (q0 - 1) * rv
+                m0 = ((a - 1) * n + q0 - 1) * rv
                 i = i0
                 while i <= blk
-                    Bg[o+i, j] = q0 == 0 ? zero(eltype(Bg)) : s * Mt[m0+i]
+                    v = q0 == 0 ? zero(eltype(Bg)) : Mt[m0+i]
+                    if nb == 4 && a == 4 && q0 != 0
+                        c = Int((Int32(i) - Int32(1)) ÷ Int32(rv))     # the child of Q
+                        d = (centers[q0+c] - centers[P]) * cscale[Int(level[q0])]
+                        v += d[1] * Mt[m0+i-3n*rv] + d[2] * Mt[m0+i-2n*rv] + d[3] * Mt[m0+i-n*rv]
+                    end
+                    Bg[o+i, jj] = s * v
                     i += Int(tl.rs)
                 end
                 κ += 1
             end
-            j += Int(tl.cpg)
+            jj += Int(tl.cpg)
         end
     end
 end
-# the groups' products into the sums of their children (written: no other pair has them as targets)
-@kernel function _bb_group_store!(Lt, @Const(Yg), @Const(grp), @Const(cf), g1::Int, tl::ColumnTiles)
-    j, i0 = _tile_start(@index(Group, Linear), @index(Local, Linear), tl)
+# the groups' products into the sums of their children (written: no other pair has them as targets); with the
+# Stokes coupling's − (t − P)·Φ̂_t of the groups' pairs (`_bb_group_gather!`)
+@kernel function _bb_group_store!(Lt, @Const(Yg), @Const(grp), @Const(cf), g1::Int, ::Val{nb}, nc::Int, @Const(centers),
+                                  @Const(cscale), @Const(level), tl::ColumnTiles) where {nb}
+    jj, i0 = _tile_start(@index(Group, Linear), @index(Local, Linear), tl)
     @inbounds begin
         n = size(Yg, 1)
+        ru = size(Lt, 1)
+        nn = size(Lt, 2) ÷ nb
         for _ in 1:Int(tl.K)
-            j > tl.ncol && break
-            o = (Int(cf[Int(grp[g1+j-1])]) - 1) * size(Lt, 1)
+            jj > tl.ncol && break
+            a = 1 + (jj > nc) + (jj > 2nc) + (jj > 3nc)
+            j = jj - (a - 1) * nc
+            P = Int(grp[g1+j-1])
+            c0 = Int(cf[P])
+            o = ((a - 1) * nn + c0 - 1) * ru
             i = i0
             while i <= n
-                Lt[o+i] = Yg[i, j]
+                v = Yg[i, jj]
+                if nb == 4 && a == 4
+                    c = Int((Int32(i) - Int32(1)) ÷ Int32(ru))
+                    d = (centers[c0+c] - centers[P]) * cscale[Int(level[c0])]
+                    v -= d[1] * Yg[i, j] + d[2] * Yg[i, nc+j] + d[3] * Yg[i, 2nc+j]
+                end
+                Lt[o+i] = v
                 i += Int(tl.rs)
             end
-            j += Int(tl.cpg)
+            jj += Int(tl.cpg)
         end
     end
 end
-# G[:, j, k] = M̃ of the pair b0 + j of the offset of slab k (zero past its pairs): a workgroup per column
-@kernel function _bb_list_gather!(G, @Const(Mt), @Const(csrc), @Const(cfirst), @Const(order), b0::Int32, lb::Int32)
+# G[:, a·lb + j, k] = block a + 1 of M̃ of the pair b0 + j of the offset of slab k (zero past its pairs): a
+# workgroup per column; the Stokes coupling Ψ + o·Φ with the slab's offset o
+@kernel function _bb_list_gather!(G, @Const(Mt), @Const(csrc), @Const(cfirst), @Const(order), b0::Int32, lb::Int32,
+                                  ::Val{nb}, @Const(offs)) where {nb}
     g = @index(Group, Linear) % Int32 - Int32(1)
     l = @index(Local, Linear)
     gs = @groupsize()[1]
     @inbounds begin
         rv = size(Mt, 1)
-        k = g ÷ lb
+        n = size(Mt, 2) ÷ nb
+        k = g ÷ (Int32(nb) * lb)
+        r = g - k * Int32(nb) * lb
+        a = r ÷ lb
         c = order[k+Int32(1)]
-        pos = cfirst[c] + b0 + (g - k * lb)
+        pos = cfirst[c] + b0 + (r - a * lb)
         s = pos < cfirst[c+Int32(1)] ? Int(csrc[pos]) : 0
         o = Int(g) * rv
-        m0 = (s - 1) * rv
+        m0 = (Int(a) * n + s - 1) * rv
+        w = offs[Int(c)]
         i = l
         while i <= rv
-            G[o+i] = s == 0 ? zero(eltype(G)) : Mt[m0+i]
+            v = s == 0 ? zero(eltype(G)) : Mt[m0+i]
+            if nb == 4 && a == Int32(3) && s != 0
+                v += w[1] * Mt[m0+i-3n*rv] + w[2] * Mt[m0+i-2n*rv] + w[3] * Mt[m0+i-n*rv]
+            end
+            G[o+i] = v
             i += gs
         end
     end
@@ -485,16 +588,19 @@ end
         node = off + q
         sc = scale[Int(level[node])]
         p0 = Int(ptr[q]); p1 = Int(ptr[q+1]) - 1
-        e = l
-        while e <= ru
-            acc = zero(eltype(Lt))
-            for p in p0:p1
-                j = rank[p] - b0
-                (j >= Int32(0) && j < lb) || continue
-                acc += Y[e + ((Int(slab[Int(far[p])]) - 1) * Int(lb) + Int(j)) * ru]
+        nb = size(Lt, 2) ÷ length(level)
+        for a in 0:nb-1
+            e = l
+            while e <= ru
+                acc = zero(eltype(Lt))
+                for p in p0:p1
+                    j = rank[p] - b0
+                    (j >= Int32(0) && j < lb) || continue
+                    acc += Y[e + (((Int(slab[Int(far[p])]) - 1) * nb + a) * Int(lb) + Int(j)) * ru]
+                end
+                Lt[e, a*length(level)+node] += sc * acc
+                e += gs
             end
-            Lt[e, node] += sc * acc
-            e += gs
         end
     end
 end
@@ -511,36 +617,52 @@ function _block_m2l!(b::BBCompressedM2L, plan::DevicePlan{D}, backend, l::Int) w
     r = _bb_m2l_range(b, plan, l)
     r === nothing && return plan
     lo, hi, s = r
-    _gemm!(view(b.Mt, :, lo:hi), b.Vt[s], view(plan.multipoles, :, lo:hi))
-    fill!(view(b.Lt, :, lo:hi), zero(eltype(b.Lt)))
+    n = size(plan.multipoles, 2)
+    if b.nb == 1
+        _gemm!(view(b.Mt, :, lo:hi), b.Vt[s], view(plan.multipoles, :, lo:hi))
+        fill!(view(b.Lt, :, lo:hi), zero(eltype(b.Lt)))
+    else                                    # block by block into the block-major columns
+        N2 = size(b.Vt[s], 2)
+        for a in 1:b.nb
+            _gemm!(view(b.Mt, :, (a-1)*n+lo:(a-1)*n+hi), b.Vt[s], view(plan.multipoles, (a-1)*N2+1:a*N2, lo:hi))
+            fill!(view(b.Lt, :, (a-1)*n+lo:(a-1)*n+hi), zero(eltype(b.Lt)))
+        end
+    end
     grp = b.groups[l]
     ng = length(grp)
     ng == 0 && return plan
     nch = 1 << D
     self = Int32(self_colleague_slot(Val(D)))
     dev = plan.dev
+    csc = _coupling_scales(dev.far, dev.level)
     for g0 in 1:b.gcap:ng
         nc = min(b.gcap, ng - g0 + 1)
-        tl, gs, nr = _column_tiles(nch * size(b.Mt, 1), nc, _tile_per(backend))
-        _bb_group_gather!(backend, gs)(b.Bg, b.Mt, grp, b.cf, dev.colleagues, dev.level, plan.m2l_scale, g0, self, Val(nch), tl;
-                                       ndrange=nr)
-        _gemm!(view(b.Yg, :, 1:nc), b.fat[s], view(b.Bg, :, 1:nc))
-        tl, gs, nr = _column_tiles(size(b.Yg, 1), nc, _tile_per(backend))
-        _bb_group_store!(backend, gs)(b.Lt, b.Yg, grp, b.cf, g0, tl; ndrange=nr)
+        tl, gs, nr = _column_tiles(nch * size(b.Mt, 1), b.nb * nc, _tile_per(backend))
+        _bb_group_gather!(backend, gs)(b.Bg, b.Mt, grp, b.cf, dev.colleagues, dev.level, plan.m2l_scale, g0, self, Val(nch), Val(b.nb),
+                                       nc, dev.centers, csc, tl; ndrange=nr)
+        _gemm!(view(b.Yg, :, 1:b.nb*nc), b.fat[s], view(b.Bg, :, 1:b.nb*nc))
+        tl, gs, nr = _column_tiles(size(b.Yg, 1), b.nb * nc, _tile_per(backend))
+        _bb_group_store!(backend, gs)(b.Lt, b.Yg, grp, b.cf, g0, Val(b.nb), nc, dev.centers, csc, dev.level, tl; ndrange=nr)
     end
     return plan
 end
+# the scaled units of a level (1/w) for the Stokes coupling, the harmonic methods' (unused elsewhere)
+_coupling_scales(far::DeviceHarmonic, level) = far.scales
+_coupling_scales(far, level) = level
 # the lists (with the empty targets' with `empty`), then the expansion of the sums
+_skips_empty(b::BBCompressedM2L) = any(!isnothing, b.elists)
 function _m2l_finish!(b::BBCompressedM2L, plan::DevicePlan, backend, l::Int, empty::Bool)
     r = _bb_m2l_range(b, plan, l)
     r === nothing && return plan
     lo, hi, s = r
     _bb_lists!(b, b.lists[l], l, plan, backend)
     empty && _bb_lists!(b, b.elists[l], l, plan, backend)
-    if b.merged
-        _gemm!(view(plan.plocals, :, lo:hi), b.U[s], view(b.Lt, :, lo:hi))
-    else
-        _gemm_add!(view(plan.plocals, :, lo:hi), b.U[s], view(b.Lt, :, lo:hi))
+    n = size(plan.plocals, 2)
+    N1 = size(b.U[s], 1)
+    for a in 1:b.nb
+        Pv = b.nb == 1 ? view(plan.plocals, :, lo:hi) : view(plan.plocals, (a-1)*N1+1:a*N1, lo:hi)
+        Lv = view(b.Lt, :, (a-1)*n+lo:(a-1)*n+hi)
+        b.merged ? _gemm!(Pv, b.U[s], Lv) : _gemm_add!(Pv, b.U[s], Lv)
     end
     return plan
 end
@@ -554,10 +676,12 @@ function _bb_lists!(b::BBCompressedM2L, li::Union{Nothing,BBList}, l::Int, plan:
     for (ib, b0) in enumerate(0:lb:li.lmax-1)
         k = li.kb[ib]
         k == 0 && continue
-        G = reshape(view(b.G, 1:rv*lb*k), rv, lb, k)
-        Y = reshape(view(b.Y, 1:ru*lb*k), ru, lb, k)
+        nb = b.nb
+        G = reshape(view(b.G, 1:rv*nb*lb*k), rv, nb * lb, k)
+        Y = reshape(view(b.Y, 1:ru*nb*lb*k), ru, nb * lb, k)
         A = reshape(view(vec(st), 1:ru*rv*k), ru, rv, k)
-        _bb_list_gather!(backend, gv)(b.G, b.Mt, li.csrc, li.cfirst, b.order[l], Int32(b0), Int32(lb); ndrange=gv * lb * k)
+        _bb_list_gather!(backend, gv)(b.G, b.Mt, li.csrc, li.cfirst, b.order[l], Int32(b0), Int32(lb), Val(nb), plan.offs;
+                                      ndrange=gv * nb * lb * k)
         _batched_mul!(Y, A, G)
         _bb_list_sum!(backend, gu)(b.Lt, b.Y, li.tq, li.ptr, li.far, b.slab[l], li.rank, plan.dev.level, plan.m2l_scale, li.off,
                                    Int32(b0), Int32(lb); ndrange=gu * length(li.tq))

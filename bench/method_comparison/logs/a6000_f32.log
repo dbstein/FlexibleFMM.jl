@@ -1,0 +1,21 @@
+uniform   BB8      comp N 1000000 ppl 800 | 5 levels | plan 12.7 ms | matvec 9.40 ms (106383 kpts/s) | expansions 4.68, evaluate 4.56 ms | err 4.2e-06
+uniform   Cube8 d=0.1 comp N 1000000 ppl 800 | 5 levels | plan 12.4 ms | matvec 9.92 ms (100767 kpts/s) | expansions 4.35, evaluate 5.35 ms | err 3.2e-06
+uniform   Harmonics12 tol=1.0e-6 comp N 1000000 ppl 800 | 5 levels | plan 11.8 ms | matvec 9.67 ms (103388 kpts/s) | expansions 4.72, evaluate 4.67 ms | err 2.6e-06
+uniform   Harmonics14 comp N 1000000 ppl 800 | 5 levels | plan 12.6 ms | matvec 11.83 ms (84558 kpts/s) | expansions 7.30, evaluate 5.36 ms | err 2.6e-06
+uniform   Harmonics16 comp N 1000000 ppl 800 | 5 levels | plan 12.7 ms | matvec 16.31 ms (61316 kpts/s) | expansions 11.97, evaluate 5.60 ms | err 2.8e-06
+clustered BB8      comp N 1000000 ppl 800 | 9 levels | plan 30.7 ms | matvec 18.63 ms (53676 kpts/s) | expansions 16.57, evaluate 6.93 ms | err 4.2e-06
+clustered Cube8 d=0.1 comp N 1000000 ppl 800 | 9 levels | plan 31.0 ms | matvec 21.21 ms (47147 kpts/s) | expansions 16.99, evaluate 8.02 ms | err 4.4e-06
+clustered Harmonics12 tol=1.0e-6 comp N 1000000 ppl 800 | 9 levels | plan 30.2 ms | matvec 18.60 ms (53763 kpts/s) | expansions 15.94, evaluate 7.26 ms | err 4.0e-06
+clustered Harmonics14 comp N 1000000 ppl 800 | 9 levels | plan 30.0 ms | matvec 22.41 ms (44616 kpts/s) | expansions 22.34, evaluate 7.58 ms | err 3.5e-06
+clustered Harmonics16 comp N 1000000 ppl 800 | 9 levels | plan 30.5 ms | matvec 31.64 ms (31607 kpts/s) | expansions 35.03, evaluate 7.93 ms | err 3.5e-06
+uniform   BB8      comp N 1000000 ppl 800 | 5 levels | plan 18.3 ms | matvec 35.55 ms (28125 kpts/s) | expansions 21.81, evaluate 10.75 ms | err 3.9e-06
+uniform   Cube8 d=0.1 comp N 1000000 ppl 800 | 5 levels | plan 14.7 ms | matvec 36.41 ms (27467 kpts/s) | expansions 22.86, evaluate 12.37 ms | err 5.8e-06
+uniform   Harmonics12 tol=1.0e-6 comp N 1000000 ppl 800 | 5 levels | plan 11.5 ms | matvec 37.81 ms (26450 kpts/s) | expansions 19.41, evaluate 17.62 ms | err 2.0e-05
+uniform   Harmonics14 comp N 1000000 ppl 800 | 5 levels | plan 12.4 ms | matvec 48.72 ms (20526 kpts/s) | expansions 27.73, evaluate 22.04 ms | err 7.2e-06
+uniform   Harmonics16 comp N 1000000 ppl 800 | 5 levels | plan 12.0 ms | matvec 69.97 ms (14293 kpts/s) | expansions 45.05, evaluate 24.87 ms | err 3.7e-06
+clustered BB8      comp N 1000000 ppl 800 | 9 levels | plan 34.5 ms | matvec 87.68 ms (11406 kpts/s) | expansions 97.22, evaluate 17.07 ms | err 2.8e-06
+clustered Cube8 d=0.1 comp N 1000000 ppl 800 | 9 levels | plan 33.2 ms | matvec 98.10 ms (10194 kpts/s) | expansions 103.24, evaluate 19.66 ms | err 6.2e-06
+clustered Harmonics12 tol=1.0e-6 comp N 1000000 ppl 800 | 9 levels | plan 30.6 ms | matvec 82.04 ms (12189 kpts/s) | expansions 76.28, evaluate 28.04 ms | err 3.5e-05
+clustered Harmonics14 comp N 1000000 ppl 800 | 9 levels | plan 29.5 ms | matvec 110.76 ms (9029 kpts/s) | expansions 124.41, evaluate 31.92 ms | err 7.4e-06
+clustered Harmonics16 comp N 1000000 ppl 800 | 9 levels | plan 29.5 ms | matvec 159.36 ms (6275 kpts/s) | expansions 181.87, evaluate 36.80 ms | err 4.4e-06
+exit 0

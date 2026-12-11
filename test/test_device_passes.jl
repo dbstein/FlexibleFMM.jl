@@ -1,9 +1,12 @@
 # The expansion passes on the KernelAbstractions CPU backend against the CPU driver:
 # multipoles, locals (the dense class translations against the spectral ones) and
-# the self evaluation, for scalar and Stokes kernels in 3D and circles in 2D.
+# the self evaluation, for scalar and Stokes kernels in 3D and circles in 2D. In 3D
+# the cube's translations compressed on shared bases (`compress`, the default; at these
+# orders the compression keeps full rank, so the tolerances are the exact path's) or by
+# class; in 2D the flag changes nothing.
 rng = MersenneTwister(45)
 
-@testset "device passes, $(name)" for (name, K, dens, m, tol) in (
+@testset "device passes, $(name)$(compress ? "" : ", by class")" for (name, K, dens, m, tol) in (
         ("Laplace 3D", Laplace3D(), n -> randn(rng, n), CubeKernelIndependent{3}(Laplace3D(); p=6), 1e-11),
         ("Stokes 3D", Stokeslet3D(),
          n -> [(randn(rng, P3), Stresslet(randn(rng, P3), normalize(randn(rng, P3))), Doublet(randn(rng, P3))) for _ in 1:n],
@@ -15,15 +18,19 @@ rng = MersenneTwister(45)
          KernelIndependent(Laplace2D(); nequiv=26), 1e-11),
         ("Laplace 2D, circles of 25 points (one reflection)", Laplace2D(), n -> randn(rng, n),
          KernelIndependent(Laplace2D(); nequiv=25), 1e-11),
-        ("Yukawa 2D, circles", Yukawa2D(2.0), n -> randn(rng, n), KernelIndependent(Yukawa2D(2.0); nequiv=24), 1e-11))
+        ("Yukawa 2D, circles", Yukawa2D(2.0), n -> randn(rng, n), KernelIndependent(Yukawa2D(2.0); nequiv=24), 1e-11)),
+        compress in (true, false)
     D = FlexibleFMM.dimension(m)
+    D == 2 && compress && continue
     N = 4000
     pts = D == 3 ? mixed_points3(rng, N) : mixed_points(rng, N)
     τ = dens(N)
     f = FMM(m, pts; ppl=30, bbox=(zero(eltype(pts)), 1.0))
     st = build_expansions(f, pts, τ)
     @test FlexibleFMM.nlevels(f) >= 5
-    plan = DevicePlan(f)
+    plan = DevicePlan(f; compress=compress)
+    comp = plan.blocks isa FlexibleFMM.BBCompressedM2L
+    @test comp == (compress && D == 3)
     ds = (sources=st.sources[1], τ=st.τ[1])
     device_build_expansions!(plan, ds; sorted=true)
     @test mrd(vec(plan.multipoles), vec(st.multipoles)) < tol
@@ -38,7 +45,7 @@ rng = MersenneTwister(45)
     # of the empty leaves marked
     hs = f.tree.has_source
     empty = [i for i in eachindex(hs) if f.tree.leaf[i] && !hs[i]]
-    @test !isempty(empty) && sum(x -> length(x.src), plan.elists) > 0
+    @test !isempty(empty) && (comp ? any(!isnothing, plan.blocks.elists) : sum(x -> length(x.src), plan.elists) > 0)
     @test mrd(vec(plan.locals[:, hs]), vec(st.locals[:, hs])) < 100tol
     @test all(isnan, plan.locals[1, empty])
     # with `empty_leaves`, all of them, and the same potentials
@@ -127,13 +134,19 @@ end
     τ = dens(N)
     f = FMM(m, pts; ppl=40, bbox=(P3(0, 0, 0), 1.0))
     st = build_expansions(f, pts, τ)
-    plan = DevicePlan(f; tol=tol)
+    plan = DevicePlan(f; tol=tol, compress=false)
     @test !isempty(plan.M2Lb[3]) && all(size(B, 1) < size(B, 2) ÷ 2 for B in plan.M2Lb[3])   # ranks well below n
     ds = (sources=st.sources[1], τ=st.τ[1])
     u = similar(evaluate_at_sources(f, st))
     device_matvec!(u, plan, ds; sorted=true)
     @test mrd(u, evaluate_at_sources(f, st)) < errtol       # the compression sits below the method's accuracy
     @test mrd(u, direct_self(K, pts, τ)) < 10errtol
+    # compressed on shared bases, tol the cutoff: ranks below n, the same accuracy
+    pc = DevicePlan(f; tol=tol)
+    b = pc.blocks
+    @test b isa FlexibleFMM.BBCompressedM2L && size(b.Mt, 1) < size(st.multipoles, 1) && size(b.Lt, 1) < size(st.plocals, 1)
+    device_matvec!(u, pc, ds; sorted=true)
+    @test mrd(u, evaluate_at_sources(f, st)) < errtol
 end
 
 @testset "review: covariance, per-level ranks, complex densities" begin
@@ -212,7 +225,7 @@ end
     box = (P3(0, 0, 0), 1.0)
     for m in (CubeKernelIndependent{3}(Laplace3D(); p=4), SphericalHarmonics(Laplace3D(); p=6))
         f = FMM(m, pts; ppl=60, bbox=box)
-        plan = DevicePlan(f; merge_levels=false)
+        plan = DevicePlan(f; merge_levels=false, compress=false)     # the class lists (compressed ones have their own)
         @test !plan.merged
         tree = f.tree
         ops3 = f.ops[min(3, FlexibleFMM.nlevels(f))]
@@ -258,7 +271,7 @@ end
         @test mrd(u2, evaluate_at_sources(f, st)) < 1e-10
         # merged (the default for a homogeneous kernel): the pairs of all levels as one
         # list in the slot of level 3, and the same potentials
-        pm = DevicePlan(f; block_m2l=false)
+        pm = DevicePlan(f; block_m2l=false, compress=false)
         @test pm.merged && all(isempty, pm.chunks[4:end]) && pm.blocks === nothing
         lm, lme = pm.lists[3], pm.elists[3]
         lo3 = first(tree.level_range[3])
@@ -272,7 +285,7 @@ end
         # by parent pairs (the default for the cube method): a parent pair (P, Q) is the
         # pairs of P's children (all targets, with points or not) and Q's children with
         # sources at a far offset; with the lists, the host's pairs once each
-        pb = DevicePlan(f)
+        pb = DevicePlan(f; compress=false)
         if m isa CubeKernelIndependent
             bm = pb.blocks
             @test bm !== nothing && !isempty(bm.chunks)
@@ -383,8 +396,9 @@ end
     plan2 = DevicePlan(m, pts; ppl=40, bbox=box, cache=cache)
     L = plan.nlevels
     @test length(cache.device) == n1
-    @test all(l -> plan2.M2M[l] === plan.M2M[l] && plan2.Uh_dn[l] === plan.Uh_dn[l] && plan2.invS_up[l] === plan.invS_up[l], 1:L)
+    @test all(l -> plan2.M2M[l] === plan.M2M[l] && plan2.Uh_dn[l] === plan.Uh_dn[l] && plan2.V_up[l] === plan.V_up[l], 1:L)
     @test all(l -> all(plan2.M2Lc[l] .=== plan.M2Lc[l]), 3:L)
+    @test plan.blocks isa FlexibleFMM.BBCompressedM2L && all(plan2.blocks.U .=== plan.blocks.U) && all(plan2.blocks.Vt .=== plan.blocks.Vt)
     @test all(l -> plan.M2M[l] === plan.M2M[1] && plan.L2L[l] === plan.L2L[1], 1:L)
     # a plan from a fresh cache gives the same result, bitwise
     @test device_matvec!(zeros(N), DevicePlan(m, pts; ppl=40, bbox=box), ds) == u0
@@ -392,9 +406,9 @@ end
     mS = CubeKernelIndependent{3}(Stokeslet3D(); p=5)
     cS = OperatorCache(mS)
     τS = [randn(rngr, P3) for _ in 1:N]
-    pa = DevicePlan(mS, pts; ppl=40, bbox=box, cache=cS, tol=1e-6)
-    pb = DevicePlan(mS, pts; ppl=40, bbox=box, cache=cS, tol=1e-6)
-    pq = DevicePlan(mS, pts; ppl=40, bbox=box, cache=cS, tol=1e-4)
+    pa = DevicePlan(mS, pts; ppl=40, bbox=box, cache=cS, tol=1e-6, compress=false)
+    pb = DevicePlan(mS, pts; ppl=40, bbox=box, cache=cS, tol=1e-6, compress=false)
+    pq = DevicePlan(mS, pts; ppl=40, bbox=box, cache=cS, tol=1e-4, compress=false)
     @test pb.M2Lb[3][1] === pa.M2Lb[3][1] && pq.M2Lb[3][1] !== pa.M2Lb[3][1]
     ua = device_matvec!(similar(τS), pa, (sources=pts, τ=τS))
     @test device_matvec!(similar(τS), pb, (sources=pts, τ=τS)) == ua

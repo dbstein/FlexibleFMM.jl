@@ -851,6 +851,22 @@ the longer sums move them by up to `2.0e-6` of `max|u|` from Float64, against
 `1.5e-6` with the classes, on the 60 Gaussians at `1e-5`. On Metal, whose GEMM sums
 its inner dimension in order, they are not measured yet.
 
+The particle FMM's compressed translations (`DeviceBoxCode(…; compress=true)`,
+`docs/bbfmm.md`) are the same parent pairs in compressed coordinates: a parent's 26
+colleagues' blocks side by side in one GEMM of `8r × 208r`, `r` the rank, with a
+projection of the multipoles before and an expansion of the locals after. Their
+products cost `(r/n)²` of these, but at the box code's orders (`p = 4` to `8`) and
+the Float32 cutoff (`8ε`, about `1e-6`) `r` is close to `n`. On an RTX A6000, on
+the planned cases of `bench/volume/bench.jl` (Float32, the CUDA wisdom), they ran
+0.72 to 1.08 times as fast as the parent pairs: faster only for the two Gaussians
+at `1e-5` (`p = 8`, by 8%), 10 to 28% slower elsewhere, and with 9 times the
+rounding on the Stokes flows (1.0e-5 of `max|u|` against 1.1e-6). A cutoff of
+`1e-4` made the Stokes flows 12 to 14% faster at 3.4e-4 of `max|u|`, a quarter of
+the error budget at `tol = 1e-3` and past it at `1e-4`; the Laplace cases stayed
+slower. The translations are 17 to 41% of an application here (the near field 55 to
+62%), so they bound what any change to them can give. The box code keeps the parent
+pairs (`compress=false`, the default; `bench/method_comparison/boxcode_translations.jl`).
+
 ### On CUDA
 
 The device code was written on Metal and ran unchanged on CUDA, where an application

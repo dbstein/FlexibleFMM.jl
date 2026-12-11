@@ -67,6 +67,8 @@ FlexibleFMM._m2l_chunk(::Type{<:CuArray}) = 16384
 # the column moves one entry a work-item, and the scatters that run a workgroup per column split its rows over
 # several (`_tile_per`, `_split_rows`, device_passes.jl: measured on an RTX A6000 and an RTX PRO 6000 Blackwell)
 FlexibleFMM._tile_per(::CUDABackend) = 1
+# the device's memory, for the budget of the compressed translations' group operators (an eighth)
+FlexibleFMM._device_memory(::CUDABackend) = Int(CUDA.totalmem(CUDA.device()))
 FlexibleFMM._split_rows(::CUDABackend) = true
 
 # An application is the same launches on the same arrays every time, so it is captured

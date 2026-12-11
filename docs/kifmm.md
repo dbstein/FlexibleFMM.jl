@@ -233,8 +233,27 @@ ranks are 25 (Laplace) and 69 (Stokes) at `1e-8` and 9 and 34 at `1e-6`, against
 296 and 889, while the shared basis of all offsets barely compresses (250 and
 776 at `1e-8`); on the CPU the compressed flops equal our half-spectrum Hadamard
 flops, so the gain would be the GEMM-to-Hadamard rate ratio only, and the path
-is used on the GPU instead (`DevicePlan(…; tol)`), where it replaces the dense
-class products.
+is used on the GPU instead, where it replaces the dense class products.
+
+On a device the 3D cube method's translations are by default those of the black
+box (`BBCompressedM2L`, `docs/bbfmm.md`): the offsets' operators compressed on
+shared bases and applied in sibling groups (one GEMM for the eight children of a
+parent against its 208 sources) and in batched lists by offset. The cutoff is a
+thousandth of the method's worst translation error at `d = 0.1` (the Laplace
+figures of the accuracy table, `2e-8·10^(−0.7(p−6))`), at least `8ε` of the
+plan's precision; `DevicePlan(…; tol)` sets it. In Float32 the `8ε` floor
+matters: at `ε` the Stokeslet's ranks at `p = 8` (about 600) put its group
+operator past the budget (`_BB_GROUP_BYTES`, an eighth of the device's memory and
+at least 2 GiB), and the lists alone took 99 and 277 ms on 10⁶ uniform and
+clustered points on an RTX A6000, against 38 and 95 ms at `8ε` with the same
+errors. `DevicePlan(…; compress=false)` keeps the class products (dense, or with
+`tol` low rank per class). The pseudo-inverses of the leaf steps are two GEMMs
+each, their scales folded into the left factor at the plan (they were two
+broadcast kernels a level, 0.6 ms of a clustered matvec). On the bench's 10⁶
+points (Float32, `p = 8`, 800 a leaf, RTX A6000) the Laplace matvec went from
+13.1 and 29.3 ms (uniform, clustered; class products) to 9.9 and 21.3, the
+Stokeslet's to 37.6 and 95.0; `docs/notes/method_comparison.md` sets them beside
+the harmonic methods and the black box.
 
 Two measured non-gains, recorded so they are not retried blindly: reshaping the
 near field to run a chunk of targets in lanes against each source gains 1.3–1.4×

@@ -230,11 +230,10 @@ function level_operators(m::BlackBox{D,K,P}, w::Real) where {D,K,P}
     reps = M2LOperator{T}[]
     comp = nothing
     if _bb_compressed(m)
-        # the dense translations of the class representatives (a covariant kernel) or of every offset
-        csc = covariant(Kf) ? bb_symmetry_classes(Val(D), P, nc) : nothing
-        A = csc === nothing ? [kmat(o) for o in offs] : [kmat(r) for r in csc.reps]
+        A, csc = _bb_forms(m, w)
         interp = _bb_interpolation_error(m, w, A, csc)
-        comp = _bb_compress(A, csc, isnan(m.tol) ? interp / 100 : m.tol, interp, length(offs))
+        comp = _bb_compress(A, csc, isnan(m.tol) ? interp / 100 : m.tol, interp, length(offs);
+                            sectors=csc === nothing ? nothing : _bb_sectors(Val(D), P, nc), deflate=true)
         M2L = [CompressedM2L{T}(comp.U, comp.C[:, :, f], comp.Vt) for f in eachindex(offs)]
     elseif _bb_classes(m)
         sc = bb_symmetry_classes(Val(D), P, nc)
@@ -248,14 +247,32 @@ function level_operators(m::BlackBox{D,K,P}, w::Real) where {D,K,P}
                           BBExtras{D,R,T}(phys, 2 / w, VI, sc, reps, comp))::operators_type(m)
 end
 
+# the dense translations between boxes of width w, of the class representatives with the classes (a covariant
+# kernel) or of every far offset with `nothing`
+function _bb_forms(m::BlackBox{D,K,P}, w::Real) where {D,K,P}
+    Kf = m.kernel
+    R = floattype(Kf)
+    w = R(w)
+    nc = ncomp(Kf, Val(D))
+    nodes = chebyshev_tensor_nodes(Val(D), P, R)
+    VI = reduce(kron, ntuple(_ -> Matrix(chebyshev_vandermonde_inverse(P, R)), Val(D)))
+    VIc = kron(Matrix{R}(I, nc, nc), VI)
+    phys = [n * (w / 2) for n in nodes]
+    T = operator_eltype(m)
+    kmat(o) = Matrix{T}(VIc * kernel_matrix(Kf, phys .+ Ref(SVector{D,R}(o) * w), phys) * transpose(VIc))
+    csc = covariant(Kf) ? bb_symmetry_classes(Val(D), P, nc) : nothing
+    return csc === nothing ? [kmat(o) for o in far_offsets(Val(D))] : [kmat(r) for r in csc.reps], csc
+end
+
 # the dense translation of far offset f: A[f], or from its class's representative, P_t·A[c]·P_sᵀ
+# (the target permutation on the rows, the source one on the columns; the black box's are one)
 function _bb_dense(A::Vector{<:Matrix}, sc, f::Int)
     sc === nothing && return A[f]
     B = A[sc.class[f]]
     out = similar(B)
-    idx = sc.idx[f]; sgn = sc.sgn[f]
+    is = sc.idx[f]; ss = sc.sgn[f]; it = sc.idx_t[f]; st = sc.sgn_t[f]
     @inbounds for j in axes(B, 2), i in axes(B, 1)
-        out[idx[i], idx[j]] = sgn[i] * sgn[j] * B[i, j]
+        out[it[i], is[j]] = st[i] * ss[j] * B[i, j]
     end
     return out
 end
@@ -294,69 +311,234 @@ function _bb_interpolation_error(m::BlackBox{D,K,P}, w, A::Vector{<:Matrix}, sc)
 end
 
 """
-    _bb_compress(A, sc, tol, interp, nfar) -> BBCompression
+    _bb_compress(A, sc, tol, interp, nfar; sectors=nothing, deflate=false, route=:auto) -> BBCompression
 
 The shared bases and the compressed translations of the `nfar` far offsets, from their
 dense forms `A` (per offset, or per class with the permutations `sc`): `U` the
 dominant left singular vectors of the stacked `[M2L_1 ⋯ M2L_nfar]` and `V` the right
 ones of `[M2L_1; ⋯; M2L_nfar]`, those of singular values above `tol` times the largest,
-in Float64 (whatever the kernel's precision), and `C_o = Uᴴ·M2L_o·V`. From `tol` =
-1e-8 up, from the eigenvectors of `Σ_o M2L_o·M2L_oᴴ` and `Σ_o M2L_oᴴ·M2L_o` (for a
-covariant kernel from the class products, permuted: 16 products in 3D in place of
-316); their eigenvalues, the squares of the singular values, leave the operators an
-error floor of 1e-9 to 2e-9 of the largest entry. Below, from the triangular factor
-of a QR of the stacked forms taken in blocks of offsets (the singular values of `R`
-are those of the stack, to rounding), which reaches the cutoff (2D, p = 14: 3e-13
-at a cutoff of 1.2e-12, where the squares leave 1e-9) at 20 to 30 times the cost:
-measured, the same ranks and errors from both at the default cutoffs of 3D Laplace
-p = 8 (8.7e-8; 0.5 s against 10.7 s) and the 3D Stokeslet p = 8 (4.5e-7; 3.9 s
-against 102 s).
+in Float64 (whatever the kernel's precision), and `C_o = Uᴴ·M2L_o·V`. Three routes
+(`route=:auto` chooses by `tol`, the deflated one where `deflate`):
+
+- **`:gram`, from `tol` = 1e-8 up:** the eigenvectors of `Σ_o M2L_o·M2L_oᴴ` and
+  `Σ_o M2L_oᴴ·M2L_o` (for a covariant kernel from the class products, permuted: 16
+  products in 3D in place of 316). Their eigenvalues, the squares of the singular
+  values, leave the operators an error floor of 1e-9 to 2e-9 of the largest entry.
+- **`:deflated`, from 1e-13 to 1e-8 (the black box's):** the Gram's eigenvectors above `1e-6` of the
+  largest singular value (`U₀`, `V₀`), then the Gram of the stack projected off them,
+  `Σ_o (I − U₀U₀ᴴ)·M2L_o·M2L_oᴴ·(I − U₀U₀ᴴ)` (and the same for `V`), formed offset by
+  offset. Its entries are at most `1e-12` of the first Gram's, so its rounding is too:
+  its eigenvectors above `tol` resolve singular values to about `1e-14` of the
+  largest. `sectors` (the black box's, `_bb_sectors`) splits both Grams into the blocks
+  of the reflections' parities, which they cannot couple; each offset's projection
+  and Gram then cost an eighth (in 3D). The Gram's eigenvectors near `1e-6` are
+  inaccurate, and the second Gram makes up for them with vectors of its own: none to
+  two more than the QR route's rank for the black box, but 28 more for the cube
+  method's nearly full-rank operators at `p = 12` (651 of 728 against 623; cutoff
+  1.3e-12), whose FMM error rose tenfold. So the cube and harmonic methods keep the QR
+  route.
+- **`:qr`, below 1e-8 without `deflate`, and below 1e-13:** the triangular factor of a
+  QR of the stacked forms taken in blocks of offsets (the singular values of `R` are
+  those of the stack, to rounding).
+
+Measured on 18 cores (3D Laplace, the default cutoffs; `bench/method_comparison/bb_compress.jl`):
+the deflated route by sectors gave the QR route's ranks and errors at `p = 10`
+(cutoff 3.7e-9, rank 275, 2.9 s against 24.2 s) and `p = 12` (9.4e-11, rank 409, 6.6 s
+against 66.5 s); without the sectors 5.4 and 12.3 s. Earlier, the Gram and QR routes
+agreed at 3D Laplace `p = 8` (8.7e-8; 0.5 s against 10.7 s) and the 3D Stokeslet `p = 8`
+(4.5e-7; 3.9 s against 102 s).
 """
-function _bb_compress(A::Vector{Matrix{T}}, sc, tol::Float64, interp::Float64, nfar::Int) where {T}
+function _bb_compress(A::Vector{Matrix{T}}, sc, tol::Float64, interp::Float64, nfar::Int;
+                      sectors=nothing, deflate::Bool=false, route::Symbol=:auto) where {T}
     W = T <: Complex ? ComplexF64 : Float64
-    N = size(A[1], 1)
-    dense(f) = Matrix{W}(_bb_dense(A, sc, f))
-    if tol >= 1e-8
-        Gu = zeros(W, N, N); Gv = zeros(W, N, N)
-        if sc === nothing
-            for f in 1:nfar
-                a = dense(f)
-                mul!(Gu, a, a', true, true)
-                mul!(Gv, a', a, true, true)
-            end
-        else
-            Pu = [Matrix{W}(a) * Matrix{W}(a)' for a in A]
-            Pv = [Matrix{W}(a)' * Matrix{W}(a) for a in A]
-            for f in 1:nfar
-                c = sc.class[f]; idx = sc.idx[f]; sgn = sc.sgn[f]
-                @inbounds for j in 1:N, i in 1:N
-                    s = sgn[i] * sgn[j]
-                    Gu[idx[i], idx[j]] += s * Pu[c][i, j]
-                    Gv[idx[i], idx[j]] += s * Pv[c][i, j]
-                end
-            end
-        end
-        eb(G) = (e = eigen(Hermitian(G)); σ2 = reverse(e.values); r = max(1, count(>(tol^2 * σ2[1]), σ2));
-                 e.vectors[:, end:-1:end-r+1])
-        U = eb(Gu); V = eb(Gv)
-    else
-        Ru = zeros(W, 0, N); Rv = zeros(W, 0, N)
+    N1, N2 = size(A[1])                     # targets × sources (the black box's square)
+    route === :auto && (route = tol >= 1e-8 ? :gram : deflate && tol >= 1e-13 ? :deflated : :qr)
+    su = sectors === nothing || route === :qr ? [collect(1:N1)] : sectors
+    sv = sectors === nothing || route === :qr ? [collect(1:N2)] : sectors
+    if route === :gram
+        Gu, Gv = _bb_grams(A, sc, nfar, W)
+        λ1 = maximum(s -> eigmax(Hermitian(Gu[s, s])), su)
+        Uc = [_bb_top(Gu[s, s], tol^2 * λ1) for s in su]
+        Vc = [_bb_top(Gv[s, s], tol^2 * λ1) for s in sv]
+    elseif route === :deflated
+        Uc, Vc = _bb_deflated_bases(A, sc, tol, nfar, W, su, sv)
+    elseif route === :qr
+        dense(f) = Matrix{W}(_bb_dense(A, sc, f))
+        Ru = zeros(W, 0, N1); Rv = zeros(W, 0, N2)
         for f0 in 1:8:nfar
             fs = f0:min(f0 + 7, nfar)
             Ru = Matrix(qr(vcat(Ru, (dense(f)' for f in fs)...)).R)        # Ruᴴ·Ru = Σ M2L·M2Lᴴ
             Rv = Matrix(qr(vcat(Rv, (dense(f) for f in fs)...)).R)         # Rvᴴ·Rv = Σ M2Lᴴ·M2L
         end
-        sb(F) = (r = max(1, count(>(tol * F.S[1]), F.S)); r)
+        sb(F) = count(>(tol * F.S[1]), F.S)
         Fu = svd(Ru'); Fv = svd(Rv)
-        U = Fu.U[:, 1:sb(Fu)]; V = Fv.V[:, 1:sb(Fv)]
+        Uc = [Fu.U[:, 1:sb(Fu)]]; Vc = [Fv.V[:, 1:sb(Fv)]]
+    else
+        throw(ArgumentError("route must be :auto, :gram, :deflated or :qr"))
     end
-    C = Array{T,3}(undef, size(U, 2), size(V, 2), nfar)
-    Ut = Matrix(U')
-    for f in 1:nfar
-        C[:, :, f] = Ut * dense(f) * V
-    end
+    # at least one vector a side (an operator that vanishes)
+    sum(B -> size(B, 2), Uc) == 0 && (Uc[1] = Matrix{W}(I, length(su[1]), 1))
+    sum(B -> size(B, 2), Vc) == 0 && (Vc[1] = Matrix{W}(I, length(sv[1]), 1))
+    C = _bb_cores(A, sc, nfar, Uc, Vc, su, sv, T, W)
+    U = _bb_place(Uc, su, N1); V = _bb_place(Vc, sv, N2)
     return BBCompression{T}(Matrix{T}(U), Matrix{T}(V'), C, tol, interp)
 end
+
+# the eigenvectors of a Hermitian matrix with eigenvalues above thr, the largest first
+_bb_top(G, thr) = (e = eigen(Hermitian(G)); e.vectors[:, reverse(findall(>(thr), e.values))])
+# the bases of the sectors (their rows), placed in the rows of their sectors: one matrix, the sectors' columns in turn
+function _bb_place(Bs, secs, n)
+    out = zeros(eltype(Bs[1]), n, sum(B -> size(B, 2), Bs))
+    c = 0
+    for (B, s) in zip(Bs, secs)
+        out[s, c+1:c+size(B, 2)] = B
+        c += size(B, 2)
+    end
+    return out
+end
+# consecutive ranges of the given lengths
+_bb_ranges(ns) = (o = cumsum([0; ns]); [o[k]+1:o[k+1] for k in eachindex(ns)])
+
+# C_o = Uᴴ·M2L_o·V by sectors (the rows of each sector's basis are its own): each offset's form permuted to the
+# sectors' order once, then a product a sector; the offsets over Julia threads, BLAS on one thread
+function _bb_cores(A::Vector{<:Matrix}, sc, nfar::Int, Uc, Vc, su, sv, ::Type{T}, ::Type{W}) where {T,W}
+    cu = _bb_ranges(size.(Uc, 2)); cv = _bb_ranges(size.(Vc, 2))      # the bases' columns by sector
+    ru = _bb_ranges(length.(su)); rv = _bb_ranges(length.(sv))          # the rows of the permuted forms by sector
+    pu = reduce(vcat, su); pv = reduce(vcat, sv)
+    nu = last(cu[end]); nv = last(cv[end])
+    C = Array{T,3}(undef, nu, nv, nfar)
+    chunks = collect(Iterators.partition(1:nfar, cld(nfar, Threads.nthreads())))
+    nblas = BLAS.get_num_threads()
+    nblas > 1 && BLAS.set_num_threads(1)
+    try
+        Threads.@threads :dynamic for c in eachindex(chunks)
+            X = zeros(W, nu, length(pv)); Y = zeros(W, nu, nv)
+            for f in chunks[c]
+                a = Matrix{W}(_bb_dense(A, sc, f))[pu, pv]
+                for k in eachindex(su)
+                    mul!(view(X, cu[k], :), Uc[k]', view(a, ru[k], :))
+                end
+                for k in eachindex(sv)
+                    mul!(view(Y, :, cv[k]), view(X, :, rv[k]), Vc[k])
+                end
+                C[:, :, f] .= Y
+            end
+        end
+    finally
+        nblas > 1 && BLAS.set_num_threads(nblas)
+    end
+    return C
+end
+
+# Σ_o M2L_o·M2L_oᴴ and Σ_o M2L_oᴴ·M2L_o: per offset, or from the class products permuted (each offset's
+# permutation is a bijection, so the columns of a product land in distinct columns: threaded by column)
+function _bb_grams(A::Vector{<:Matrix}, sc, nfar::Int, ::Type{W}) where {W}
+    N1, N2 = size(A[1])
+    Gu = zeros(W, N1, N1); Gv = zeros(W, N2, N2)
+    if sc === nothing
+        for f in 1:nfar
+            a = Matrix{W}(A[f])
+            mul!(Gu, a, a', true, true)
+            mul!(Gv, a', a, true, true)
+        end
+        return Gu, Gv
+    end
+    Pu = [Matrix{W}(a) * Matrix{W}(a)' for a in A]
+    Pv = [Matrix{W}(a)' * Matrix{W}(a) for a in A]
+    for f in 1:nfar
+        c = sc.class[f]
+        _bb_scatter!(Gu, Pu[c], sc.idx_t[f], sc.sgn_t[f])
+        _bb_scatter!(Gv, Pv[c], sc.idx[f], sc.sgn[f])
+    end
+    return Gu, Gv
+end
+function _bb_scatter!(G, P, ix, sg)
+    Threads.@threads for j in axes(P, 2)
+        @inbounds for i in axes(P, 1)
+            G[ix[i], ix[j]] += sg[i] * sg[j] * P[i, j]
+        end
+    end
+    return G
+end
+
+"""
+    _bb_sectors(::Val{D}, p, nc) -> Vector{Vector{Int}}
+
+The entries of the black box's expansions (`nc` components of `p^D` Chebyshev
+coefficients, component major) by their parities under the reflections `x_k → −x_k`:
+`T_j(−x) = (−1)^j T_j(x)`, and a vector kernel's component `k` changes sign with axis
+`k`. The reflections act diagonally (±1), and for a covariant kernel the far offsets'
+Grams commute with them, so the Grams have no entries between sectors (`_bb_compress`).
+"""
+function _bb_sectors(::Val{D}, p::Int, nc::Int) where {D}
+    cart = CartesianIndices(ntuple(_ -> p, Val(D)))
+    N = p^D
+    lab = Vector{Int}(undef, nc * N)
+    for b in 1:nc, (n, J) in enumerate(cart)
+        bits = 0
+        for k in 1:D
+            bits |= ((J[k] - 1 + (nc > 1 && b == k ? 1 : 0)) & 1) << (k - 1)
+        end
+        lab[(b - 1) * N + n] = bits
+    end
+    return [findall(==(s), lab) for s in 0:(1 << D) - 1]
+end
+
+# the cutoff of the first Gram in the deflated route, where its eigenvectors are still accurate (its rounding is
+# ε of the largest eigenvalue, the square of the largest singular value)
+const _BB_DEFLATE = 1e-6
+
+# The bases of the deflated route (`_bb_compress`): the Gram's dominant eigenvectors, then those of the Gram of the
+# stack projected off them, sector by sector; the offsets over Julia threads, each thread its own Grams, BLAS on
+# one thread (the sectors' products are small).
+function _bb_deflated_bases(A::Vector{<:Matrix}, sc, tol::Float64, nfar::Int, ::Type{W}, su, sv) where {W}
+    N1, N2 = size(A[1])
+    Gu, Gv = _bb_grams(A, sc, nfar, W)
+    λ1 = maximum(s -> eigmax(Hermitian(Gu[s, s])), su)
+    U0 = [_bb_top(Gu[s, s], _BB_DEFLATE^2 * λ1) for s in su]
+    V0 = [_bb_top(Gv[s, s], _BB_DEFLATE^2 * λ1) for s in sv]
+    Gu = Gv = nothing
+    nt = Threads.nthreads()
+    chunks = collect(Iterators.partition(1:nfar, cld(nfar, nt)))
+    HU = [[zeros(W, length(s), length(s)) for s in su] for _ in chunks]
+    HV = [[zeros(W, length(s), length(s)) for s in sv] for _ in chunks]
+    nblas = BLAS.get_num_threads()
+    nblas > 1 && BLAS.set_num_threads(1)
+    try
+        Threads.@threads :dynamic for c in eachindex(chunks)
+            hu = HU[c]; hv = HV[c]
+            Bu = [zeros(W, length(s), N2) for s in su]; Bv = [zeros(W, N1, length(s)) for s in sv]
+            Tu = [zeros(W, size(B0, 2), N2) for B0 in U0]; Tv = [zeros(W, N1, size(B0, 2)) for B0 in V0]
+            for f in chunks[c]
+                a = Matrix{W}(_bb_dense(A, sc, f))
+                for k in eachindex(su)
+                    copyto!(Bu[k], view(a, su[k], :))
+                    mul!(Tu[k], U0[k]', Bu[k]); mul!(Bu[k], U0[k], Tu[k], -1, 1)        # (I − U₀U₀ᴴ)·M2L
+                    _bb_gram_add!(hu[k], Bu[k], false)
+                end
+                for k in eachindex(sv)
+                    copyto!(Bv[k], view(a, :, sv[k]))
+                    mul!(Tv[k], Bv[k], V0[k]); mul!(Bv[k], Tv[k], V0[k]', -1, 1)        # M2L·(I − V₀V₀ᴴ)
+                    _bb_gram_add!(hv[k], Bv[k], true)
+                end
+            end
+        end
+    finally
+        nblas > 1 && BLAS.set_num_threads(nblas)
+    end
+    # a sector's basis: U₀ and the deflated Gram's eigenvectors above the cutoff, orthonormalized together
+    function bases(B0s, Hs)
+        map(eachindex(B0s)) do k
+            B1 = _bb_top(Hermitian(sum(h[k] for h in Hs), :U), tol^2 * λ1)
+            B1 .-= B0s[k] * (B0s[k]' * B1)
+            Matrix(qr(hcat(B0s[k], B1)).Q)
+        end
+    end
+    return bases(U0, HU), bases(V0, HV)
+end
+# H += B·Bᴴ (the upper triangle), or Bᴴ·B
+_bb_gram_add!(H::Matrix{Float64}, B::Matrix{Float64}, t::Bool) = BLAS.syrk!('U', t ? 'T' : 'N', 1.0, B, 1.0, H)
+_bb_gram_add!(H::Matrix{ComplexF64}, B::Matrix{ComplexF64}, t::Bool) = BLAS.herk!('U', t ? 'C' : 'N', 1.0, B, 1.0, H)
 
 # M2M and L2L are pure interpolation (width independent); only the M2L scales.
 function rescale(ref::LevelOperators{T,R,BBExtras{D,R,T}}, m::BlackBox, w::Real) where {T,R,D}

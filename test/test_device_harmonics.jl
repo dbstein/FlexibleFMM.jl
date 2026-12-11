@@ -8,17 +8,19 @@ rng = MersenneTwister(45)
 const KDH = Laplace3D()
 const KDS = Stokeslet3D()
 
-@testset "Laplace: $(label)" for (label, m) in (("dense p = 10", SphericalHarmonics(KDH; p=10)),
-                                              ("low rank p = 12", SphericalHarmonics(KDH; p=12, tol=1e-9)))
+# compress: the translations compressed on shared bases (`BBCompressedM2L`, the default), or by class
+@testset "Laplace: $(label), compress $(compress)" for (label, m) in (("dense p = 10", SphericalHarmonics(KDH; p=10)),
+                                                                   ("low rank p = 12", SphericalHarmonics(KDH; p=12, tol=1e-9))),
+                                                    compress in (true, false)
     N = 4000
     pts = mixed_points3(rng, N)
     τ = randn(rng, N)
     targets = uniform_points3(rng, 300)
     f = FMM(m, pts; ppl=30, bbox=(P3(0, 0, 0), 1.0))
     st = build_expansions(f, pts, τ)
-    plan = DevicePlan(f)
+    plan = DevicePlan(f; compress=compress)
     @test plan.dev.far isa DeviceHarmonic && !plan.pinv && plan.nb == 1
-    @test length(plan.M2Lc[3]) == 34
+    @test compress ? plan.blocks isa FlexibleFMM.BBCompressedM2L : length(plan.M2Lc[3]) == 34
     ds = (sources=st.sources[1], τ=st.τ[1])
     device_build_expansions!(plan, ds; sorted=true)
     @test maximum(abs, plan.multipoles .- st.multipoles) < 1e-13 * maximum(abs, st.multipoles)
@@ -50,9 +52,30 @@ end
     targets = uniform_points3(rng, 200)
     f = FMM(m, pts; ppl=30, bbox=(P3(0, 0, 0), 1.0))
     st = build_expansions(f, pts, τ)
-    plan = DevicePlan(f)
-    @test plan.nb == 4 && all(size(G) == ((m.p + 1)^2, 4len) for (len, G) in plan.Gc)
     ds = (sources=st.sources[1], τ=st.τ[1])
+    # the class lists, the four blocks as columns of each pair and the coupling Ψ̂ += o·Φ̂ at the scatter
+    pc = DevicePlan(f; compress=false)
+    @test pc.nb == 4 && !isempty(pc.Gc) && all(size(G) == ((m.p + 1)^2, 4len) for (len, G) in pc.Gc)
+    device_build_expansions!(pc, ds; sorted=true)
+    @test maximum(abs, pc.locals .- st.locals) < 1e-11 * maximum(abs, st.locals)
+    # compressed (the default): the blocks as columns of the groups and of the lists by offset, the coupling
+    # split at the parent in the groups (Ψ_s + (s − P)·Φ_s gathered, − (t − P)·Φ̂_t stored) and the offset's
+    # in the lists; through the groups (forced on) and through the lists alone
+    try
+        FlexibleFMM._BB_GROUP_FILL[] = 1e-9
+        pg = DevicePlan(f)
+        @test pg.blocks isa FlexibleFMM.BBCompressedM2L && pg.blocks.nb == 4 && any(!isempty, pg.blocks.groups)
+        device_build_expansions!(pg, ds; sorted=true)
+        @test maximum(abs, pg.locals .- st.locals) < 1e-11 * maximum(abs, st.locals)
+    finally
+        FlexibleFMM._BB_GROUP_FILL[] = 0.4
+    end
+    pl = DevicePlan(f; block_m2l=false)
+    @test all(isempty, pl.blocks.groups)
+    device_build_expansions!(pl, ds; sorted=true)
+    @test maximum(abs, pl.locals .- st.locals) < 1e-11 * maximum(abs, st.locals)
+    plan = DevicePlan(f)
+    @test plan.blocks isa FlexibleFMM.BBCompressedM2L
     device_build_expansions!(plan, ds; sorted=true)
     @test maximum(abs, plan.multipoles .- st.multipoles) < 1e-13 * maximum(abs, st.multipoles)
     @test maximum(abs, plan.locals .- st.locals) < 1e-11 * maximum(abs, st.locals)

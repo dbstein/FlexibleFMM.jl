@@ -1,6 +1,7 @@
 # What is implemented: methods, kernels, devices, planning
 
-As of 2026-12-11 (`boxcode-cuda` after 9f2b2c1: the black box in 3D and on devices).
+As of 2026-12-11 (`boxcode-cuda` after 45203e4, the black box in 3D and on devices, and
+the device pass on the cube and harmonic methods that followed it).
 Kept up to date as capabilities change.
 Where no test covered a combination, it was run once on an RTX A6000 on 2026-12-11
 and is marked "checked".
@@ -29,16 +30,33 @@ The package has two solvers on one tree and one set of translation passes:
   groups of points with different density types, and target-only groups work too.
 - **Outputs:** `Potential()`, `Gradient()`, and `Pressure()` for the Stokes kernels.
 - **Translations:** the square and cube methods translate by FFT on the host
-  (`spectral_m2l.jl`). GPUs use one GEMM per symmetry class of far offsets. The
-  black box compresses its translations (shared bases, a hundredth of the
-  interpolation error) on the host and on devices; on a device, dense sibling groups
-  as one GEMM and the rest by offset in batched GEMMs, and its M2M/L2L by tensor
-  products (`docs/bbfmm.md`).
-- **The black box on GPUs** (Float32, a million points; `docs/bbfmm.md`): at `p = 8`
-  about the cube method's accuracy at 1.3–1.5 times its speed for Laplace and 1.5–2.4
-  times for the Stokeslet, on an A6000 and a Blackwell; a user kernel runs at the cost
-  of its own evaluations (`kernel=odd` in `bench/bench.jl`: 9.7–15.8 ms on the
-  Blackwell at `p = 8`, mostly its near field).
+  (`spectral_m2l.jl`). The black box compresses its translations (shared bases, a
+  hundredth of the interpolation error) on the host and on devices; on a device,
+  dense sibling groups as one GEMM and the rest by offset in batched GEMMs, and its
+  M2M/L2L by tensor products (`docs/bbfmm.md`). Its bases come from Gram matrices
+  split by the coefficients' parities, deflated below a cutoff of `1e-8` (Float64 at
+  `p ≥ 10`), which builds Laplace at `p = 10`, 12 and 14 in 6, 15 and 42 s on an
+  H100 node's 8 cores, 5–8 times faster than the QR it replaces; the cube and the
+  harmonics keep the QR below `1e-8`. On a device the 3D cube and both
+  harmonic methods use the same compressed translations by default (the cube's
+  cutoff `2e-8·10^(−0.7(p−6))`, at least `8ε`; the harmonics' full rank);
+  `DevicePlan(…; compress=false)` keeps one GEMM per symmetry class, as the 2D
+  methods do.
+- **The 3D methods on GPUs, side by side** (a million points;
+  `docs/notes/method_comparison.md`):
+  - Float32 on an A6000: for Laplace the cube, the harmonics and the black box are
+    within 15% of each other at matched accuracy; for the Stokeslet the black box is
+    fastest, the cube 2–12% slower (with 1.5–2.2 times the error), the harmonics
+    1.3–2 times.
+  - Float64 on an H100, Laplace: the black box is fastest down to about 1e-8, and
+    on uniform points to 2e-11 (1.2–1.6 times the cube); on clustered points the cube
+    is about 10% faster below 1e-9. The harmonics are slowest and stop near 2e-9.
+  - Float64 on an H100, the Stokeslet: the black box is fastest at every accuracy,
+    1.7–1.9 times the cube and the harmonics at 2e-6, 2.4 times the cube at 1e-7.
+  - Float64 on an A6000 runs 26–37 times slower than on the H100.
+  - A user kernel runs at the cost of its own evaluations (`kernel=odd` in
+    `bench/bench.jl`: 9.7–15.8 ms on the Blackwell at `p = 8`, mostly its near
+    field).
 - **The black box and derivative densities:** dipoles, rotlets and doublets converge
   more slowly in `p` than charges (the interpolant is differentiated): the worst 3D
   M2L error at p = 6 is up to 1e-3 for charges, 3e-3 for dipoles, 5.5e-3 for rotlets and
@@ -67,6 +85,8 @@ The package has two solvers on one tree and one set of translation passes:
 - **Input:** a smooth density, a host callable, on a square or a cube, in free space.
   The tree is refined on the host.
 - **On a device:** Float32, Float64, complex and dual densities; Metal in Float32.
+  Translations by parent pairs; `DeviceBoxCode(…; compress=true)` takes the particle
+  FMM's compressed ones instead, 0.72–1.08 times as fast on CUDA (`docs/boxcode.md`).
 
 | method | host | GPU |
 |---|---|---|
@@ -117,7 +137,9 @@ The package has two solvers on one tree and one set of translation passes:
 
 - **Broken:** `Yukawa2D` on GPUs.
 - **Missing:** the Yukawa harmonic method on GPUs; complex expansions on Metal;
-  rotlets with `StokesHarmonics`; stresslets and pressure with the black box.
+  rotlets with `StokesHarmonics`; stresslets and pressure with the black box (both
+  fit, with a Laplace expansion beside the Stokeslet's for each:
+  `docs/notes/method_comparison.md`).
 - **Not run:** the black box on Metal (`docs/notes/boxcode_cuda_to_metal.md`,
   section 9).
 - **The box code:** no gradients or pressure, no Helmholtz or Yukawa, the harmonic

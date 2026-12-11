@@ -1,0 +1,32 @@
+# boxcode_translations.jl, an RTX A6000 (ccblin013), Float32, cuda_f32_wisdom.toml of 2026-12-10; the default cutoff
+paper  1e-03 | q  8 n 10 p 6 L 4 N     61440 | parent pairs true :    0.400 ms err 4.42e-07 (build  22.5 s) | compressed:    0.462 ms err 4.17e-07 (build   9.9 s) | ratio 0.86 | diff 2.8e-07 | tol·scale 3.0e-04
+two    1e-03 | q  7 n  8 p 4 L 6 N    302869 | parent pairs true :    0.614 ms err 7.45e-07 (build   0.1 s) | compressed:    0.770 ms err 6.85e-07 (build   0.6 s) | ratio 0.80 | diff 2.4e-07 | tol·scale 7.1e-04
+two    1e-05 | q 10 n 12 p 8 L 6 N    967000 | parent pairs true :    2.747 ms err 1.26e-06 (build   0.4 s) | compressed:    2.545 ms err 1.31e-06 (build   0.7 s) | ratio 1.08 | diff 1.7e-06 | tol·scale 6.9e-06
+many   1e-03 | q  6 n  7 p 4 L 9 N   3306960 | parent pairs true :    4.325 ms err 9.75e-07 (build   0.1 s) | compressed:    4.805 ms err 8.84e-07 (build   0.1 s) | ratio 0.90 | diff 4.6e-07 | tol·scale 1.5e-03
+many   1e-05 | q  9 n 11 p 6 L 9 N  12258135 | parent pairs true :   20.855 ms err 1.99e-06 (build   0.2 s) | compressed:   20.952 ms err 1.70e-06 (build   0.4 s) | ratio 1.00 | diff 1.3e-06 | tol·scale 1.5e-05
+flow   1e-03 | q  9 n 11 p 6 L 5 N    352836 | parent pairs true :    4.145 ms err 1.12e-06 (build   5.3 s) | compressed:    5.793 ms err 9.85e-06 (build   5.2 s) | ratio 0.72 | diff 9.9e-06 | tol·scale 1.3e-03
+flow   1e-04 | q  9 n 11 p 6 L 6 N    643707 | parent pairs true :    7.056 ms err 2.97e-06 (build   1.6 s) | compressed:    8.634 ms err 1.04e-05 (build   2.9 s) | ratio 0.82 | diff 9.6e-06 | tol·scale 1.3e-04
+exit 0
+
+# CUT=1e-5 and CUT=1e-4, CASES=paper@1e-3,two@1e-3,many@1e-3,flow@1e-3,flow@1e-4
+== cutoff 1e-5
+paper  1e-03 | q  8 n 10 p 6 L 4 N     61440 | parent pairs true :    0.409 ms err 4.42e-07 (build  21.9 s) | compressed:    0.438 ms err 4.68e-06 (build   9.9 s) | ratio 0.93 | diff 4.7e-06 | tol·scale 3.0e-04
+two    1e-03 | q  7 n  8 p 4 L 6 N    302869 | parent pairs true :    0.598 ms err 7.45e-07 (build   0.0 s) | compressed:    0.738 ms err 6.85e-07 (build   0.9 s) | ratio 0.81 | diff 2.4e-07 | tol·scale 7.1e-04
+many   1e-03 | q  6 n  7 p 4 L 9 N   3306960 | parent pairs true :    4.411 ms err 9.75e-07 (build   0.2 s) | compressed:    4.846 ms err 8.84e-07 (build   0.1 s) | ratio 0.91 | diff 4.6e-07 | tol·scale 1.5e-03
+flow   1e-03 | q  9 n 11 p 6 L 5 N    352836 | parent pairs true :    4.097 ms err 1.12e-06 (build   5.6 s) | compressed:    4.551 ms err 3.46e-05 (build   4.2 s) | ratio 0.90 | diff 3.4e-05 | tol·scale 1.3e-03
+flow   1e-04 | q  9 n 11 p 6 L 6 N    643707 | parent pairs true :    7.167 ms err 2.97e-06 (build   1.2 s) | compressed:    7.058 ms err 3.66e-05 (build   1.8 s) | ratio 1.02 | diff 3.6e-05 | tol·scale 1.3e-04
+== cutoff 1e-4
+paper  1e-03 | q  8 n 10 p 6 L 4 N     61440 | parent pairs true :    0.409 ms err 4.42e-07 (build  22.0 s) | compressed:    0.417 ms err 9.35e-05 (build   9.5 s) | ratio 0.98 | diff 9.3e-05 | tol·scale 3.0e-04
+two    1e-03 | q  7 n  8 p 4 L 6 N    302869 | parent pairs true :    0.619 ms err 7.45e-07 (build   0.1 s) | compressed:    0.756 ms err 6.22e-05 (build   0.8 s) | ratio 0.82 | diff 6.2e-05 | tol·scale 7.1e-04
+many   1e-03 | q  6 n  7 p 4 L 9 N   3306960 | parent pairs true :    4.409 ms err 9.75e-07 (build   0.0 s) | compressed:    4.680 ms err 9.51e-05 (build   0.1 s) | ratio 0.94 | diff 9.5e-05 | tol·scale 1.5e-03
+flow   1e-03 | q  9 n 11 p 6 L 5 N    352836 | parent pairs true :    4.168 ms err 1.12e-06 (build   5.3 s) | compressed:    3.730 ms err 3.37e-04 (build   3.8 s) | ratio 1.12 | diff 3.4e-04 | tol·scale 1.3e-03
+flow   1e-04 | q  9 n 11 p 6 L 6 N    643707 | parent pairs true :    7.175 ms err 2.97e-06 (build   1.4 s) | compressed:    6.268 ms err 3.36e-04 (build   1.6 s) | ratio 1.14 | diff 3.4e-04 | tol·scale 1.3e-04
+
+# boxcode_translation_share.jl
+paper  1e-03 p 6 | all   0.412 ms | near   0.240 | passes   0.147 | translations   0.099 ms = 24.1% of all
+two    1e-03 p 4 | all   0.615 ms | near   0.370 | passes   0.211 | translations   0.104 ms = 17.0% of all
+two    1e-05 p 8 | all   2.812 ms | near   1.293 | passes   1.352 | translations   1.153 ms = 41.0% of all
+many   1e-03 p 4 | all   4.357 ms | near   2.607 | passes   1.547 | translations   1.241 ms = 28.5% of all
+many   1e-05 p 6 | all  20.864 ms | near  12.908 | passes   6.943 | translations   6.143 ms = 29.4% of all
+flow   1e-03 p 6 | all   4.154 ms | near   2.550 | passes   1.541 | translations   1.252 ms = 30.1% of all
+flow   1e-04 p 6 | all   7.091 ms | near   4.302 | passes   2.638 | translations   2.343 ms = 33.0% of all

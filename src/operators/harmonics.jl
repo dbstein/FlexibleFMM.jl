@@ -215,13 +215,40 @@ rows of state (the values of negative `m` follow by conjugation).
     return acc
 end
 
-# add the complex value (re, im) to the (n, m) entry of a real column
-@inline function _acc!(col, n::Int, m::Int, re, im)
+# the same at K points at once, f(acc, n, m, vr, vi) with K-tuples vr, vi: what f reads and forms
+# from the coefficients of a term (the device's local expansion) serves all K points (the leaf
+# evaluation's targets of a work-item)
+@inline function _fold_regular(f::F, acc, x̂s::NTuple{K,SVector{3,T}}, nmax::Int, tb::HarmonicTables) where {F,K,T}
+    xs = map(x -> x[1], x̂s); ys = map(x -> x[2], x̂s); zs = map(x -> x[3], x̂s)
+    r2 = map(x -> x[1] * x[1] + x[2] * x[2] + x[3] * x[3], x̂s)
+    sr = ntuple(_ -> one(T), Val(K)); si = ntuple(_ -> zero(T), Val(K))
+    @inbounds for m in 0:nmax
+        acc = f(acc, m, m, sr, si)
+        pr = map(zero, sr); pi = map(zero, si); cr = sr; ci = si
+        for n in m+1:nmax
+            t = tidx(n, m)
+            a = tb.a[t]; b = tb.b[t]
+            nr = map((z, r, c, q) -> (a * z) * c - (b * r) * q, zs, r2, cr, pr)
+            ni = map((z, r, c, q) -> (a * z) * c - (b * r) * q, zs, r2, ci, pi)
+            acc = f(acc, n, m, nr, ni)
+            pr = cr; pi = ci; cr = nr; ci = ni
+        end
+        if m < nmax
+            e = tb.e[m+1]
+            sr, si = map((x, y, u, v) -> -e * (x * u - y * v), xs, ys, sr, si), map((x, y, u, v) -> -e * (x * v + y * u), xs, ys, sr, si)
+        end
+    end
+    return acc
+end
+
+# add the complex value (re, im) to the (n, m) entry of a real column (of its block at offset o)
+@inline _acc!(col, n::Int, m::Int, re, im) = _acc!(col, 0, n, m, re, im)
+@inline function _acc!(col, o::Int, n::Int, m::Int, re, im)
     @inbounds if m == 0
-        col[n*n+1] += re
+        col[o+n*n+1] += re
     else
-        col[n*n+2m] += re
-        col[n*n+2m+1] += im
+        col[o+n*n+2m] += re
+        col[o+n*n+2m+1] += im
     end
     return nothing
 end
@@ -458,6 +485,16 @@ end
     return _fold_regular(zero(S), x̂, p, tb) do acc, n, mm, vr, vi
         lr, li = _get(L, n, mm)
         mm == 0 ? acc + w(n) * (lr * vr) : acc + w(n) * (2 * (lr * vr + li * vi))
+    end
+end
+# at K points at once (the coefficients read once)
+@inline function _harmonic_potential(L, x̂s::NTuple{K,SVector{3}}, p::Int, tb::HarmonicTables) where {K}
+    S = promote_type(eltype(L), eltype(x̂s[1]))
+    return _fold_regular(ntuple(_ -> zero(S), Val(K)), x̂s, p, tb) do accs, n, mm, vr, vi
+        lr, li = _get(L, n, mm)
+        wr = mm == 0 ? lr : 2lr
+        wi = mm == 0 ? zero(li) : 2li
+        map((acc, a, b) -> acc + (wr * a + wi * b), accs, vr, vi)
     end
 end
 # ∇̂Φ = Σ_{n',m'} A conj Υ̃_{n'}^{m'}(x̂), the three coefficient sets A^x, A^y, A^z of degree
@@ -701,40 +738,47 @@ end
 
 # the contributions of one source to the entries of order `m` only; a dipole's come
 # from the chains m−1, m, m+1 (the three terms of the derivative identities)
-@inline function _accumulate_order!(col, x̂::SVector{3}, p::Int, tb::HarmonicTables, τ::Number, m::Int)
+@inline _accumulate_order!(col, x̂::SVector{3}, p::Int, tb::HarmonicTables, τ::Number, m::Int) =
+    _accumulate_order!(col, (0,), x̂, p, tb, (τ,), m)
+@inline _accumulate_order!(col, x̂::SVector{3}, p::Int, tb::HarmonicTables, d::Dipole{3}, m::Int) =
+    _accumulate_order!(col, (0,), x̂, p, tb, (d.d,), m)
+# the same into several blocks of a column at once, block k at offset offs[k] with its own
+# charge (or dipole vector) τs[k]: each chain is computed once for all the blocks (Stokes)
+@inline function _accumulate_order!(col, offs::NTuple{K,Int}, x̂::SVector{3}, p::Int, tb::HarmonicTables,
+                                    τs::NTuple{K,Number}, m::Int) where {K}
     _fold_chain(nothing, x̂, m, p, tb) do _, n, mm, vr, vi
-        _acc!(col, n, mm, τ * vr, -τ * vi)
+        map(@inline((o, τ) -> _acc!(col, o, n, mm, τ * vr, -τ * vi)), offs, τs)
         nothing
     end
     return col
 end
-@inline function _accumulate_order!(col, x̂::SVector{3}, p::Int, tb::HarmonicTables, d::Dipole{3}, m::Int)
-    dx, dy, dz = d.d[1], d.d[2], d.d[3]
+@inline function _accumulate_order!(col, offs::NTuple{K,Int}, x̂::SVector{3}, p::Int, tb::HarmonicTables,
+                                    ds::NTuple{K,SVector{3}}, m::Int) where {K}
     if m >= 1                                                    # from the chain m−1: the (n′+1, m′+1) term
         _fold_chain(nothing, x̂, m - 1, p - 1, tb) do _, n′, m′, ur, ui
             n = n′ + 1
             c = (@inbounds tb.cm[tidx(n, m)]) / 2
-            _acc!(col, n, m, -c * (dx * ur - dy * ui), c * (dx * ui + dy * ur))
+            map(@inline((o, d) -> _acc!(col, o, n, m, -c * (d[1] * ur - d[2] * ui), c * (d[1] * ui + d[2] * ur))), offs, ds)
             nothing
         end
     end
     if m <= p - 1                                                # from the chain m: the (n′+1, m′) term
         _fold_chain(nothing, x̂, m, p - 1, tb) do _, n′, m′, ur, ui
             n = n′ + 1
-            c = (@inbounds tb.cz[tidx(n, m)]) * dz
-            _acc!(col, n, m, c * ur, -c * ui)
+            c = @inbounds tb.cz[tidx(n, m)]
+            map(@inline((o, d) -> _acc!(col, o, n, m, c * d[3] * ur, -c * d[3] * ui)), offs, ds)
             nothing
         end
     end
     if m + 1 <= p - 1                                            # from the chain m+1: the (n′+1, m′−1) term
         _fold_chain(nothing, x̂, m + 1, p - 1, tb) do _, n′, m′, ur, ui
             n = n′ + 1
-            if m >= 1
-                c = (@inbounds tb.cp[tidx(n, m)]) / 2
-                _acc!(col, n, m, c * (dx * ur + dy * ui), c * (dy * ur - dx * ui))
+            if m >= 1                                            # (one name a branch: a closure's capture assigned twice is boxed)
+                ch = (@inbounds tb.cp[tidx(n, m)]) / 2
+                map(@inline((o, d) -> _acc!(col, o, n, m, ch * (d[1] * ur + d[2] * ui), ch * (d[2] * ur - d[1] * ui))), offs, ds)
             else
-                c = @inbounds tb.cp[tidx(n, 0)]
-                _acc!(col, n, 0, c * (dx * ur + dy * ui), zero(ur))
+                c0 = @inbounds tb.cp[tidx(n, 0)]
+                map(@inline((o, d) -> _acc!(col, o, n, 0, c0 * (d[1] * ur + d[2] * ui), zero(ur))), offs, ds)
             end
             nothing
         end

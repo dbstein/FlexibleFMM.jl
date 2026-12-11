@@ -60,10 +60,23 @@ largest; by default `tol` is a hundredth of the interpolation error the method m
 at the width (on a `4^D` grid including the corners, at the nearest offsets), which
 keeps the compression below the method's own error for any kernel (a tenth raised the
 FMM's error 2.4–12 times). The bases come from the Gram matrices for cutoffs of `1e-8`
-and above, else from a blocked QR of the stacked operators and an SVD of `R`: the Gram
-route leaves the operators a floor of 1–2e-9 of their largest entry, and the QR route
-costs 20–30 times as much (3D, `p = 8`: Laplace 0.5 s against 10.7 s, the Stokeslet
-3.9 s against 102 s, the same ranks and errors). Measured ranks: 3D Laplace `107/216` at `p = 6`,
+and above; the Gram route leaves the operators a floor of 1–2e-9 of their largest
+entry. Below, the Gram's eigenvectors above `1e-6` (`U₀`) deflate the stack, and the Gram
+of the stack projected off them, formed offset by offset, gives the rest: its entries
+are a millionth squared of the first Gram's and so is its rounding, which resolves
+singular values to about `1e-14` (below a cutoff of `1e-13`, a blocked QR of the stacked
+operators and an SVD of `R`). The reflections `x_k → −x_k` act on the Chebyshev
+coefficients by signs, and a covariant kernel's Grams commute with them, so both
+Grams split into the blocks of the coefficients' parities (8 in 3D): each offset's
+projection and Gram, and its compressed operator `Uᴴ·M2L_o·V`, cost an eighth
+(`_bb_compress`, `_bb_sectors`). Against the QR route, which took the cutoffs below
+`1e-8` before, on 18 cores: 3D Laplace `p = 10` (cutoff 3.7e-9) and `p = 12` (9.4e-11),
+the same ranks (275, 409) and errors, 2.9 and 6.6 s against 24.2 and 66.5 s (without the sectors
+5.4 and 12.3 s); at `p = 14` 19.8 s. On an H100's host, the whole build of a million points' plan at
+`p = 10`, 12 and 14 went from 28, 101 and 316 s to 6.0, 15 and 42 s. The cube and harmonic methods keep the QR
+route: near full rank (the cube's 623 of 728 at `p = 12`) the deflated route's extra vectors (28) raised the
+cube's FMM error tenfold (`docs/notes/method_comparison.md`). The Gram and QR routes agree at 3D `p = 8`
+(Laplace 0.5 s against 10.7 s, the Stokeslet 3.9 s against 102 s). Measured ranks: 3D Laplace `107/216` at `p = 6`,
 `182/512` at `p = 8`; Stokes `203/375` at `p = 5`; 2D Laplace `39/144` at `p = 12`.
 The compressed operators of the offsets are not related by signed permutations (the
 bases mix the coefficients), so they are kept per offset.
@@ -125,9 +138,18 @@ the black box's own (`src/device_bbfmm.jl`).
 A homogeneous kernel's levels share the operators (rescaled) and go at once; another
 kernel's go level by level, the bases padded to the largest rank. The groups' operators
 (`2^D·ru × (3^D − 1)·2^D·rv`, one per compression whose levels have groups) take at most
-2 GiB (`_BB_GROUP_BYTES`), the compressions of the most groups first; the pairs of the
-others go by offset. 512 MiB left the Stokeslet at `p = 8` (1.5 GB) without groups,
-1.5–1.8 times slower on a million points; no other case moved by more than 10%.
+an eighth of the device's memory and at least 2 GiB (`_BB_GROUP_BYTES`; the CUDA
+extension reports the memory, other backends get 2 GiB), the compressions of the most
+groups first; the pairs of the others go by offset. 512 MiB left the Stokeslet at
+`p = 8` (1.5 GB) without groups, 1.5–1.8 times slower on a million points; no other
+case moved by more than 10%. The operators grow with the ranks squared, and Float64 at
+high orders passes 2 GiB.
+
+The same translations serve the cube method in 3D and the harmonic methods
+(`DevicePlan(…; compress)`, on by default; `docs/kifmm.md`, `docs/harmonics.md`): their
+compressions are of their own operators, and the Stokes harmonic method's four
+expansions a box go as four columns (`nb`), its coupling `Ψ̂ += o·Φ̂` in the gathers and
+the groups' store.
 
 **The passes** go by tensor products, as DMK's (github.com/flatironinstitute/dmk):
 up, the children's moments contracted along axis 1 with the pairs of children that
@@ -173,7 +195,10 @@ RTX PRO 6000 Blackwell, ms:
 | odd, clustered | 11.6, 3.9e-4 | 14.2, 9.0e-6 | 15.8, 3.1e-6 | – |
 
 At `p = 8` the black box has about the cube method's accuracy (within a factor of 2
-either way) at 1.3–1.5 times its speed for Laplace and 1.5–2.4 times for the Stokeslet. The near field is most of the rest:
+either way) at 1.3–1.5 times its speed for Laplace and 1.5–2.4 times for the Stokeslet. That cube is the one of class translations. Since its own device pass it shares these
+translations and takes 9.9 and 21.3 ms (Laplace) and 37.6 and 95.0 ms (the Stokeslet) on
+the A6000's uniform and clustered points, within 15% of the black box
+(`docs/notes/method_comparison.md`, in Float64 too). The near field is most of the rest:
 4.4–6.9 ms of the A6000's Laplace times, and 19.8 of 22.6 ms for `odd` at `p = 6` on
 uniform points (an `exp`, a square root and a division a pair, the precise functions:
 a user kernel may write `@fastmath`). Smaller leaves move work to the far field: for
