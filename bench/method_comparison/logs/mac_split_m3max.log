@@ -1,0 +1,44 @@
+# mac_split.jl on an M3 Max, 12 threads, Float64, OpenBLAS: the host's up+down and self evaluation against the
+# device path's expansions and self evaluation on KernelAbstractions' CPU backend, the same points and tree.
+# KernelAbstractions 0.9 at 4c2633d (Laplace, then Stokes in a second run); KernelAbstractions 0.10 (POCL) at 416c375
+# with the fixes for Metal.jl 1.13. "rest" is the matvec minus the two (the input gather, the output scatter, and the
+# variation between calls, which can make it negative).
+== KernelAbstractions 0.9, kernel=laplace method=bb:6,bb:8 dist=uniform,clustered ppl=200,800
+12 threads, BLAS 12 LBTConfig([ILP64] libopenblas64_.dylib)
+uniform   laplace BB6  ppl  200  6 lev | host: up+down   585.3 (up   24.7) self    53.4 =   638.8 ms | KA: expansions   456.5 self    88.8 rest  74.6 =   619.9 ms | KA/host 0.78 1.66 0.97 | BBCompressedM2L
+uniform   laplace BB6  ppl  800  5 lev | host: up+down   103.5 (up   11.9) self   318.1 =   421.6 ms | KA: expansions   122.5 self   591.3 rest  77.0 =   790.8 ms | KA/host 1.18 1.86 1.88 | BBCompressedM2L
+uniform   laplace BB8  ppl  200  6 lev | host: up+down  1502.6 (up   82.2) self    58.9 =  1561.5 ms | KA: expansions  1924.9 self   100.4 rest  10.9 =  2036.1 ms | KA/host 1.28 1.70 1.30 | BBCompressedM2L
+uniform   laplace BB8  ppl  800  5 lev | host: up+down   254.0 (up   38.6) self   373.4 =   627.3 ms | KA: expansions   333.4 self   711.8 rest  49.8 =  1094.9 ms | KA/host 1.31 1.91 1.75 | BBCompressedM2L
+clustered laplace BB6  ppl  200 10 lev | host: up+down   712.5 (up   79.4) self   154.4 =   867.0 ms | KA: expansions   699.7 self   254.3 rest 115.7 =  1069.6 ms | KA/host 0.98 1.65 1.23 | BBCompressedM2L
+clustered laplace BB6  ppl  800  9 lev | host: up+down   293.9 (up   47.7) self   499.3 =   793.2 ms | KA: expansions   318.0 self   913.9 rest  43.4 =  1275.3 ms | KA/host 1.08 1.83 1.61 | BBCompressedM2L
+clustered laplace BB8  ppl  200 10 lev | host: up+down  1824.1 (up  267.0) self   150.5 =  1974.5 ms | KA: expansions  2037.8 self   260.6 rest 138.4 =  2436.8 ms | KA/host 1.12 1.73 1.23 | BBCompressedM2L
+clustered laplace BB8  ppl  800  9 lev | host: up+down   817.0 (up  168.2) self   520.3 =  1337.3 ms | KA: expansions   924.3 self   907.8 rest  43.0 =  1875.1 ms | KA/host 1.13 1.74 1.40 | BBCompressedM2L
+== KernelAbstractions 0.9, kernel=stokes method=bb:6
+12 threads, BLAS 12 LBTConfig([ILP64] libopenblas64_.dylib)
+uniform   stokes  BB6  ppl  200  6 lev | host: up+down  2841.9 (up  112.3) self   151.6 =  2993.5 ms | KA: expansions  4317.4 self   220.6 rest -53.4 =  4484.6 ms | KA/host 1.52 1.45 1.50 | BBCompressedM2L
+uniform   stokes  BB6  ppl  800  5 lev | host: up+down   545.6 (up   40.1) self  1124.7 =  1670.4 ms | KA: expansions   642.2 self  1594.2 rest 298.1 =  2534.5 ms | KA/host 1.18 1.42 1.52 | BBCompressedM2L
+clustered stokes  BB6  ppl  200 10 lev | host: up+down  3470.0 (up  364.0) self   455.2 =  3925.2 ms | KA: expansions  4349.1 self   612.0 rest -192.7 =  4768.4 ms | KA/host 1.25 1.34 1.21 | BBCompressedM2L
+clustered stokes  BB6  ppl  800  9 lev | host: up+down  1495.6 (up  205.7) self  1449.8 =  2945.4 ms | KA: expansions  1758.7 self  2230.9 rest 227.8 =  4217.3 ms | KA/host 1.18 1.54 1.43 | BBCompressedM2L
+== KernelAbstractions 0.10 (POCL), kernel=laplace method=bb:6,bb:8
+12 threads, KernelAbstractions 0.10.9, BLAS 12 LBTConfig([ILP64] libopenblas64_.dylib)
+uniform   laplace BB6  ppl  200  6 lev | host: up+down   569.9 (up   28.8) self    54.5 =   624.4 ms | KA: expansions   555.7 self   273.8 rest -42.0 =   787.5 ms | KA/host 0.97 5.03 1.26 | BBCompressedM2L
+uniform   laplace BB6  ppl  800  5 lev | host: up+down   103.8 (up   13.9) self   355.1 =   458.9 ms | KA: expansions   110.8 self   418.5 rest  68.6 =   598.0 ms | KA/host 1.07 1.18 1.30 | BBCompressedM2L
+uniform   laplace BB8  ppl  200  6 lev | host: up+down  1485.1 (up   85.7) self    57.9 =  1543.0 ms | KA: expansions  1626.4 self   312.7 rest  37.3 =  1976.4 ms | KA/host 1.10 5.40 1.28 | BBCompressedM2L
+uniform   laplace BB8  ppl  800  5 lev | host: up+down   227.3 (up   24.7) self   369.0 =   596.3 ms | KA: expansions   325.8 self   496.2 rest -16.9 =   805.1 ms | KA/host 1.43 1.34 1.35 | BBCompressedM2L
+clustered laplace BB6  ppl  200 10 lev | host: up+down   827.8 (up   78.6) self   156.8 =   984.6 ms | KA: expansions   663.3 self   387.7 rest   1.8 =  1052.8 ms | KA/host 0.80 2.47 1.07 | BBCompressedM2L
+clustered laplace BB6  ppl  800  9 lev | host: up+down   331.5 (up   39.8) self   494.4 =   825.8 ms | KA: expansions   357.3 self   670.8 rest  18.4 =  1046.5 ms | KA/host 1.08 1.36 1.27 | BBCompressedM2L
+clustered laplace BB8  ppl  200 10 lev | host: up+down  1929.0 (up  276.0) self   169.1 =  2098.0 ms | KA: expansions  1592.0 self   385.8 rest 166.0 =  2143.9 ms | KA/host 0.83 2.28 1.02 | BBCompressedM2L
+clustered laplace BB8  ppl  800  9 lev | host: up+down   805.7 (up  166.4) self   503.0 =  1308.7 ms | KA: expansions   674.7 self   660.3 rest  39.3 =  1374.3 ms | KA/host 0.84 1.31 1.05 | BBCompressedM2L
+== KernelAbstractions 0.10 (POCL), kernel=stokes method=bb:6
+12 threads, KernelAbstractions 0.10.9, BLAS 12 LBTConfig([ILP64] libopenblas64_.dylib)
+uniform   stokes  BB6  ppl  200  6 lev | host: up+down  3069.2 (up  117.0) self   172.6 =  3241.8 ms | KA: expansions  3635.3 self   880.1 rest -19.2 =  4496.2 ms | KA/host 1.18 5.10 1.39 | BBCompressedM2L
+uniform   stokes  BB6  ppl  800  5 lev | host: up+down   560.3 (up   36.2) self  1078.3 =  1638.6 ms | KA: expansions   558.1 self  1509.5 rest  -9.4 =  2058.1 ms | KA/host 1.00 1.40 1.26 | BBCompressedM2L
+clustered stokes  BB6  ppl  200 10 lev | host: up+down  3530.0 (up  420.8) self   420.5 =  3950.4 ms | KA: expansions  3351.9 self  1135.6 rest -185.4 =  4302.1 ms | KA/host 0.95 2.70 1.09 | BBCompressedM2L
+clustered stokes  BB6  ppl  800  9 lev | host: up+down  1502.9 (up  254.6) self  1394.4 =  2897.3 ms | KA: expansions  1342.7 self  2171.3 rest  57.4 =  3571.4 ms | KA/host 0.89 1.56 1.23 | BBCompressedM2L
+== KernelAbstractions 0.10 (POCL), dim=2 kernel=laplace method=bb:12 jlog=1: Laplace2D through Base.Math._log on both
+== paths (on POCL, Julia's logarithm in place of the OpenCL builtin)
+12 threads, KernelAbstractions 0.10.9, BLAS 12 LBTConfig([ILP64] libopenblas64_.dylib)
+uniform   laplace BB12 ppl  200  8 lev | host: up+down    44.7 (up   14.4) self   156.2 =   200.9 ms | KA: expansions    48.7 self   348.8 rest 113.7 =   511.2 ms | KA/host 1.09 2.23 2.54 | BBCompressedM2L
+uniform   laplace BB12 ppl  800  7 lev | host: up+down    20.4 (up    8.0) self   635.6 =   656.0 ms | KA: expansions    31.4 self   874.9 rest  36.8 =   943.0 ms | KA/host 1.54 1.38 1.44 | BBCompressedM2L
+clustered laplace BB12 ppl  200 11 lev | host: up+down    54.6 (up   18.8) self   330.3 =   384.9 ms | KA: expansions    63.4 self   568.8 rest  75.5 =   707.7 ms | KA/host 1.16 1.72 1.84 | BBCompressedM2L
+clustered laplace BB12 ppl  800 10 lev | host: up+down    29.9 (up   13.9) self  1347.6 =  1377.5 ms | KA: expansions    39.2 self  1717.2 rest -10.0 =  1746.3 ms | KA/host 1.31 1.27 1.27 | BBCompressedM2L

@@ -1,0 +1,17 @@
+# mac_log.jl on an M3 Max, 12 threads: the logarithm on KernelAbstractions' CPU backends. On POCL, Base.log is the
+# OpenCL builtin (SPIRVIntrinsics' device override) and Base.Math._log is Julia's own code compiled by POCL; on
+# KernelAbstractions 0.9 both are Julia's. An earlier run on POCL gave 1.06 and 2.91 G interactions/s for the 2D rows.
+== KernelAbstractions 0.10 (POCL), env=$KA10
+12 threads, KernelAbstractions 0.10.9, backend POCLBackend()
+Base log           KA   109.0 ms ( 2.46 G/s) | threaded loop    77.6 ms ( 3.46 G/s) | KA/loop 1.40 | agree 4e-16
+Julia log (_log)   KA    59.7 ms ( 4.50 G/s) | threaded loop    77.5 ms ( 3.46 G/s) | KA/loop 0.77 | agree 0e+00
+1/sqrt             KA    16.5 ms (16.26 G/s) | threaded loop    19.2 ms (13.99 G/s) | KA/loop 0.86 | agree 0e+00
+2D, Base log       KA   267.2 ms ( 1.00 G interactions/s)
+2D, Julia log      KA    90.0 ms ( 2.98 G interactions/s)
+== KernelAbstractions 0.9, env=.
+12 threads, KernelAbstractions 0.9.45, backend CPU(false)
+Base log           KA    78.4 ms ( 3.42 G/s) | threaded loop    79.1 ms ( 3.39 G/s) | KA/loop 0.99 | agree 0e+00
+Julia log (_log)   KA    78.2 ms ( 3.43 G/s) | threaded loop    81.0 ms ( 3.31 G/s) | KA/loop 0.97 | agree 0e+00
+1/sqrt             KA    19.3 ms (13.91 G/s) | threaded loop    19.2 ms (13.97 G/s) | KA/loop 1.00 | agree 0e+00
+2D, Base log       KA   108.9 ms ( 2.47 G interactions/s)
+2D, Julia log      KA   113.6 ms ( 2.36 G interactions/s)
