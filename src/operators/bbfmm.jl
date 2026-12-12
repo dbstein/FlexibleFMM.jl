@@ -629,7 +629,9 @@ _moment_order(::Type{<:SVector}) = 0
 _moment_order(::Type{<:Dipole}) = 1
 _moment_order(::Type{<:Rotlet}) = 1
 _moment_order(::Type{<:Doublet}) = 2
-_moment_order(::Type{T}) where {T<:Tuple} = maximum(map(_moment_order, fieldtypes(T)); init=0)
+# the tuples' by dispatch, which folds to a constant in a GPU kernel (`maximum` over `fieldtypes` did not, on Metal)
+_moment_order(::Type{Tuple{}}) = 0
+_moment_order(::Type{T}) where {T<:Tuple} = max(_moment_order(fieldtype(T, 1)), _moment_order(Base.tuple_type_tail(T)))
 _moment_ncomp(::Type{<:Number}, ::Val{D}) where {D} = 1
 _moment_ncomp(::Type{<:Dipole}, ::Val{D}) where {D} = 1
 _moment_ncomp(::Type{<:SVector{D}}, ::Val{D}) where {D} = D

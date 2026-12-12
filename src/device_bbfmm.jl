@@ -756,7 +756,7 @@ end
 @kernel function _bb_m2m_kernel!(Mp, @Const(T1), @Const(gparent), c0::Int, α, ::Val{P}, ::Val{D}, ::Val{nc}, ::Val{N}, ::Val{S1},
                                  ::Val{S2}) where {P,D,nc,N,S1,S2}
     w = @index(Group, Linear) - 1
-    l = @index(Local, Linear)
+    l = Int(@index(Local, Linear))                 # a UInt32 on Metal
     gs = @groupsize()[1]
     b1 = @localmem eltype(Mp) (S1,)
     b2 = @localmem eltype(Mp) (S2,)
@@ -782,7 +782,7 @@ end
 @kernel function _bb_l2l_kernel!(Pl, @Const(T1), @Const(gparent), c0::Int, α, ::Val{P}, ::Val{D}, ::Val{nc}, ::Val{N}, ::Val{S1},
                                  ::Val{S2}) where {P,D,nc,N,S1,S2}
     w = @index(Group, Linear) - 1
-    l = @index(Local, Linear)
+    l = Int(@index(Local, Linear))                 # a UInt32 on Metal
     gs = @groupsize()[1]
     b1 = @localmem eltype(Pl) (S1,)
     b2 = @localmem eltype(Pl) (S2,)
