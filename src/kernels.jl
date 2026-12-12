@@ -60,7 +60,10 @@ struct Laplace2D{T<:AbstractFloat} <: AbstractKernel
 end
 Laplace2D(::Type{T}=Float64) where {T<:AbstractFloat} = Laplace2D{T}(-1 / (4 * T(π)))
 floattype(::Laplace2D{T}) where {T} = T
-@inline (K::Laplace2D)(s::SVector{2}, t::SVector{2}) = K.c * log(_sqnorm(t - s))
+# `log` inlined at the call: Base leaves `log(::Float64)` a call in the near field's loops, and without the call the
+# host's 2D near field runs 1.2–1.4 times faster (M3 Max; bench/method_comparison/logs/mac_log2d_host_m3max.log).
+# The call site's `@inline` is generic: Float32 and Dual inline their own `log`, device backends their overrides.
+@inline (K::Laplace2D)(s::SVector{2}, t::SVector{2}) = K.c * @inline(log(_sqnorm(t - s)))
 @inline function gradient_t(K::Laplace2D, s::SVector{2}, t::SVector{2})
     d = t - s
     return (2 * K.c / _sqnorm(d)) * d
@@ -310,7 +313,7 @@ floattype(::Stokeslet2D{T}) where {T} = T
 @inline function (K::Stokeslet2D)(s::SVector{2}, t::SVector{2})
     d = t - s
     r2 = _sqnorm(d)
-    a = -K.c * log(r2) / 2
+    a = -K.c * @inline(log(r2)) / 2      # inlined, as in Laplace2D
     b = K.c / r2
     return SMatrix{2,2}(a + b * d[1] * d[1], b * d[2] * d[1], b * d[1] * d[2], a + b * d[2] * d[2])
 end
