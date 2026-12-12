@@ -8,6 +8,9 @@
 #  3. POCL with Julia's code (the overlays), the same cases.
 #  4. bench.jl's 2D Laplace row of the note's table, after the change, at 100–800 points per leaf (as mac_grid.sh): the
 #     host and KernelAbstractions 0.9 (this project's environment), POCL ($KA10).
+#  5. The OpenCL builtins left in POCL's kernels after the change: mac_pocl_builtins.jl ($KA10, FlexibleFMM at a scratch
+#     worktree, `wt`, holding 4c7955b's source).
+#  6. `sqrt`, `rsqrt` and `fma` on POCL, in the 3D Laplace interaction: mac_sqrt.jl.
 # The 2D host's `log` inlined: mac_log2d_host_m3max.log.
 
 == 1. host, 3D near field: exp and sincos called (A) and inlined (B)
@@ -189,3 +192,85 @@ Laplace BB12 / uniform               ppl=800  N=1000000   7 lev | tree   157.2 |
 DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.001 s, buffers and uploads 0.003 s, other 0.0 s
     plan: compile 0.000 s, gc 0.001 s; first matvec: compile 0.005 s, gc 0.001 s
 Laplace BB12 / clustered             ppl=800  N=1000000  11 lev | tree   134.9 | plan     6.3 | first  1549.6 | matvec  1537.4 ms (   650 kpts/s) | with tree  1672.4 ms | vs direct 8.7e-11
+
+== 5. OpenCL builtins left in POCL's kernels
+KernelAbstractions 0.10.9, FlexibleFMM at wt
+== laplace bb:6 3D
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _evaluate_leaves_kernel!    _Z3absl _Z3fmaddd
+   _pair_count!                _Z3absi
+   _pair_count!                _Z3absi
+   _pair_fill!                 _Z3absi
+== stokes bb:6 3D
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _evaluate_leaves_kernel!    _Z3absl _Z3fmaddd
+   _pair_count!                _Z3absi
+   _pair_count!                _Z3absi
+   _pair_fill!                 _Z3absi
+   _pair_fill!                 _Z3absi
+== yukawa:10 bb:6 3D
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _evaluate_leaves_kernel!    _Z3absl _Z3fmaddd _Z4fabsd _Z4sqrtd
+   _pair_count!                _Z3absi
+   _pair_count!                _Z3absi
+   _pair_fill!                 _Z3absi
+   _pair_fill!                 _Z3absi
+== helmholtz:10 bb:6 3D
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _evaluate_leaves_kernel!    _Z3absl _Z3cosd _Z3fmaddd _Z3sind _Z4fabsd _Z4sqrtd
+   _pair_count!                _Z3absi
+   _pair_count!                _Z3absi
+   _pair_fill!                 _Z3absi
+   _pair_fill!                 _Z3absi
+== laplace bb:12 2D
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _evaluate_leaves_kernel!    _Z3absl _Z3fmaddd
+   _pair_count!                _Z3absi
+   _pair_count!                _Z3absi
+   _pair_fill!                 _Z3absi
+   _pair_fill!                 _Z3absi
+== stokes bb:12 2D
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _evaluate_leaves_kernel!    _Z3absl _Z3fmaddd
+   _pair_count!                _Z3absi
+   _pair_count!                _Z3absi
+   _pair_fill!                 _Z3absi
+   _pair_fill!                 _Z3absi
+== laplace harmonics:8 3D
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _evaluate_leaves_kernel!    _Z3absl _Z3fmaddd
+   _pair_count!                _Z3absi
+   _pair_count!                _Z3absi
+   _pair_fill!                 _Z3absi
+   _pair_fill!                 _Z3absi
+   _s2m_harmonic_local_kernel! _Z3absl
+== laplace cube:6 3D
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _centers!                   _Z3powdd _Z4fabsd _Z8copysigndd
+   _evaluate_leaves_kernel!    _Z3absl _Z3fmaddd
+   _pair_count!                _Z3absi
+   _pair_count!                _Z3absi
+   _pair_fill!                 _Z3absi
+   _pair_fill!                 _Z3absi
+   _s2m_tiles_kernel!          _Z3absl _Z3fmaddd
+atomic max calls: 136, outside `atomic_max_device!` (the record of a throw): 0
+
+== 6. sqrt, rsqrt and fma on POCL
+12 threads, KernelAbstractions 0.10.9, backend POCLBackend()
+r² fma     1/r 1/sqrt_llvm  KA   17.9 ms (15.00 G/s) | loop   17.8 ms (15.11 G/s) | KA/loop 1.01 | agree 0e+00
+r² fma     1/r 1/sqrt       KA   19.1 ms (14.08 G/s) | loop   17.8 ms (15.09 G/s) | KA/loop 1.07 | agree 0e+00
+r² fma     1/r rsqrt        KA   19.2 ms (13.97 G/s) | loop   17.8 ms (15.08 G/s) | KA/loop 1.08 | agree 0e+00
+r² fma     1/r fastmath     KA   18.0 ms (14.94 G/s) | loop   17.8 ms (15.12 G/s) | KA/loop 1.01 | agree 0e+00
+r² muladd  1/r 1/sqrt_llvm  KA   19.2 ms (13.97 G/s) | loop   17.8 ms (15.12 G/s) | KA/loop 1.08 | agree 0e+00
+r² muladd  1/r 1/sqrt       KA   17.7 ms (15.14 G/s) | loop   17.8 ms (15.11 G/s) | KA/loop 1.00 | agree 0e+00
+r² muladd  1/r rsqrt        KA   18.0 ms (14.94 G/s) | loop   17.7 ms (15.13 G/s) | KA/loop 1.01 | agree 0e+00
+r² muladd  1/r fastmath     KA   18.5 ms (14.51 G/s) | loop   17.8 ms (15.05 G/s) | KA/loop 1.04 | agree 0e+00
+r² plain   1/r 1/sqrt_llvm  KA   20.4 ms (13.16 G/s) | loop   18.3 ms (14.68 G/s) | KA/loop 1.12 | agree 0e+00
+r² plain   1/r 1/sqrt       KA   18.5 ms (14.49 G/s) | loop   18.2 ms (14.76 G/s) | KA/loop 1.02 | agree 0e+00
+r² plain   1/r rsqrt        KA   18.3 ms (14.70 G/s) | loop   18.2 ms (14.73 G/s) | KA/loop 1.00 | agree 0e+00
+r² plain   1/r fastmath     KA   18.3 ms (14.64 G/s) | loop   18.3 ms (14.71 G/s) | KA/loop 1.00 | agree 0e+00

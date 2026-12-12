@@ -299,7 +299,22 @@ From FlexibleFMM's measurements, in rough order of importance:
        1.2–1.3 times the host's at 800 points per leaf in 2D, 1.0–1.25 in Helmholtz and
        0.9–1.0 in Yukawa. At 200 points per leaf it takes 1.7–4.5 times. The host's 2D
        is fastest at 100–200 points per leaf, so the 2D row's ratio stays near 2.5.
-       The Linux table's 2D row predates both.
+       The Linux table's 2D row predates both. The near field's kernel calls four
+       other builtins: `fma` (`_sqnorm`, `_dot`), `sqrt` (the radial kernels), `fabs`
+       and the integer `abs`. `fma` and `sqrt` run at the host's speed and match it bit
+       for bit: in the 3D Laplace interaction, 1.00–1.12 times the host loop, through
+       the builtins, `Base.sqrt_llvm` or `muladd` alike. OpenCL's double `rsqrt` is
+       1/√x bit for bit, and no faster. No other builtin slows POCL
+       (`mac_pocl_builtins.jl`, `mac_sqrt.jl`).
+     - *`sqrt`'s domain check, to measure on x86:* the radial kernels (`Yukawa3D`,
+       `Helmholtz3D`) take `Base.sqrt`, which throws on a negative argument. Laplace
+       and Stokes avoid the check with `_sqrt` (`Base.sqrt_llvm`), because on x86 its
+       throw kept LLVM from vectorizing the near field's loop over the sources. On the
+       M3 Max, LLVM removes the check from the radial kernels' loops: it proves
+       `_sqnorm`'s `fma(d₃, d₃, fma(d₂, d₂, d₁²))` non-negative, and Yukawa's loop
+       vectorizes its `sqrt`. If the throw survives on x86 (`code_llvm` of
+       `_direct_range` for `Yukawa3D`), `AbstractRadialKernel` should take `_sqrt` too,
+       a one-line change. GhostFMM's kernels should avoid the check either way.
      - *The expansions* cost 0.80–1.43 times the host's on POCL, less on clustered points,
        where POCL gets the tensor M2M and L2L. Both paths are bound by GEMMs. The device
        path's group GEMM reaches 350–490 GFlop/s with OpenBLAS (3D Laplace). With
