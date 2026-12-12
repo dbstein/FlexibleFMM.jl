@@ -1,0 +1,64 @@
+# Follow-up to pocl_grid_ccblin013.log: 3D Stokes, black box p = 8, on KernelAbstractions 0.10's CPU backend (POCL),
+# Float64, 16 threads, 2x Xeon Gold 6244; and the same pieces on the RTX A6000 in Float32.
+
+## pocl_stages.jl, N=1000000 PPL=200 P=8 KERN=stokes DIST=uniform (default group budget: 2 GiB, no groups)
+N=1000000 ppl=200 p=8 stokes, levels 6, merged true, blocks BBCompressedM2L, far DeviceChebyshev
+device_matvec! 138.219 s
+  m2l finish                 137.892 s   98.8%
+  evaluate (near + L2T)        1.127 s    0.8%
+  s2m                          0.153 s    0.1%
+  m2l blocks                   0.122 s    0.1%
+  l2l                          0.084 s    0.1%
+  m2m                          0.074 s    0.1%
+  gather + leaf locals         0.067 s    0.0%
+  scatter up                   0.051 s    0.0%
+
+## pocl_lists.jl, the same case: the pair lists' pieces
+nb 1 rv 473 ru 473 lb 64 lmax 34656 batches 542 (316 offsets in most)
+  list sum                   112.835 s
+  batched mul                 21.260 s
+  list gather                  1.430 s
+
+## pocl_stages.jl, the same case with GBYTES=8589934592 (groups on)
+device_matvec! 7.566 s
+  m2l blocks                   4.968 s   73.8%
+  evaluate (near + L2T)        1.038 s   15.4%
+  m2l finish                   0.245 s    3.6%
+  s2m                          0.151 s    2.2%
+  gather + leaf locals         0.094 s    1.4%
+  l2l                          0.091 s    1.4%
+  m2m                          0.078 s    1.2%
+  scatter up                   0.063 s    0.9%
+
+## pocl_stages.jl STAGES=0 GBYTES=8589934592 (host, from the grid: uniform 2197 ms at ppl 400, clustered 5459 ms at ppl 800)
+uniform ppl 400: device_matvec! 2.638 s (best of 3)
+uniform ppl 800: device_matvec! 2.550 s (best of 3)
+clustered ppl 400: device_matvec! 6.150 s (best of 3)
+clustered ppl 800: device_matvec! 5.869 s (best of 3)
+
+## pocl_gpu_lists.jl on the RTX A6000, Float32, 10^6 points, tree on the device (groups on in every case)
+laplace  BB8 clustered ppl 800 | 9 levels | matvec   35.43 ms | list pairs 160570, targets 2835, batches 6, lb 256
+    groups (+ compress)        5.95 ms
+    list GEMMs                 1.16 ms
+    list sum                   0.52 ms
+    list gather                0.48 ms
+stokes   BB6 clustered ppl 800 | 9 levels | matvec   58.01 ms | list pairs 160570, targets 2835, batches 11, lb 128
+    groups (+ compress)       18.26 ms
+    list GEMMs                 2.75 ms
+    list sum                   1.50 ms
+    list gather                0.88 ms
+stokes   BB8 clustered ppl 800 | 9 levels | matvec  102.80 ms | list pairs 160570, targets 2835, batches 22, lb 64
+    groups (+ compress)       44.30 ms
+    list GEMMs                10.48 ms
+    list sum                   3.53 ms
+    list gather                1.38 ms
+laplace  BB8 uniform   ppl 800 | 5 levels | matvec   21.70 ms | list pairs 9288, targets 192, batches 1, lb 96
+    groups (+ compress)        3.35 ms
+    list GEMMs                 0.24 ms
+    list gather                0.10 ms
+    list sum                   0.07 ms
+stokes   BB8 uniform   ppl 800 | 5 levels | matvec   46.98 ms | list pairs 9288, targets 192, batches 2, lb 64
+    groups (+ compress)       20.82 ms
+    list GEMMs                 1.23 ms
+    list sum                   0.16 ms
+    list gather                0.16 ms

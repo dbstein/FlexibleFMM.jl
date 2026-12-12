@@ -226,11 +226,47 @@ translates.
 
 From FlexibleFMM's measurements, in rough order of importance:
 
-1. **The CPU through KernelAbstractions** has not been measured against FlexibleFMM's
-   threaded host black box. KernelAbstractions 0.10's CPU backend is POCL, and Metal.jl
-   holds macOS on 0.9, whose CPU backend lacks local-memory tiles. If the KA CPU path
-   is much slower, CPU users need a host path, or have to accept the gap. Measure this
-   first.
+1. **The CPU through KernelAbstractions** costs 1.1–1.9 times the threaded host's
+   time on Linux (KernelAbstractions 0.10, whose CPU backend is POCL). The Mac, which
+   Metal.jl holds on KernelAbstractions 0.9 without local-memory tiles, is not yet
+   measured. Setup: FlexibleFMM's black box, Float64, 10⁶ points, 16 threads on both
+   paths (2× Xeon Gold 6244). Each path ran at 100–800 points per leaf, and the table
+   gives its best. Errors match.
+
+   | case | host | KA (POCL) | ratio |
+   |---|---|---|---|
+   | 3D Laplace p6, uniform / clustered | 517 / 823 ms | 845 / 1230 ms | 1.63 / 1.50 |
+   | 3D Laplace p8, uniform / clustered | 781 / 1532 ms | 974 / 1953 ms | 1.25 / 1.27 |
+   | 3D Stokes p6, uniform / clustered | 1580 / 2620 ms | 1889 / 3473 ms | 1.20 / 1.33 |
+   | 3D Stokes p8, uniform / clustered | 2197 / 5459 ms | 2550 / 5869 ms\* | 1.16 / 1.08 |
+   | 2D Laplace p12, uniform / clustered | 385 / 398 ms | 557 / 656 ms | 1.45 / 1.65 |
+   | box code, `paper` to `many`, fixed plans | 0.057–3.80 s | 0.096–4.87 s | 1.28–1.92 |
+
+   - **Where the gap is:** the ratio is largest where the near field dominates, at low
+     order and on the box code's small problems. POCL's near-field kernels are the
+     likely cause, but the device path doesn't time stages, so this is unconfirmed.
+     The host's M2M and L2L are still dense GEMMs, so a tuned host would gain a little.
+   - **POCL wants larger leaves:** its best was at 400–800 points per leaf, against
+     200–400 on the host.
+   - \* **Stokes p8 needed a larger group budget.** As measured, POCL took 88–289 s at
+     100–200 points per leaf and 2.4–2.8 times the host's time at 400–800. FlexibleFMM's
+     CPU backend reports no memory (`_device_memory`), so its sibling-group operators
+     get the 2 GiB floor. Stokes p8 in Float64 needs 3.0 GB, so every pair went through
+     the lists by offset. There, one kernel, `_bb_list_sum!`, took 113 of the 138 s: each
+     batch's launch covers all targets and skips the pairs outside the batch
+     (1.7·10¹² loop steps at 542 batches). With an 8 GB budget the matvec takes 2.6 and
+     5.9 s, the table's starred numbers. FlexibleFMM's CPU backend now reports the
+     machine's memory, which brought the 138 s case to 7.8 s with no setting changed.
+   - **For GhostFMM:** take the group budget from the CPU's memory, as FlexibleFMM now
+     does, and launch each batch's list sum over just the targets the batch touches. On GPUs, with groups,
+     the list sum is at most 3.5% of a matvec (A6000, Float32, 10⁶ clustered points).
+     It matters wherever the groups don't fit: Float64 at high orders (the A6000 at
+     Stokes p10), and Metal, which also reports no memory.
+   - **Conclusion:** no separate host path. KernelAbstractions on the CPU costs
+     1.1–1.9 times the host. The Mac's KernelAbstractions 0.9 numbers could still
+     change this.
+
+   Scripts and logs are in `bench/method_comparison/` (`pocl_*`).
 2. **Stresslets and pressure** fit the black box with one extra scalar Laplace
    expansion each, about +25% on the far field per expansion
    (`docs/notes/method_comparison.md`).
@@ -254,7 +290,9 @@ From FlexibleFMM's measurements, in rough order of importance:
 0. **Freeze FlexibleFMM:** the Metal check (the Mac agent), the merge of
    `boxcode-cuda` to `main`, and a tagged release for GhostFMM's tests.
 1. **Measure the CPU through KernelAbstractions** against FlexibleFMM's host black
-   box (open problem 1). This decides whether GhostFMM needs a host path.
+   box (open problem 1). This decides whether GhostFMM needs a host path. Done on
+   Linux (POCL: 1.1–1.9 times the host's time, so no host path); the Mac's
+   KernelAbstractions 0.9 is pending.
 2. **The particle FMM core** on KernelAbstractions:
    - the ghost-cell tree, the black box operators and their compression, the passes
      with their transposed mode, the near field;

@@ -1,0 +1,213 @@
+== 3D ppl=100 device=cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 3, precision: Float64
+Laplace BB6 / uniform                ppl=100  N=1000000   6 lev | tree   484.7 | first   899.9 | up    56.6 | down   349.8 | self   128.5 | matvec   534.8 ms (  117 kpts/s/core) | with tree  1019.6 ms (   61)
+Laplace BB8 / uniform                ppl=100  N=1000000   6 lev | tree   346.6 | first  1735.5 | up   150.1 | down  1070.7 | self   116.4 | matvec  1337.2 ms (   47 kpts/s/core) | with tree  1683.8 ms (   37)
+Stokes BB6 / uniform                 ppl=100  N=1000000   6 lev | tree   305.3 | first  2968.9 | up   202.2 | down  2258.4 | self   231.1 | matvec  2691.8 ms (   23 kpts/s/core) | with tree  2997.1 ms (   21)
+Stokes BB8 / uniform                 ppl=100  N=1000000   6 lev | tree   250.3 | first  7350.6 | up   608.4 | down  6197.9 | self   244.1 | matvec  7050.4 ms (    9 kpts/s/core) | with tree  7300.8 ms (    9)
+Laplace BB6 / clustered              ppl=100  N=1000000  10 lev | tree   764.3 | first  1760.8 | up   195.3 | down   950.3 | self   110.6 | matvec  1256.1 ms (   50 kpts/s/core) | with tree  2020.4 ms (   31)
+Laplace BB8 / clustered              ppl=100  N=1000000  10 lev | tree   566.1 | first  3297.4 | up   573.9 | down  2151.1 | self   134.3 | matvec  2859.3 ms (   22 kpts/s/core) | with tree  3425.4 ms (   18)
+Stokes BB6 / clustered               ppl=100  N=1000000  10 lev | tree   622.9 | first  5396.6 | up   718.5 | down  3754.0 | self   259.1 | matvec  4731.6 ms (   13 kpts/s/core) | with tree  5354.5 ms (   12)
+Stokes BB8 / clustered               ppl=100  N=1000000  10 lev | tree   557.1 | first 14309.3 | up  2433.8 | down 10872.0 | self   288.3 | matvec 13594.1 ms (    5 kpts/s/core) | with tree 14151.1 ms (    4)
+== 3D ppl=100 device=ka_cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 3, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.025 s, operators 0.0 s, pair lists 0.352 s, buffers and uploads 0.269 s, other 0.075 s
+    plan: compile 0.095 s, gc 0.288 s; first matvec: compile 0.005 s, gc 0.000 s
+Laplace BB6 / uniform                ppl=100  N=1000000   6 lev | tree   442.2 | plan   771.0 | first  1015.1 | matvec   949.8 ms (  1053 kpts/s) | with tree  1392.1 ms | vs direct 1.4e-05
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.262 s, buffers and uploads 0.461 s, other 0.001 s
+    plan: compile 0.011 s, gc 0.263 s; first matvec: compile 0.000 s, gc 0.000 s
+Laplace BB8 / uniform                ppl=100  N=1000000   6 lev | tree   370.3 | plan   744.0 | first  1719.9 | matvec  1663.0 ms (   601 kpts/s) | with tree  2033.3 ms | vs direct 4.5e-07
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.284 s, buffers and uploads 0.44 s, other 0.001 s
+    plan: compile 0.010 s, gc 0.149 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB6 / uniform                 ppl=100  N=1000000   6 lev | tree   344.4 | plan   744.8 | first  3498.7 | matvec  3363.7 ms (   297 kpts/s) | with tree  3708.1 ms | vs direct 3.7e-05
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.381 s, buffers and uploads 1.059 s, other 0.001 s
+    plan: compile 0.012 s, gc 0.276 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB8 / uniform                 ppl=100  N=1000000   6 lev | tree   246.5 | plan  1463.2 | first 134572.5 | matvec 131488.7 ms (     8 kpts/s) | with tree 131735.2 ms | vs direct 2.2e-06
+DevicePlan: evaluator 0.001 s, operators 0.0 s, pair lists 0.348 s, buffers and uploads 0.782 s, other 0.0 s
+    plan: compile 0.000 s, gc 0.491 s; first matvec: compile 0.009 s, gc 0.000 s
+Laplace BB6 / clustered              ppl=100  N=1000000  10 lev | tree   861.2 | plan  1233.2 | first  1753.8 | matvec  1649.3 ms (   606 kpts/s) | with tree  2510.5 ms | vs direct 9.0e-06
+DevicePlan: evaluator 0.006 s, operators 0.001 s, pair lists 0.428 s, buffers and uploads 1.428 s, other 0.0 s
+    plan: compile 0.000 s, gc 0.354 s; first matvec: compile 0.000 s, gc 0.000 s
+Laplace BB8 / clustered              ppl=100  N=1000000  10 lev | tree   676.6 | plan  1878.5 | first  3200.0 | matvec  3066.8 ms (   326 kpts/s) | with tree  3743.4 ms | vs direct 3.5e-07
+DevicePlan: evaluator 0.001 s, operators 0.001 s, pair lists 0.587 s, buffers and uploads 1.821 s, other 0.001 s
+    plan: compile 0.000 s, gc 0.486 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB6 / clustered               ppl=100  N=1000000  10 lev | tree   556.8 | plan  2425.5 | first  5831.3 | matvec  5709.6 ms (   175 kpts/s) | with tree  6266.3 ms | vs direct 4.6e-05
+DevicePlan: evaluator 0.001 s, operators 0.001 s, pair lists 0.663 s, buffers and uploads 4.015 s, other 0.001 s
+    plan: compile 0.000 s, gc 0.402 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB8 / clustered               ppl=100  N=1000000  10 lev | tree   553.9 | plan  4696.6 | first 292221.0 | matvec 288512.9 ms (     3 kpts/s) | with tree 289066.8 ms | vs direct 1.4e-06
+== 3D ppl=200 device=cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 3, precision: Float64
+Laplace BB6 / uniform                ppl=200  N=1000000   6 lev | tree   533.1 | first   936.6 | up    66.7 | down   346.6 | self   104.0 | matvec   517.2 ms (  121 kpts/s/core) | with tree  1050.4 ms (   60)
+Laplace BB8 / uniform                ppl=200  N=1000000   6 lev | tree   339.4 | first  1658.9 | up   156.3 | down  1029.9 | self   118.9 | matvec  1305.1 ms (   48 kpts/s/core) | with tree  1644.5 ms (   38)
+Stokes BB6 / uniform                 ppl=200  N=1000000   6 lev | tree   283.3 | first  2951.0 | up   207.3 | down  2067.2 | self   219.7 | matvec  2494.1 ms (   25 kpts/s/core) | with tree  2777.4 ms (   23)
+Stokes BB8 / uniform                 ppl=200  N=1000000   6 lev | tree   234.4 | first  7108.8 | up   579.2 | down  5819.0 | self   257.7 | matvec  6655.9 ms (    9 kpts/s/core) | with tree  6890.3 ms (    9)
+Laplace BB6 / clustered              ppl=200  N=1000000  10 lev | tree   446.3 | first  1061.8 | up   129.3 | down   460.7 | self   232.7 | matvec   822.7 ms (   76 kpts/s/core) | with tree  1269.1 ms (   49)
+Laplace BB8 / clustered              ppl=200  N=1000000  10 lev | tree   428.0 | first  2077.4 | up   384.7 | down  1285.6 | self   244.5 | matvec  1914.8 ms (   33 kpts/s/core) | with tree  2342.8 ms (   27)
+Stokes BB6 / clustered               ppl=200  N=1000000  10 lev | tree   378.7 | first  3377.9 | up   491.1 | down  2141.8 | self   504.4 | matvec  3137.3 ms (   20 kpts/s/core) | with tree  3516.0 ms (   18)
+Stokes BB8 / clustered               ppl=200  N=1000000  10 lev | tree   381.7 | first  8547.3 | up  1447.1 | down  6170.0 | self   543.3 | matvec  8160.4 ms (    8 kpts/s/core) | with tree  8542.1 ms (    7)
+== 3D ppl=200 device=ka_cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 3, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.026 s, operators 0.0 s, pair lists 0.351 s, buffers and uploads 0.321 s, other 0.0 s
+    plan: compile 0.094 s, gc 0.285 s; first matvec: compile 0.015 s, gc 0.000 s
+Laplace BB6 / uniform                ppl=200  N=1000000   6 lev | tree   592.8 | plan   749.1 | first  1197.8 | matvec  1008.4 ms (   992 kpts/s) | with tree  1601.2 ms | vs direct 1.4e-05
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.271 s, buffers and uploads 0.47 s, other 0.0 s
+    plan: compile 0.012 s, gc 0.268 s; first matvec: compile 0.000 s, gc 0.000 s
+Laplace BB8 / uniform                ppl=200  N=1000000   6 lev | tree   373.1 | plan   761.6 | first  1699.6 | matvec  1619.5 ms (   617 kpts/s) | with tree  1992.6 ms | vs direct 4.5e-07
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.278 s, buffers and uploads 0.438 s, other 0.001 s
+    plan: compile 0.010 s, gc 0.146 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB6 / uniform                 ppl=200  N=1000000   6 lev | tree   334.2 | plan   736.8 | first  3746.9 | matvec  3408.9 ms (   293 kpts/s) | with tree  3743.1 ms | vs direct 3.7e-05
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.387 s, buffers and uploads 1.055 s, other 0.001 s
+    plan: compile 0.011 s, gc 0.293 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB8 / uniform                 ppl=200  N=1000000   6 lev | tree   257.3 | plan  1464.0 | first 142993.3 | matvec 143387.7 ms (     7 kpts/s) | with tree 143645.0 ms | vs direct 2.2e-06
+DevicePlan: evaluator 0.001 s, operators 0.0 s, pair lists 0.306 s, buffers and uploads 0.595 s, other 0.0 s
+    plan: compile 0.000 s, gc 0.415 s; first matvec: compile 0.013 s, gc 0.000 s
+Laplace BB6 / clustered              ppl=200  N=1000000  10 lev | tree   743.3 | plan   923.8 | first  1438.2 | matvec  1401.2 ms (   714 kpts/s) | with tree  2144.5 ms | vs direct 8.0e-06
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.369 s, buffers and uploads 1.071 s, other 0.001 s
+    plan: compile 0.000 s, gc 0.420 s; first matvec: compile 0.000 s, gc 0.000 s
+Laplace BB8 / clustered              ppl=200  N=1000000  10 lev | tree   400.3 | plan  1456.7 | first  2528.3 | matvec  2299.1 ms (   435 kpts/s) | with tree  2699.4 ms | vs direct 3.6e-07
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.455 s, buffers and uploads 1.167 s, other 0.001 s
+    plan: compile 0.000 s, gc 0.293 s; first matvec: compile 0.000 s, gc 0.077 s
+Stokes BB6 / clustered               ppl=200  N=1000000  10 lev | tree   406.0 | plan  1636.1 | first  4463.2 | matvec  4126.1 ms (   242 kpts/s) | with tree  4532.0 ms | vs direct 4.7e-05
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.562 s, buffers and uploads 2.853 s, other 0.002 s
+    plan: compile 0.000 s, gc 0.421 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB8 / clustered               ppl=200  N=1000000  10 lev | tree   381.8 | plan  3434.7 | first 87604.6 | matvec 88253.7 ms (    11 kpts/s) | with tree 88635.6 ms | vs direct 1.4e-06
+== 3D ppl=400 device=cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 3, precision: Float64
+Laplace BB6 / uniform                ppl=400  N=1000000   5 lev | tree   223.3 | first   993.1 | up    24.7 | down    67.9 | self   564.3 | matvec   656.9 ms (   95 kpts/s/core) | with tree   880.1 ms (   71)
+Laplace BB8 / uniform                ppl=400  N=1000000   5 lev | tree   118.1 | first   895.3 | up    33.1 | down   170.2 | self   577.4 | matvec   780.6 ms (   80 kpts/s/core) | with tree   898.7 ms (   70)
+Stokes BB6 / uniform                 ppl=400  N=1000000   5 lev | tree    72.2 | first  1920.1 | up    70.9 | down   396.6 | self  1185.4 | matvec  1652.9 ms (   38 kpts/s/core) | with tree  1725.1 ms (   36)
+Stokes BB8 / uniform                 ppl=400  N=1000000   5 lev | tree    66.7 | first  2497.2 | up   111.1 | down   860.5 | self  1225.6 | matvec  2197.2 ms (   28 kpts/s/core) | with tree  2263.9 ms (   28)
+Laplace BB6 / clustered              ppl=400  N=1000000   9 lev | tree   266.7 | first  1089.1 | up    97.4 | down   299.1 | self   477.6 | matvec   874.1 ms (   72 kpts/s/core) | with tree  1140.8 ms (   55)
+Laplace BB8 / clustered              ppl=400  N=1000000   9 lev | tree   228.6 | first  1932.1 | up   239.4 | down   796.2 | self   496.9 | matvec  1532.4 ms (   41 kpts/s/core) | with tree  1761.0 ms (   35)
+Stokes BB6 / clustered               ppl=400  N=1000000   9 lev | tree   350.6 | first  2884.7 | up   328.0 | down  1283.6 | self  1008.2 | matvec  2619.9 ms (   24 kpts/s/core) | with tree  2970.5 ms (   21)
+Stokes BB8 / clustered               ppl=400  N=1000000   9 lev | tree   260.5 | first  6416.0 | up   941.2 | down  3718.5 | self  1034.9 | matvec  5694.7 ms (   11 kpts/s/core) | with tree  5955.1 ms (   10)
+== 3D ppl=400 device=ka_cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 3, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.026 s, operators 0.0 s, pair lists 0.215 s, buffers and uploads 0.03 s, other 0.0 s
+    plan: compile 0.088 s, gc 0.046 s; first matvec: compile 0.005 s, gc 0.000 s
+Laplace BB6 / uniform                ppl=400  N=1000000   5 lev | tree   222.0 | plan   329.9 | first   941.0 | matvec   882.3 ms (  1133 kpts/s) | with tree  1104.3 ms | vs direct 1.4e-05
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.118 s, buffers and uploads 0.125 s, other 0.0 s
+    plan: compile 0.011 s, gc 0.095 s; first matvec: compile 0.000 s, gc 0.000 s
+Laplace BB8 / uniform                ppl=400  N=1000000   5 lev | tree    59.5 | plan   263.6 | first  1036.6 | matvec  1008.3 ms (   992 kpts/s) | with tree  1067.8 ms | vs direct 4.3e-07
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.179 s, buffers and uploads 0.054 s, other 0.001 s
+    plan: compile 0.009 s, gc 0.023 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB6 / uniform                 ppl=400  N=1000000   5 lev | tree   168.8 | plan   250.3 | first  2085.4 | matvec  1953.6 ms (   512 kpts/s) | with tree  2122.4 ms | vs direct 3.6e-05
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.288 s, buffers and uploads 0.187 s, other 0.002 s
+    plan: compile 0.012 s, gc 0.144 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB8 / uniform                 ppl=400  N=1000000   5 lev | tree    53.8 | plan   495.0 | first  5529.5 | matvec  5396.9 ms (   185 kpts/s) | with tree  5450.7 ms | vs direct 2.0e-06
+DevicePlan: evaluator 0.001 s, operators 0.0 s, pair lists 0.283 s, buffers and uploads 0.311 s, other 0.0 s
+    plan: compile 0.000 s, gc 0.193 s; first matvec: compile 0.009 s, gc 0.000 s
+Laplace BB6 / clustered              ppl=400  N=1000000   9 lev | tree   347.0 | plan   610.3 | first  1345.3 | matvec  1230.2 ms (   813 kpts/s) | with tree  1577.2 ms | vs direct 7.6e-06
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.352 s, buffers and uploads 0.721 s, other 0.001 s
+    plan: compile 0.000 s, gc 0.335 s; first matvec: compile 0.000 s, gc 0.000 s
+Laplace BB8 / clustered              ppl=400  N=1000000   9 lev | tree   279.6 | plan  1087.0 | first  2041.9 | matvec  1974.4 ms (   506 kpts/s) | with tree  2254.0 ms | vs direct 3.6e-07
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.414 s, buffers and uploads 0.846 s, other 0.001 s
+    plan: compile 0.000 s, gc 0.271 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB6 / clustered               ppl=400  N=1000000   9 lev | tree   240.5 | plan  1274.2 | first  3645.7 | matvec  3473.2 ms (   288 kpts/s) | with tree  3713.7 ms | vs direct 5.0e-05
+DevicePlan: evaluator 0.001 s, operators 0.001 s, pair lists 0.534 s, buffers and uploads 1.859 s, other 0.003 s
+    plan: compile 0.000 s, gc 0.390 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB8 / clustered               ppl=400  N=1000000   9 lev | tree   259.1 | plan  2413.2 | first 24866.0 | matvec 24671.3 ms (    41 kpts/s) | with tree 24930.5 ms | vs direct 1.3e-06
+== 3D ppl=800 device=cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 3, precision: Float64
+Laplace BB6 / uniform                ppl=800  N=1000000   5 lev | tree   178.2 | first   975.6 | up    24.9 | down    64.9 | self   572.4 | matvec   662.2 ms (   94 kpts/s/core) | with tree   840.3 ms (   74)
+Laplace BB8 / uniform                ppl=800  N=1000000   5 lev | tree   115.6 | first   995.9 | up    41.7 | down   174.1 | self   578.3 | matvec   794.1 ms (   79 kpts/s/core) | with tree   909.7 ms (   69)
+Stokes BB6 / uniform                 ppl=800  N=1000000   5 lev | tree    59.7 | first  1765.3 | up    52.1 | down   347.7 | self  1180.7 | matvec  1580.4 ms (   40 kpts/s/core) | with tree  1640.1 ms (   38)
+Stokes BB8 / uniform                 ppl=800  N=1000000   5 lev | tree    69.6 | first  2441.4 | up   107.5 | down   909.4 | self  1215.1 | matvec  2232.1 ms (   28 kpts/s/core) | with tree  2301.7 ms (   27)
+Laplace BB6 / clustered              ppl=800  N=1000000   9 lev | tree   287.4 | first  1190.5 | up    79.3 | down   217.0 | self   763.5 | matvec  1059.8 ms (   59 kpts/s/core) | with tree  1347.2 ms (   46)
+Laplace BB8 / clustered              ppl=800  N=1000000   9 lev | tree   267.5 | first  1803.6 | up   205.6 | down   649.3 | self   781.5 | matvec  1636.4 ms (   38 kpts/s/core) | with tree  1903.9 ms (   33)
+Stokes BB6 / clustered               ppl=800  N=1000000   9 lev | tree   215.4 | first  3056.2 | up   288.6 | down  1042.1 | self  1619.2 | matvec  2949.8 ms (   21 kpts/s/core) | with tree  3165.2 ms (   20)
+Stokes BB8 / clustered               ppl=800  N=1000000   9 lev | tree   245.6 | first  5884.7 | up   864.2 | down  2998.5 | self  1596.5 | matvec  5459.2 ms (   11 kpts/s/core) | with tree  5704.7 ms (   11)
+== 3D ppl=800 device=ka_cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 3, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.025 s, operators 0.0 s, pair lists 0.229 s, buffers and uploads 0.03 s, other 0.0 s
+    plan: compile 0.090 s, gc 0.046 s; first matvec: compile 0.005 s, gc 0.000 s
+Laplace BB6 / uniform                ppl=800  N=1000000   5 lev | tree   231.2 | plan   341.5 | first   898.0 | matvec   844.7 ms (  1184 kpts/s) | with tree  1075.9 ms | vs direct 1.4e-05
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.171 s, buffers and uploads 0.047 s, other 0.001 s
+    plan: compile 0.011 s, gc 0.090 s; first matvec: compile 0.000 s, gc 0.000 s
+Laplace BB8 / uniform                ppl=800  N=1000000   5 lev | tree   175.2 | plan   240.8 | first  1046.2 | matvec   974.2 ms (  1026 kpts/s) | with tree  1149.5 ms | vs direct 4.3e-07
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.166 s, buffers and uploads 0.05 s, other 0.001 s
+    plan: compile 0.012 s, gc 0.017 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB6 / uniform                 ppl=800  N=1000000   5 lev | tree    62.0 | plan   235.0 | first  2043.7 | matvec  1889.4 ms (   529 kpts/s) | with tree  1951.5 ms | vs direct 3.6e-05
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.336 s, buffers and uploads 0.133 s, other 0.002 s
+    plan: compile 0.015 s, gc 0.111 s; first matvec: compile 0.000 s, gc 0.062 s
+Stokes BB8 / uniform                 ppl=800  N=1000000   5 lev | tree    65.6 | plan   495.1 | first  5173.5 | matvec  5181.8 ms (   193 kpts/s) | with tree  5247.5 ms | vs direct 2.0e-06
+DevicePlan: evaluator 0.001 s, operators 0.0 s, pair lists 0.213 s, buffers and uploads 0.328 s, other 0.0 s
+    plan: compile 0.000 s, gc 0.226 s; first matvec: compile 0.009 s, gc 0.000 s
+Laplace BB6 / clustered              ppl=800  N=1000000   9 lev | tree   278.5 | plan   553.7 | first  1590.3 | matvec  1448.5 ms (   690 kpts/s) | with tree  1727.0 ms | vs direct 7.4e-06
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.348 s, buffers and uploads 0.643 s, other 0.001 s
+    plan: compile 0.000 s, gc 0.354 s; first matvec: compile 0.000 s, gc 0.000 s
+Laplace BB8 / clustered              ppl=800  N=1000000   9 lev | tree   225.6 | plan  1003.8 | first  1988.6 | matvec  1953.1 ms (   512 kpts/s) | with tree  2178.7 ms | vs direct 3.6e-07
+DevicePlan: evaluator 0.0 s, operators 0.001 s, pair lists 0.403 s, buffers and uploads 0.705 s, other 0.001 s
+    plan: compile 0.000 s, gc 0.294 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB6 / clustered               ppl=800  N=1000000   9 lev | tree   193.4 | plan  1120.1 | first  3615.7 | matvec  3587.3 ms (   279 kpts/s) | with tree  3780.8 ms | vs direct 5.0e-05
+DevicePlan: evaluator 0.001 s, operators 0.001 s, pair lists 0.51 s, buffers and uploads 1.591 s, other 0.003 s
+    plan: compile 0.000 s, gc 0.438 s; first matvec: compile 0.000 s, gc 0.000 s
+Stokes BB8 / clustered               ppl=800  N=1000000   9 lev | tree   193.1 | plan  2118.7 | first 15399.5 | matvec 15424.2 ms (    65 kpts/s) | with tree 15617.3 ms | vs direct 1.3e-06
+== 2D ppl=100 device=cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 2, precision: Float64
+Laplace BB12 / uniform               ppl=100  N=1000000   8 lev | tree   425.9 | first   505.1 | up    22.6 | down    41.8 | self   320.2 | matvec   384.6 ms (  162 kpts/s/core) | with tree   810.5 ms (   77)
+Laplace BB12 / clustered             ppl=100  N=1000000  12 lev | tree   357.0 | first   532.9 | up    40.0 | down    71.2 | self   286.5 | matvec   397.8 ms (  157 kpts/s/core) | with tree   754.8 ms (   83)
+== 2D ppl=100 device=ka_cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 2, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.027 s, operators 0.0 s, pair lists 0.083 s, buffers and uploads 0.125 s, other 0.0 s
+    plan: compile 0.071 s, gc 0.103 s; first matvec: compile 0.005 s, gc 0.000 s
+Laplace BB12 / uniform               ppl=100  N=1000000   8 lev | tree   525.7 | plan   293.1 | first   678.0 | matvec   581.8 ms (  1719 kpts/s) | with tree  1107.4 ms | vs direct 2.3e-10
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.036 s, buffers and uploads 0.241 s, other 0.0 s
+    plan: compile 0.010 s, gc 0.138 s; first matvec: compile 0.009 s, gc 0.000 s
+Laplace BB12 / clustered             ppl=100  N=1000000  12 lev | tree   325.2 | plan   285.1 | first   698.5 | matvec   655.6 ms (  1525 kpts/s) | with tree   980.8 ms | vs direct 8.7e-11
+== 2D ppl=200 device=cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 2, precision: Float64
+Laplace BB12 / uniform               ppl=200  N=1000000   8 lev | tree   393.0 | first   586.1 | up    32.3 | down    43.6 | self   316.0 | matvec   391.9 ms (  159 kpts/s/core) | with tree   784.9 ms (   80)
+Laplace BB12 / clustered             ppl=200  N=1000000  12 lev | tree   251.1 | first   901.5 | up    27.7 | down    41.6 | self   587.4 | matvec   656.6 ms (   95 kpts/s/core) | with tree   907.8 ms (   69)
+== 2D ppl=200 device=ka_cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 2, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.027 s, operators 0.0 s, pair lists 0.073 s, buffers and uploads 0.127 s, other 0.0 s
+    plan: compile 0.060 s, gc 0.107 s; first matvec: compile 0.015 s, gc 0.000 s
+Laplace BB12 / uniform               ppl=200  N=1000000   8 lev | tree   525.9 | plan   287.2 | first   657.2 | matvec   557.3 ms (  1794 kpts/s) | with tree  1083.2 ms | vs direct 2.3e-10
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.023 s, buffers and uploads 0.192 s, other 0.0 s
+    plan: compile 0.010 s, gc 0.154 s; first matvec: compile 0.009 s, gc 0.000 s
+Laplace BB12 / clustered             ppl=200  N=1000000  12 lev | tree   292.7 | plan   237.4 | first   773.2 | matvec   740.2 ms (  1351 kpts/s) | with tree  1032.9 ms | vs direct 8.7e-11
+== 2D ppl=400 device=cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 2, precision: Float64
+Laplace BB12 / uniform               ppl=400  N=1000000   7 lev | tree   329.5 | first  1486.2 | up    17.5 | down    11.2 | self  1241.2 | matvec  1269.9 ms (   49 kpts/s/core) | with tree  1599.4 ms (   39)
+Laplace BB12 / clustered             ppl=400  N=1000000  11 lev | tree   219.1 | first  1183.1 | up    28.7 | down    27.9 | self  1106.3 | matvec  1162.9 ms (   54 kpts/s/core) | with tree  1382.0 ms (   45)
+== 2D ppl=400 device=ka_cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 16, dimension: 2, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.026 s, operators 0.0 s, pair lists 0.032 s, buffers and uploads 0.046 s, other 0.0 s
+    plan: compile 0.058 s, gc 0.026 s; first matvec: compile 0.005 s, gc 0.000 s
+Laplace BB12 / uniform               ppl=400  N=1000000   7 lev | tree   440.2 | plan   153.0 | first  1015.6 | matvec  1006.2 ms (   994 kpts/s) | with tree  1446.4 ms | vs direct 2.3e-10
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.017 s, buffers and uploads 0.101 s, other 0.0 s
+    plan: compile 0.009 s, gc 0.073 s; first matvec: compile 0.011 s, gc 0.065 s
+Laplace BB12 / clustered             ppl=400  N=1000000  11 lev | tree   215.9 | plan   129.6 | first  1126.6 | matvec  1007.8 ms (   992 kpts/s) | with tree  1223.7 ms | vs direct 8.7e-11
+== box code device=cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 16 cores
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.64 first  0.0932 run   0.0565 s |    4.31 M/s  0.270 /core | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   1.58 first  0.2751 run   0.1050 s |    4.41 M/s  0.275 /core | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.70 first  0.1609 run   0.1025 s |    4.75 M/s  0.297 /core | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   1.69 first  0.4753 run   0.3099 s |    4.63 M/s  0.289 /core | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   1.77 first  1.4365 run   1.0153 s |    4.62 M/s  0.289 /core | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   5.22 first  5.0948 run   3.7965 s |    4.27 M/s  0.267 /core | off  0.82 tol·scale
+== box code device=ka_cpu
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 16 cores
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.87 first  0.6428 run   0.0964 s |    2.53 M/s | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   2.57 first  2.5571 run   0.2017 s |    2.29 M/s | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.92 first  0.1783 run   0.1754 s |    2.78 M/s | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   2.57 first  0.6475 run   0.5400 s |    2.66 M/s | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   2.15 first  1.3947 run   1.3584 s |    3.45 M/s | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   6.70 first  5.4465 run   4.8659 s |    3.34 M/s | off  0.82 tol·scale
+exit

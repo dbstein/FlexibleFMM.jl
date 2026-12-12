@@ -148,9 +148,13 @@ const _BB_GROUP_ENTRIES = Ref(1 << 25)
 # `_device_memory`, and at least 2 GiB). 512 MiB left the Stokeslet at p = 8 without groups, 1.5–1.8
 # times slower on a million points; no other case changed by more than 10%. The operators grow with
 # the ranks squared, those of Float64 at high orders past 2 GiB (the cube's Stokeslet at p = 10 is
-# 8 GB): without groups all pairs go through the lists by offset, three times slower.
+# 8 GB): without groups all pairs go through the lists by offset, three times slower. The CPU
+# backend reports the machine's memory: with the 2 GiB floor, the Stokeslet at p = 8 in Float64
+# (3.0 GB) had no groups there, and a matvec on 10⁶ points took 88–289 s at 100–200 points per
+# leaf against 2.6–7.6 s with them (POCL, 16 threads; the lists' sums scan all targets per batch).
 const _BB_GROUP_BYTES = Ref(0)
 _device_memory(backend) = 0
+_device_memory(::CPU) = Int(Sys.total_memory())
 _bb_group_budget(backend) = _BB_GROUP_BYTES[] > 0 ? _BB_GROUP_BYTES[] : max(1 << 31, _device_memory(backend) ÷ 8)
 const _BB_LIST_ENTRIES = Ref(1 << 25)
 
