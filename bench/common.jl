@@ -13,6 +13,12 @@ using FlexibleFMM, StaticArrays, Random, LinearAlgebra
 
 parse_kv(args) = Dict{String,String}(String(a[1]) => String(a[2]) for a in split.(args, "="))
 
+# the cores the run may use, the default of the per-core rates: on Linux the distinct cores
+# of the process's CPUs (half the hardware threads with SMT on, all of them on the
+# cluster's Genoa and Icelake nodes, a job's own share of a node); Sys.CPU_THREADS
+# elsewhere (Apple silicon has no SMT; Julia counts the performance cores there)
+physical_cores() = FlexibleFMM._physical_cores()
+
 # the threading configuration, for the report's header: a run's thread counts and
 # the core kernels OpenBLAS selected for the machine (its DYNAMIC_ARCH choice;
 # a mismatch there, or BLAS threads far above the cores a job was given, shows

@@ -1,0 +1,8 @@
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | q  8 n 10 p 6 | leaves    120 nq  256 piece   696 pairs    4064 classes  22 | all     5.31 ms = dens   0.10 up   0.39 down    1.63 far   0.22 near     1.18 values   0.12 (sum     3.64) | near gemm     2.36 ms  225.3 GF/s
+two    tol 1e-05 | q 10 n 12 p 6 | leaves   1016 nq  425 piece  3400 pairs   33980 classes  22 | all    39.56 ms = dens   1.00 up   1.95 down   12.20 far   0.88 near    19.08 values   0.89 (sum    36.01) | near gemm    23.94 ms  512.7 GF/s
+many   tol 1e-05 | q  9 n 11 p 6 | leaves  15800 nq  334 piece  3139 pairs  592992 classes  22 | all   503.67 ms = dens   9.20 up  12.82 down  227.25 far  12.79 near   202.84 values   9.62 (sum   474.53) | near gemm   151.28 ms  874.6 GF/s
+flow   tol 1e-05 | q 10 n 12 p 8 | leaves    890 nq 1275 piece  1644 pairs   28546 classes  22 | all   443.59 ms = dens   2.77 up  19.51 down  223.51 far  19.99 near   145.38 values   2.28 (sum   413.44) | near gemm   132.20 ms  702.1 GF/s
+Precompiling packages...
+  10429.8 ms  ✓ FlexibleFMM
+  1 dependency successfully precompiled in 13 seconds. 98 already precompiled.

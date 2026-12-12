@@ -566,3 +566,35 @@ julia --project=. -t 12 bench/volume/bench.jl problem=paper,two,many tol=1e-4,1e
 **Why the host and KA rows are not like for like:** FlexibleFMM's host black box still
 does its M2M and L2L as dense GEMMs, while the device path uses tensor products. The
 host numbers are what exists today, not the best a host path could do.
+
+## 11. The host box code on many-core x86 (`ka-cpu-perf`), and what the Mac sees
+
+On the cluster's Genoa (96 cores) and Icelake (64 cores) nodes the host box code ran
+at a tenth of the M3 Max's rate per core. Three changes made it 1.5 to 4.8 times
+faster there (`docs/boxcode.md`, "On many-core x86 nodes"):
+
+- **Products by threads** (`src/volume/boxcode.jl`): each leaf stage's GEMMs run
+  single-threaded on Julia threads, each over its own columns, with BLAS at one
+  thread for the whole application. **Off under Accelerate** (`_blas_accelerate()`),
+  so the Mac's box code keeps its products as they were. With OpenBLAS on the Mac
+  (no `use_accelerate()`) the new path is on.
+- **The spectral M2L in three thread regions a level** (`src/operators/spectral_m2l.jl`):
+  it used to be seven. **This one applies on the Mac too.** It gives the same results
+  to the printed digits.
+- **M2M, L2L and the pseudo-inverse transforms split over Julia threads**
+  (`_mul_blocks!`, `src/operators/interface.jl` and `ki_common.jl`): only when BLAS
+  has one thread, and never under Accelerate.
+
+The benches' per-core rates now divide by the machine's cores (`physical_cores()` in
+`bench/common.jl`): all of `Sys.CPU_THREADS` on Apple silicon, so the Mac's printed
+per-core rates halve from what they were. The rates per second are unchanged.
+
+**What to check on the Mac:**
+- the box code bench, with Accelerate as before, against the numbers the user had:
+  `julia --project=. -t auto -O3 bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 fast=true plan=estimate`.
+  Only the M2L changed under Accelerate, so a change of more than a few percent is
+  the M2L's: say which way, with `bench/method_comparison/boxcode_stages.jl`'s
+  "down" column if it moved;
+- the same with OpenBLAS (`FLEXIBLEFMM_PRODUCTS=threads` and `=blas`), to see whether
+  products by threads help or hurt on 12 cores;
+- `test/test_boxcode.jl`, which checks the two paths against each other.

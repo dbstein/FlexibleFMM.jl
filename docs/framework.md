@@ -180,6 +180,16 @@ thread (up 50, down 36, self 116 ms) and 0.50 s in the default configuration,
 where the sleeping threads' wake-ups (one region per level) and OpenBLAS's
 per-call wake-ups are the difference; it started at 14 s.
 
+The box code goes further on OpenBLAS (`docs/boxcode.md`, "On many-core x86 nodes"):
+with at least four leaves a thread, an application sets BLAS to one thread throughout
+and runs every stage's products as single-threaded GEMMs on Julia threads, each over
+its own columns, M2M, L2L and the pseudo-inverse transforms included (`_mul_blocks!`,
+split by rows and columns). On the Genoa node that is 3.3–5 TFlop/s against 1–1.4 for
+OpenBLAS's own threads, and the box code's planned runs became 1.9 to 4.8 times faster
+there (1.5 to 2.8 on the Icelake node). It is skipped under Accelerate (`_blas_accelerate()`), and
+`FLEXIBLEFMM_PRODUCTS=blas` restores the BLAS path for a session. The particle FMM's
+large products still go to BLAS's threads.
+
 On Apple silicon, `use_accelerate()` forwards BLAS and LAPACK to Accelerate for the
 session; the package never switches by itself. Its DGEMM runs on the matrix units of
 the performance clusters, not the cores. On an M3 Max one call gets 600 to 700

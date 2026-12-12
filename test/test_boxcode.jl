@@ -308,26 +308,50 @@ end
     end
 end
 
-# allocations of the stages the box code adds to the passes, measured inside a function
+# allocations of the stages the box code adds to the passes, measured inside a function, with their products on
+# BLAS's threads (by Julia's threads, `_by_threads`, the threads' tasks allocate)
 function boxcode_stage_allocations(bc, ws, u, fv)
     v = VolumeS2M(bc, ws)
     pM = zeros(eltype(ws.F), size(bc.S2M[end], 1), length(bc.fmm.tree.level_range[end]))
     L = nlevels(bc.fmm)
-    return (@allocated(_set_densities!(ws, bc, fv)), @allocated(v(pM, ws.state, bc.fmm, L)),
-            @allocated(_far!(u, bc, ws)), @allocated(_near!(u, bc, ws; threaded=false)))
+    p = FlexibleFMM._PRODUCTS[]
+    FlexibleFMM._PRODUCTS[] = :blas
+    try
+        return (@allocated(_set_densities!(ws, bc, fv)), @allocated(v(pM, ws.state, bc.fmm, L)),
+                @allocated(_far!(u, bc, ws)), @allocated(_near!(u, bc, ws; threaded=false)))
+    finally
+        FlexibleFMM._PRODUCTS[] = p
+    end
+end
+# an application with the products by Julia's threads and with them on BLAS's: their largest difference over max|u|
+function boxcode_products_paths(bc)
+    p = FlexibleFMM._PRODUCTS[]
+    try
+        FlexibleFMM._PRODUCTS[] = :threads
+        ut = volume_potential(bc)
+        FlexibleFMM._PRODUCTS[] = :blas
+        ub = volume_potential(bc)
+        return maximum(abs, ut - ub) / maximum(abs, ub)
+    finally
+        FlexibleFMM._PRODUCTS[] = p
+    end
 end
 
-# the near field on threads is the serial one bit for bit, a target's pairs being contiguous
-# in every list; the far field of the folded S2M is that of the check data of
+# the near field on threads by pieces (products on BLAS's threads) is the serial one bit for
+# bit, a target's pairs being contiguous in every list, and by Julia's threads (the products
+# single-threaded, in blocks of their own) the serial one to rounding; a whole application
+# by Julia's threads that on BLAS's to rounding; the far field of the folded S2M is that of the check data of
 # `_volume_s2m` through the method's check-to-multipole map (the path before the fold).
 # The far field, not the multipoles: equivalent densities through a pseudo-inverse
 # differ by rounding times its norm, 1e-9 of their size in two dimensions
 function boxcode_threads_and_fold(bc, ws)
     _set_densities!(ws, bc, bc.density)
     u1 = zeros(eltype(ws.F), size(bc.density))
-    u2 = copy(u1)
+    u2, u3 = copy(u1), copy(u1)
     _near!(u1, bc, ws; threaded=false)
-    _near!(u2, bc, ws; threaded=true)
+    _near!(u2, bc, ws; threaded=true, path=:blas)
+    _near!(u3, bc, ws; threaded=true, path=:threads)
+    same = u1 == u2 && maximum(abs, u3 - u1) <= 1e-14 * maximum(abs, u1) && boxcode_products_paths(bc) < 1e-13
     runs(t) = count(i -> i == 1 || t[i] != t[i-1], eachindex(t)) == length(unique(t))
     contiguous = all(runs(nl.tgt) for nl in bc.near)
     f = bc.fmm
@@ -342,7 +366,7 @@ function boxcode_threads_and_fold(bc, ws)
     end
     far(hook) = (upward_pass!(ws.state, f, hook); downward_pass!(ws.state, f); _far!(zeros(eltype(ws.F), size(bc.density)), bc, ws))
     v1, v2 = far(VolumeS2M(bc, ws)), far(check)
-    return u1 == u2, contiguous, maximum(abs, v1 - v2) / maximum(abs, v2)
+    return same, contiguous, maximum(abs, v1 - v2) / maximum(abs, v2)
 end
 
 @testset "other densities on the same tree" begin
@@ -871,11 +895,14 @@ end
     a = boxcode_stage_allocations(b1, ws, ws.U, b1.density)
     @test all(==(0), a)
     @test (@allocated mul!(u2, b1.V, ws.U)) == 0
-    # on threads, the serial near field bit for bit
-    U1, U2 = zero(ws.U), zero(ws.U)
+    # on threads, the serial near field: bit for bit by pieces, to rounding by Julia's threads
+    U1, U2, U3 = zero(ws.U), zero(ws.U), zero(ws.U)
     _near!(U1, b1, ws; threaded=false)
-    _near!(U2, b1, ws; threaded=true)
+    _near!(U2, b1, ws; threaded=true, path=:blas)
+    _near!(U3, b1, ws; threaded=true, path=:threads)
     @test U1 == U2
+    @test maximum(abs, U3 - U1) <= 1e-14 * maximum(abs, U1)
+    @test boxcode_products_paths(b1) < 1e-13
     # on a device (KernelAbstractions' CPU backend): every stage on the coefficients, values in and out, the host's
     # to rounding; every list in several chunks; in single precision; after a non-finite density, the clean result
     dbc = DeviceBoxCode(b1)

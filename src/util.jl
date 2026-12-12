@@ -56,6 +56,36 @@ function _thread_schedule()
     return s
 end
 const _THREAD_SCHEDULE = Ref(:unset)
+
+# The cores the process may run on: on Linux the distinct cores (sets of hardware-thread
+# siblings) among the CPUs of its affinity mask, so that a node with SMT or a job given part
+# of one counts its own; elsewhere Sys.CPU_THREADS (Apple silicon has no SMT). The benches'
+# per-core rates divide by it. Not a cap on the products' threads: on a 16-core Cascade Lake
+# with SMT the box code took 1.27 to 1.37 times as long on 32 Julia threads as on 16, but 16
+# product tasks on 32 unpinned threads were no faster (two tasks often share a core while
+# another idles; the small stages took twice as long), so one Julia thread a core
+# (`julia -t 16` there) is the remedy.
+function _physical_cores()
+    Sys.islinux() || return Sys.CPU_THREADS
+    try
+        allowed = Int[]
+        for l in eachline("/proc/self/status")
+            startswith(l, "Cpus_allowed_list:") || continue
+            for part in split(strip(split(l, ':')[2]), ',')
+                ab = parse.(Int, split(part, '-'))
+                append!(allowed, ab[1]:ab[end])
+            end
+        end
+        isempty(allowed) && return Sys.CPU_THREADS
+        cores = Set{String}()
+        for c in allowed
+            push!(cores, strip(read("/sys/devices/system/cpu/cpu$c/topology/thread_siblings_list", String)))
+        end
+        return length(cores)
+    catch
+        return Sys.CPU_THREADS
+    end
+end
 function _measure_schedule()
     n = Threads.nthreads()
     acc = zeros(n)

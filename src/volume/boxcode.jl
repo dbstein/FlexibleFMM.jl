@@ -807,6 +807,9 @@ struct BoxWorkspace{S,ST}
     G::Matrix{S}         # gathered columns: the boxes of one product
     R::Matrix{S}         # products
     U::Matrix{S}         # with a degree: the leaves' potentials as coefficients (else 0 × 0)
+    H::Matrix{S}         # the products by threads: a gather and a product block of `nbt` columns per thread
+    nbt::Int
+    tcols::Vector{Int}   # the near field by threads: thread t's targets are the leaf columns tcols[t]:tcols[t+1]-1
 end
 # The boxes per product. The near field's products are read back at once, by loops
 # that cost as much as the products themselves in two dimensions: 2^20 numbers a
@@ -826,9 +829,45 @@ function BoxWorkspace(bc::BoxCode{D,T}, ::Type{Tf}=eltype(bc.density)) where {D,
     longest = max(maximum(length, f.tree.level_range), maximum(nl -> length(nl.tgt), bc.near))
     ncols = _box_chunk(nq, rows, longest)
     U = bc.degree === nothing ? Matrix{S}(undef, 0, 0) : Matrix{S}(undef, nq, length(bc.leaves))
+    nth = Threads.nthreads()
+    tcols = nth > 1 ? _near_thread_columns(bc, nth) : [1, length(bc.leaves) + 1]
+    nbt = _near_thread_chunk(nq)
+    H = Matrix{S}(undef, max(nq, multipole_length(m), local_length(m)), nth > 1 ? 2nbt * nth : 0)
     return BoxWorkspace{S,typeof(state)}(state, Matrix{S}(undef, nq, nnodes(f.tree)),
                                          Matrix{S}(undef, max(nq, local_length(m)), ncols),
-                                         Matrix{S}(undef, rows, ncols), U)
+                                         Matrix{S}(undef, rows, ncols), U, H, nbt, tcols)
+end
+# The products by threads (`_near_threads!`, `_by_threads`): the columns of a thread's products, its gather and
+# product blocks of the near field within 4 MiB of Float64 (measured on 96 threads of a Genoa node, 64 of an Icelake one: 128 to 256 columns run at
+# 2.5 to 5 TFlop/s together, against 1 to 2 for BLAS's threads on a product of all the columns).
+_near_thread_chunk(nq::Int) = clamp(prevpow(2, max(1, (1 << 18) ÷ nq)), 32, 256)
+# The threads' target leaves: ranges of leaf columns about equal in pairs (a pair's work is one column of a product of
+# the same size in every class), as many as keep 8 pairs per class and thread on average, at most `nth`. The pairs of
+# every list are in the order of their targets' columns (`_boxcode` pushes them by leaf, the leaves' order).
+function _near_thread_columns(bc::BoxCode, nth::Int)
+    n = length(bc.leaves)
+    cnt = zeros(Int, n)
+    for nl in bc.near
+        issorted(nl.tgt) || error("a near list's targets are not in leaf order")
+        for j in nl.tgt
+            cnt[j] += 1
+        end
+    end
+    total = sum(cnt)
+    nt = clamp(total ÷ (8 * max(1, length(bc.near))), 1, nth)
+    tcols = Vector{Int}(undef, nt + 1)
+    tcols[1] = 1
+    s, j = 0, 1
+    for t in 1:nt-1
+        goal = total * t ÷ nt
+        while j <= n && s + cnt[j] <= goal
+            s += cnt[j]
+            j += 1
+        end
+        tcols[t+1] = j
+    end
+    tcols[nt+1] = n + 1
+    return tcols
 end
 
 function _gather_columns!(G::AbstractMatrix, A::AbstractMatrix, cols::AbstractVector{Int})
@@ -840,8 +879,32 @@ function _gather_columns!(G::AbstractMatrix, A::AbstractMatrix, cols::AbstractVe
     end
     return G
 end
-# the pieces of 1:n of at most nb
+# the pieces of 1:n (of a range r) of at most nb
 @inline _pieces(n::Int, nb::Int) = (lo:min(lo + nb - 1, n) for lo in 1:nb:n)
+@inline _pieces(r::UnitRange{Int}, nb::Int) = (lo:min(lo + nb - 1, last(r)) for lo in first(r):nb:last(r))
+
+# The box code's products by columns over Julia threads, BLAS on one thread, as the near field by threads
+# (`_near_threads!`): f(t, r) for thread t's range r of the columns 1:n, in one region, as many threads as give each
+# 2^21 flops or more of the products (`flops` a column's, as `column_blocks`). `_threads_ok(n)`: with more than one
+# thread, BLAS other than Accelerate (`_host_by_threads`) and at least 4 leaves a thread (below, the thread regions
+# cost more than they save: 120 leaves on 96 cores of a Genoa node, 4.7 ms on BLAS's threads, 6.4 on Julia's);
+# otherwise the callers keep their products on BLAS's threads.
+_threads_ok(n::Int) = Threads.nthreads() > 1 && n >= 4 * Threads.nthreads() && _host_by_threads(:auto)
+function _by_threads(f, n::Int, flops::Real)
+    nt = clamp(floor(Int, n * flops / (1 << 21)), 1, min(n, Threads.nthreads()))
+    nblas = BLAS.get_num_threads()
+    nblas > 1 && BLAS.set_num_threads(1)
+    try
+        @_threads for t in 1:nt
+            f(t, _thread_columns(n, nt, t))
+        end
+    finally
+        nblas > 1 && BLAS.set_num_threads(nblas)
+    end
+    return nothing
+end
+# thread t's block k (1: gather, 2: product) of the products by threads, its first `rows` rows
+@inline _thread_block(ws, t::Int, k::Int, rows::Int) = view(ws.H, 1:rows, (2t + k - 3) * ws.nbt + 1:(2t + k - 2) * ws.nbt)
 
 # the densities by node: the leaves' as given
 function _set_densities!(ws::BoxWorkspace, bc::BoxCode{D}, fv::AbstractMatrix) where {D}
@@ -851,6 +914,19 @@ function _set_densities!(ws::BoxWorkspace, bc::BoxCode{D}, fv::AbstractMatrix) w
         @inbounds for (c, i) in enumerate(bc.leaves)
             @simd for k in 1:nq
                 F[k, i] = fv[k, c]
+            end
+        end
+    elseif _threads_ok(length(bc.leaves))
+        _by_threads(length(bc.leaves), 2 * length(bc.A) / bc.ncomp) do t, r
+            Rt = _thread_block(ws, t, 2, nq)
+            for ch in _pieces(r, ws.nbt)
+                R = view(Rt, :, 1:length(ch))
+                _by_component!(R, bc.A, view(fv, :, ch), bc.ncomp)
+                @inbounds for (c, i) in enumerate(view(bc.leaves, ch))
+                    @simd for k in 1:nq
+                        F[k, i] = R[k, c]
+                    end
+                end
             end
         end
     else
@@ -880,6 +956,24 @@ function (v::VolumeS2M)(M::AbstractMatrix, state::FMMState, f::FMM, l::Int)
     ws = v.ws
     Nm = size(M, 1)
     off = first(f.tree.level_range[l]) - 1
+    if _threads_ok(length(v.bc.leaves))       # as the application decides (BLAS on one thread for it)
+        nq = size(ws.F, 1)
+        _by_threads(length(nodes), 2 * length(v.bc.S2M[l])) do t, r
+            Gt, Rt = _thread_block(ws, t, 1, nq), _thread_block(ws, t, 2, Nm)
+            for ch in _pieces(r, ws.nbt)
+                n = length(ch)
+                G = _gather_columns!(view(Gt, :, 1:n), ws.F, view(nodes, ch))
+                R = view(Rt, :, 1:n)
+                mul!(R, v.bc.S2M[l], G)
+                @inbounds for (c, i) in enumerate(view(nodes, ch))
+                    @simd for k in 1:Nm
+                        M[k, i-off] = R[k, c]
+                    end
+                end
+            end
+        end
+        return M
+    end
     for ch in _pieces(length(nodes), size(ws.G, 2))
         n = length(ch)
         G = _gather_columns!(view(ws.G, 1:size(ws.F, 1), 1:n), ws.F, view(nodes, ch))
@@ -899,6 +993,27 @@ function _far!(u::AbstractMatrix, bc::BoxCode, ws::BoxWorkspace)
     f = bc.fmm
     Lc = ws.state.locals
     Nl = size(Lc, 1)
+    if _threads_ok(length(bc.leaves))
+        # the leaves' columns in one region, a thread's range level by level (the columns are in level order)
+        _by_threads(length(bc.leaves), 2 * size(u, 1) * Nl) do t, r
+            Gt = _thread_block(ws, t, 1, Nl)
+            for l in 1:nlevels(f)
+                lc = bc.level_columns[l]
+                a, b = max(first(r), first(lc)), min(last(r), last(lc))
+                a > b && continue
+                if l < 3
+                    fill!(view(u, :, a:b), zero(eltype(u)))
+                    continue
+                end
+                for ch in _pieces(a:b, ws.nbt)
+                    lch = ch .- (first(lc) - 1)
+                    G = _gather_columns!(view(Gt, :, 1:length(ch)), Lc, view(f.leaf_nodes[l], lch))
+                    mul!(view(u, :, ch), bc.L2T[l], G)
+                end
+            end
+        end
+        return u
+    end
     for l in 1:nlevels(f)
         cols = bc.level_columns[l]
         n = length(cols)
@@ -932,11 +1047,27 @@ end
 # one column of `u` and each column takes its terms in the serial order: the result
 # is the serial one, bit for bit. Serial, it allocates nothing.
 #
+# By threads (`_near_threads!`, the default with BLAS other than Accelerate): one
+# threaded region for the whole near field, each thread owning a range of target
+# leaves (`ws.tcols`) and running, class by class over its pairs in blocks of
+# `ws.nbt`, the gather, the product (BLAS on one thread) and the add in its own
+# buffers. A target's terms come in the serial order (class by class, its pairs in
+# turn). On many cores the per-piece path above spends most of its time handing the
+# cores between Julia's threads and BLAS's: on 96 cores of a Genoa node (60 Gaussians,
+# q = 9, degree 11) its gathers and adds took 196 ms and its products 167 where the
+# products alone take 111, and BLAS's threads reach 1 to 1.4 TFlop/s on these products
+# against 3.3 to 5 for single-threaded ones on every core. With Accelerate the
+# products run on the matrix units, which the threads would share: the per-piece path.
+# `path` (:auto, :threads, :blas) chooses for one call; `FLEXIBLEFMM_PRODUCTS=threads|blas`
+# does for a session (read once, into `_PRODUCTS`, which tests set), for every product
+# of the box code that `_by_threads` runs.
+#
 # On coefficients (`CO`, a degree) the permutations carry a sign per entry, and
 # the constant 1 of the second term is the first coefficient of each component.
-_near!(u::AbstractMatrix, bc::BoxCode, ws::BoxWorkspace; threaded::Bool=Threads.nthreads() > 1) =
-    bc.degree === nothing ? _near!(u, bc, ws, Val(false), threaded) : _near!(u, bc, ws, Val(true), threaded)
-function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace, CO::Val, threaded::Bool) where {D,T}
+_near!(u::AbstractMatrix, bc::BoxCode, ws::BoxWorkspace; threaded::Bool=Threads.nthreads() > 1, path::Symbol=:auto) =
+    bc.degree === nothing ? _near!(u, bc, ws, Val(false), threaded, path) : _near!(u, bc, ws, Val(true), threaded, path)
+function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace, CO::Val, threaded::Bool, path::Symbol=:auto) where {D,T}
+    threaded && length(ws.tcols) > 2 && _host_by_threads(path) && return _near_threads!(u, bc, ws, CO)
     nt = bc.tables
     nq = size(ws.F, 1)
     α = ColumnScale(bc.wcol, one(T))
@@ -961,6 +1092,54 @@ function _near!(u::AbstractMatrix, bc::BoxCode{D,T}, ws::BoxWorkspace, CO::Val, 
             else
                 _near_add_threads!(u, R, G, tgt, perm, nt, bc.ω, α, β, nth, CO)
             end
+        end
+    end
+    return u
+end
+function _host_by_threads(path::Symbol)
+    path === :auto || return path === :threads
+    p = _PRODUCTS[]
+    if p === :unset
+        e = get(ENV, "FLEXIBLEFMM_PRODUCTS", "")
+        p = _PRODUCTS[] = e == "threads" ? :threads : e == "blas" ? :blas : :auto
+    end
+    p === :auto || return p === :threads
+    return !_blas_accelerate()
+end
+const _PRODUCTS = Ref(:unset)
+function _near_threads!(u::AbstractMatrix, bc::BoxCode, ws::BoxWorkspace, CO::Val)
+    nq = size(ws.F, 1)
+    tcols = ws.tcols
+    nblas = BLAS.get_num_threads()
+    nblas > 1 && BLAS.set_num_threads(1)
+    try
+        @_threads for t in 1:length(tcols)-1
+            _near_thread!(u, bc, ws.F, _thread_block(ws, t, 1, nq), _thread_block(ws, t, 2, nq), tcols[t], tcols[t+1] - 1, CO)
+        end
+    finally
+        nblas > 1 && BLAS.set_num_threads(nblas)
+    end
+    return u
+end
+# the near field of the target leaves a:b, class by class, in blocks of the buffers' columns
+function _near_thread!(u::AbstractMatrix, bc::BoxCode{D,T}, F::AbstractMatrix, Gt::AbstractMatrix, Rt::AbstractMatrix,
+                       a::Int, b::Int, CO::Val) where {D,T}
+    nt = bc.tables
+    nbt = size(Gt, 2)
+    α = ColumnScale(bc.wcol, one(T))
+    for cl in eachindex(bc.near)
+        nl = bc.near[cl]
+        lo, hi = searchsortedfirst(nl.tgt, a), searchsortedlast(nl.tgt, b)
+        lo > hi && continue
+        β = ColumnScale(bc.lcol, nt.fine[cl] ? one(T) / (1 << D) : nt.coarse[cl] ? T(1 << D) : one(T))
+        for c0 in lo:nbt:hi
+            ch = c0:min(c0 + nbt - 1, hi)
+            n = length(ch)
+            G, R = view(Gt, :, 1:n), view(Rt, :, 1:n)
+            src, tgt, perm = view(nl.src, ch), view(nl.tgt, ch), view(nl.perm, ch)
+            _near_gather_cols!(G, F, src, perm, nt, length(bc.ω), 1:n, CO)
+            mul!(R, nt.reps[cl], G)
+            _near_add_cols!(u, R, G, tgt, perm, nt, bc.ω, α, β, 1:n, CO)
         end
     end
     return u
@@ -1100,15 +1279,35 @@ function volume_potential!(u::AbstractMatrix, bc::BoxCode, fv::AbstractMatrix=bc
                            ws::BoxWorkspace=BoxWorkspace(bc, eltype(fv)))
     sz = (bc.ncomp * length(bc.xhat), length(bc.leaves))
     size(u) == sz == size(fv) || throw(DimensionMismatch("expected $(sz[1]) × $(sz[2]) densities and potentials"))
-    _set_densities!(ws, bc, fv)
-    upward_pass!(ws.state, bc.fmm, VolumeS2M(bc, ws))
-    downward_pass!(ws.state, bc.fmm)
-    if bc.degree === nothing
-        _far!(u, bc, ws)
-        _near!(u, bc, ws)
+    # With the products by threads, BLAS on one thread for the whole application: the passes' products (M2M, L2L,
+    # the pseudo-inverse transforms) then go over Julia threads too (`column_blocks`), and BLAS's own threads, which
+    # spin after each call (OpenBLAS's: about 0.1 s), never take cores from the Julia-threaded steps
+    nblas = _threads_ok(length(bc.leaves)) ? BLAS.get_num_threads() : 1
+    nblas > 1 && BLAS.set_num_threads(1)
+    try
+        _set_densities!(ws, bc, fv)
+        upward_pass!(ws.state, bc.fmm, VolumeS2M(bc, ws))
+        downward_pass!(ws.state, bc.fmm)
+        if bc.degree === nothing
+            _far!(u, bc, ws)
+            _near!(u, bc, ws)
+        else
+            _far!(ws.U, bc, ws)
+            _near!(ws.U, bc, ws)
+            _values!(u, bc, ws)
+        end
+    finally
+        nblas > 1 && BLAS.set_num_threads(nblas)
+    end
+    return u
+end
+# the potentials' values from their coefficients
+function _values!(u::AbstractMatrix, bc::BoxCode, ws::BoxWorkspace)
+    if _threads_ok(size(u, 2))
+        _by_threads(size(u, 2), 2 * length(bc.V) / bc.ncomp) do t, r
+            _by_component!(view(u, :, r), bc.V, view(ws.U, :, r), bc.ncomp)
+        end
     else
-        _far!(ws.U, bc, ws)
-        _near!(ws.U, bc, ws)
         _by_component!(u, bc.V, ws.U, bc.ncomp)
     end
     return u

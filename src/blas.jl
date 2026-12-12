@@ -22,3 +22,6 @@ function use_accelerate(; verbose::Bool=false)
     BLAS.lbt_forward(_ACCELERATE; clear=false, verbose, suffix_hint="\x1a\$NEWLAPACK\$ILP64")
     return true
 end
+
+# whether BLAS's GEMM is Accelerate's (forwarded by `use_accelerate`)
+_blas_accelerate() = any(lib -> occursin("Accelerate", lib.libname), BLAS.get_config().loaded_libs)

@@ -1,7 +1,7 @@
 # What is implemented: methods, kernels, devices, planning
 
-As of 2026-12-11 (`boxcode-cuda` after 45203e4, the black box in 3D and on devices, and
-the device pass on the cube and harmonic methods that followed it).
+As of 2026-12-12 (`ka-cpu-perf`: the KernelAbstractions CPU path, the host's threaded
+loops and the host box code's products on Julia threads, on top of `boxcode-cuda`).
 Kept up to date as capabilities change.
 Where no test covered a combination, it was run once on an RTX A6000 on 2026-12-11
 and is marked "checked".
@@ -137,7 +137,10 @@ The package has two solvers on one tree and one set of translation passes:
   `docs/framework.md`). On 64 and 96 cores, KernelAbstractions' CPU backend runs the
   black box at 0.7–1.4 times the host's time, its Stokes near field the slowest part
   (`docs/notes/ghostfmm_design.md`, open problem 1). `OPENBLAS_THREAD_TIMEOUT=4` helps
-  both there.
+  both there. The host box code runs its products as single-threaded GEMMs on Julia
+  threads under OpenBLAS (not under Accelerate; `FLEXIBLEFMM_PRODUCTS=blas` turns it
+  off): 1.5 to 4.8 times faster on those nodes, and 2 to 3 times slower per core than
+  an M3 Max on the largest problems (`docs/boxcode.md`, "On many-core x86 nodes").
 
 ## 6. Gaps and failures
 

@@ -641,6 +641,72 @@ build at order 8 the tables are 3.1 s and the S2M of one width 0.75 s (a rule of
 the two shortcuts of the Structure section it was 32 s, the L2T matrices three
 quarters of it.
 
+### On many-core x86 nodes
+
+The tables above are from 12 threads of an M3 Max. On the cluster's 96-core Genoa
+and 64-core Icelake nodes (no SMT, OpenBLAS) the host box code ran at a tenth of
+the M3 Max's rate per core: its leaf products went to OpenBLAS with its own
+threads, one call per piece of the lists, each call a handoff between Julia's
+threads and OpenBLAS's; the spectral M2L took seven thread regions a level; and
+OpenBLAS starts with half the cores on a machine without SMT. Three changes (`src/volume/boxcode.jl`,
+`src/operators/spectral_m2l.jl`, `src/operators/interface.jl`,
+`src/operators/ki_common.jl`):
+
+- **Products by threads.** Where BLAS is not Accelerate and the tree has at least
+  four leaves a thread, an application sets BLAS to one thread and runs each leaf
+  stage (densities to coefficients, S2M, L2T, the near field, coefficients to
+  values) as one region of Julia threads, each with its own columns and its own
+  single-threaded GEMMs. On the Genoa node 96 such GEMMs together reach 3.3–5
+  TFlop/s, against 1–1.4 for one OpenBLAS call on all its threads
+  (`bench/method_comparison/gemm_threads.jl`). The near field splits the targets
+  into ranges balanced by their pairs, and each thread runs all 22 classes over its
+  range (`_near_threads!`, blocks of `nbt` columns of a per-thread buffer).
+  `FLEXIBLEFMM_PRODUCTS=blas` (or `threads`) overrides the choice for a session.
+- **The spectral M2L in three regions a level**: by source box (embed, forward
+  transform, the box's blocks of the spectrum), by block of frequencies and chunk of
+  targets (the Hadamard products), by target box (its blocks back, inverse
+  transform, the corrections, extraction), with per-thread transform buffers. It
+  had been seven steps, each a region of its own, with the whole level's spectra
+  written and read in between.
+- **M2M, L2L and the pseudo-inverse transforms** split over Julia threads by rows
+  and columns (`_mul_blocks!`) when BLAS has one thread, so that a large operator is
+  not read whole by every thread.
+
+The near field by threads agrees with the BLAS path to rounding (≤ 4e-16 relative),
+the M2L is unchanged to the printed digits, and the errors of the planned runs below
+are identical. Under Accelerate only the M2L's change applies: its DGEMM runs on the
+matrix units at the same rate however it is called, so the products stay as they were. `bench/volume/bench.jl problem=paper,two,many,flow
+tol=1e-3,1e-5 fast=true plan=estimate`, the shipped M3 Max wisdom, all cores, run time:
+
+| case | Genoa, 96 cores | Icelake, 64 cores | M3 Max, 12 cores |
+|---|---|---|---|
+| paper 1e-3 | 22.4 → 5.5 ms | 11.1 → 5.2 ms | 4.5 ms |
+| paper 1e-5 | 35.2 → 16.5 ms | 23.9 → 15.5 ms | 14.0 ms |
+| two 1e-3 | 39.6 → 10.4 ms | 18.9 → 8.9 ms | 12.8 ms |
+| two 1e-5 | 74.8 → 24.2 ms | 54.9 → 26.8 ms | 39.8 ms |
+| many 1e-3 | 208 → 47 ms | 155 → 55 ms | 125 ms |
+| many 1e-5 | 648 → 136 ms | 528 → 208 ms | 525 ms |
+| flow 1e-3 | 100 → 50 ms | 91 → 62 ms | 103 ms |
+| flow 1e-5 | 241 → 130 ms | 242 → 164 ms | 349 ms |
+
+Per core the x86 nodes are still 2 to 3 times slower than the M3 Max on the largest
+problems ("many 1e-5": 0.89 and 0.87 M values/s a core, against 1.83), and the smaller
+ones do not fill 64 or 96 cores. The M3 Max's DGEMM runs on its matrix units, and it
+has 3 to 5 times the memory bandwidth per core (300–400 GB/s for 12 performance
+cores, against about 920 GB/s for 96 on the two-socket Genoa node and 410 for 64 on
+the Icelake node), which the gathers and scatters of the near field and the tables
+read by every thread are bound by: "flow" (Stokes, `q = 10`) re-reads
+22 tables of 13 MB each per thread. Of "many 1e-5" on the Genoa node 59 ms are the
+downward pass and 65 the near field; on the Icelake node 94 and 80
+(`bench/method_comparison/boxcode_stages.jl`, logs in `bench/method_comparison/logs`).
+
+On a machine with SMT, start Julia with one thread a core: on the 16-core Cascade Lake
+workstation (32 hardware threads) the planned runs took 1.27 to 1.37 times as long at
+`-t auto` (32 threads) as at `-t 16`, two GEMMs sharing each core's caches and arithmetic.
+Capping the products at 16 tasks inside a 32-thread session did not recover it: the tasks
+are not pinned, two often land on one core while another idles, and the small stages took
+twice as long.
+
 ## On a device
 
 `DeviceBoxCode(bc, to)` moves the plan of a host `BoxCode` to a device (`to` as for

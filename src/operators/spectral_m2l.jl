@@ -189,67 +189,65 @@ function apply!(out::AbstractVector{S}, op::SpectralM2L{R,D}, x::AbstractVector,
     return out
 end
 
-# Workspace of the level-wise path: spectra of all boxes of a level, one complex
-# (2p)^D lattice per (component, part), and the in-place FFT plans.
-# The Hadamard stage runs in a frequency-blocked layout, `(2B, nc·np·nboxes, nblocks)`
-# reals with the real parts of a block's B frequencies followed by the imaginary
-# parts: a block's data for every box is contiguous and small enough to stay in
-# cache while all pairs of the level are processed, a target's sums over its pairs
-# stay in registers, W entries at a time (`_hadamard_target!`), and blocks are
-# independent, so threads own disjoint blocks with no synchronisation. `Sb` is `Û`'s
-# memory and `Ub` is `Σ̂`'s: each transpose writes into the buffer whose contents are
-# no longer needed.
+# Workspace of the level-wise path. The Hadamard stage runs in a frequency-blocked
+# layout, `(2B, nc·np·nboxes, nblocks)` reals with the real parts of a block's B
+# frequencies followed by the imaginary parts: a block's data for every box is
+# contiguous and small enough to stay in cache while the pairs are processed, a
+# target's sums over its pairs stay in registers, W entries at a time
+# (`_hadamard_target!`), and blocks are independent. `Sb` holds the sources' spectra,
+# `Ub` the targets' sums. A box goes from its multipole to its blocked spectrum, and a
+# target from its blocked sums to its partial local, in one pass each, through the
+# lattice and spectrum of the task that takes it (`lat`, `spec`: one per thread), so
+# that a level is three thread regions and the lattices never leave the cache. (The
+# level-wide lattices, transforms and transposes this replaces were seven regions and
+# four passes over the level's spectra: on a 96-core Genoa node, 60 Gaussians at
+# p = 6, 87 ms of the 123 the translations took.)
 #
 # Real expansions of a real kernel (`RP`) use real-input transforms: the spectra
 # hold the `(p+1)·(2p)^(D-1)` non-redundant frequencies, 0.56× the full spectrum in
-# 3D, and the lattice values before the forward and after the backward transform
-# live in `X` (aliasing `Û`) and `Y` (aliasing `Σ̂`), which are dead at those times.
-struct SpectralWorkspace{R,D,RP,P1,P2}
-    Σ̂::Array{Complex{R},3}        # nfreq × (nc·np) × nboxes
-    Û::Array{Complex{R},3}
-    Sb::Array{R,3}                # blocked spectra of the sources (aliases Û)
-    Ub::Array{R,3}                # blocked accumulated spectra of the targets (aliases Σ̂)
-    X::Array{R,3}                 # real path: lattice values in (aliases Û) ...
-    Y::Array{R,3}                 # ... and out (aliases Σ̂)
+# 3D. Otherwise a task's `spec` is its lattices, transformed in place (`lat` unused).
+struct SpectralWorkspace{R,D,RP,P1,P2,LT,ZT}
+    Sb::Array{R,3}                # blocked spectra of the sources
+    Ub::Array{R,3}                # blocked accumulated spectra of the targets
     B::Int
     fwd::P1
     bwd::P2
+    lat::Vector{LT}               # per task: a box's ncp lattices (real path)
+    spec::Vector{ZT}              # per task: a box's ncp spectra
 end
 function SpectralWorkspace(::Type{R}, ::Val{D}, p::Int, ncp::Int, nboxes::Int, ::Val{RP}) where {R,D,RP}
     n = 2p
     nlat = n^D
     nfreq = RP ? (n ÷ 2 + 1) * n^(D - 1) : nlat
     B = _block_size(nfreq, ncp)
-    Σ̂ = zeros(Complex{R}, nfreq, ncp, nboxes)
-    Û = zeros(Complex{R}, nfreq, ncp, nboxes)
     bdims = (2B, ncp * nboxes, nfreq ÷ B)
-    Sb = unsafe_wrap(Array{R,3}, Ptr{R}(pointer(Û)), bdims)
-    Ub = unsafe_wrap(Array{R,3}, Ptr{R}(pointer(Σ̂)), bdims)
-    ldims = (ntuple(_ -> n, Val(D))..., ncp, nboxes)
-    # the plans transform one box (its ncp lattices), single-threaded and unaligned
-    # so that they apply to every box's slab: the transforms of a level run box by
-    # box in one thread region (FFTW's own threading spawns tasks for every
-    # transform, one region each, which cost 30 ms on a 96-core node). Single-threaded
-    # explicitly: a plan without num_threads takes FFTW's global default, which other
-    # packages raise (FastTransforms' __init__ sets CPU_THREADS/2 for Float64, and FFTW.jl's
-    # set_num_threads(f, n) then copies that to Float32), and threaded single-precision
-    # plans run inside these thread regions crashed in FFTW's spawn_apply.
+    Sb = Array{R,3}(undef, bdims)
+    Ub = Array{R,3}(undef, bdims)
+    nt = Threads.nthreads()
+    ldims = (ntuple(_ -> n, Val(D))..., ncp)
+    # the plans transform one box (its ncp lattices), single-threaded: the transforms
+    # of a level run box by box in one thread region (FFTW's own threading spawns tasks
+    # for every transform, one region each, which cost 30 ms on a 96-core node).
+    # Single-threaded explicitly: a plan without num_threads takes FFTW's global
+    # default, which other packages raise (FastTransforms' __init__ sets CPU_THREADS/2
+    # for Float64, and FFTW.jl's set_num_threads(f, n) then copies that to Float32),
+    # and threaded single-precision plans run inside these thread regions crashed in
+    # FFTW's spawn_apply. Unaligned: they apply to every task's buffers.
     flags = FFTW.ESTIMATE | FFTW.UNALIGNED
     if RP
-        X = unsafe_wrap(Array{R,3}, Ptr{R}(pointer(Û)), (nlat, ncp, nboxes))
-        Y = unsafe_wrap(Array{R,3}, Ptr{R}(pointer(Σ̂)), (nlat, ncp, nboxes))
-        hdims = (n ÷ 2 + 1, ntuple(_ -> n, Val(D - 1))..., ncp, nboxes)
-        fwd = plan_rfft(_slab(reshape(X, ldims), 1), 1:D; flags=flags, num_threads=1)
-        bwd = plan_brfft(_slab(reshape(Û, hdims), 1), n, 1:D; flags=flags, num_threads=1)
+        hdims = (n ÷ 2 + 1, ntuple(_ -> n, Val(D - 1))..., ncp)
+        lat = [zeros(R, ldims) for _ in 1:nt]
+        spec = [zeros(Complex{R}, hdims) for _ in 1:nt]
+        fwd = plan_rfft(lat[1], 1:D; flags=flags, num_threads=1)
+        bwd = plan_brfft(spec[1], n, 1:D; flags=flags, num_threads=1)
     else
-        X = Y = Array{R,3}(undef, 0, 0, 0)
-        fwd = plan_fft!(_slab(reshape(Σ̂, ldims), 1), 1:D; flags=flags, num_threads=1)
-        bwd = plan_bfft!(_slab(reshape(Û, ldims), 1), 1:D; flags=flags, num_threads=1)
+        lat = [zeros(R, ntuple(_ -> 0, Val(D + 1))) for _ in 1:nt]
+        spec = [zeros(Complex{R}, ldims) for _ in 1:nt]
+        fwd = plan_fft!(spec[1], 1:D; flags=flags, num_threads=1)
+        bwd = plan_bfft!(spec[1], 1:D; flags=flags, num_threads=1)
     end
-    return SpectralWorkspace{R,D,RP,typeof(fwd),typeof(bwd)}(Σ̂, Û, Sb, Ub, X, Y, B, fwd, bwd)
+    return SpectralWorkspace{R,D,RP,typeof(fwd),typeof(bwd),eltype(lat),eltype(spec)}(Sb, Ub, B, fwd, bwd, lat, spec)
 end
-# box b of a lattice array (…, ncp, nboxes)
-@inline _slab(A::AbstractArray, b::Int) = selectdim(A, ndims(A), b)
 # f(i) for i in 1:n over the threads: every task owns the contiguous share `@threads` would give it, cut in 8 chunks,
 # and claims them from its own counter (one per cache line); a task done with its share takes the chunks the others
 # have not yet claimed. With every thread at speed this is the static split; a thread that runs slowly (an efficiency
@@ -258,11 +256,13 @@ mutable struct _Claims
     @atomic next::Int
     pad::NTuple{15,Int}
 end
-function _balanced(f, n::Int)
+_balanced(f, n::Int) = _balanced_task((i, t) -> f(i), n)
+# the same, f(i, t) with t the task's index (1 to nthreads), for its buffers
+function _balanced_task(f, n::Int)
     nt = min(Threads.nthreads(), n)
     if nt <= 1
         for i in 1:n
-            f(i)
+            f(i, 1)
         end
         return nothing
     end
@@ -278,15 +278,13 @@ function _balanced(f, n::Int)
                 k > m && break
                 c = c0 + k
                 for i in (c - 1) * n ÷ nch + 1:c * n ÷ nch
-                    f(i)
+                    f(i, t)
                 end
             end
         end
     end
     return nothing
 end
-# the transform of every box of a level, threaded over the boxes
-_transform_boxes!(f, nl::Int) = _balanced(f, nl)
 
 # One block of one pair for all component pairs at once, on linear indices:
 # Ub[a] += Σ_b T_ab ⊙ Sb[b] for a, b in 1:nc, where column a of the target starts at
@@ -386,24 +384,38 @@ end
 # save, 2.1 times slower; at 16 the sums spill, 6% slower).
 _hadamard_width(nc::Int) = nc == 1 ? 16 : 8
 
-# the Hadamard products of a level in the blocked layout: threads over blocks; per
-# block every target in Morton order (its block stays in cache across its passes and
-# neighbouring targets share sources), B ÷ W passes over its pairs per part; with
-# three components or more, pair by pair into the target's block (`_hadamard_block!`)
+# the Hadamard products of a level in the blocked layout: threads over items of a
+# block and a range of its targets (as many ranges as give four items a thread, of at
+# least 32 targets: the blocks alone, 63 at p = 6, left a third of a 96-core node
+# idle); per item its targets in Morton order (the block stays in cache across their
+# passes and neighbouring targets share sources), B ÷ W passes over a target's pairs
+# per part; with three components or more, pair by pair into the target's block
+# (`_hadamard_block!`), its columns zeroed first. Only the targets' columns are written
+# and read.
 _rp(::Val{RP}) where {RP} = RP
 function _hadamard_level!(Ub::Array{R,3}, Sb::Array{R,3}, il::InteractionList, M2L::Vector{<:SpectralM2L{R}},
                           off::Int, B::Int, np::Int, NC::Val{nc}, SYM::Val, WV::Val{W}, RPV::Val) where {R,nc,W}
     ncols = size(Ub, 2)
     ncp = nc * np
-    _balanced(size(Ub, 3)) do blk
+    nb = size(Ub, 3)
+    ntg = length(il.torder)
+    nch = clamp(cld(4 * Threads.nthreads(), nb), 1, max(1, ntg ÷ 32))
+    _balanced(nb * nch) do it
+        blk = (it - 1) ÷ nch + 1
+        ch = it - (blk - 1) * nch
         @inbounds begin
             cbase = (blk - 1) * ncols * 2B          # linear offset of this block's columns
-            # columns no pair writes (targets without far pairs, ghosts) stay zero
-            for i in cbase + 1:cbase + ncols * 2B
-                Ub[i] = zero(R)
-            end
             tbase = (blk - 1) * B
-            for q in eachindex(il.torder)
+            qs = (ch - 1) * ntg ÷ nch + 1:ch * ntg ÷ nch
+            if nc > 2                               # summed pair by pair into the target's columns
+                for q in qs
+                    t = (il.torder[q] - off - 1) * ncp
+                    for i in cbase + t * 2B + 1:cbase + (t + ncp) * 2B
+                        Ub[i] = zero(R)
+                    end
+                end
+            end
+            for q in qs
                 t = (il.torder[q] - off - 1) * ncp
                 kr = il.tptr[q]:il.tptr[q+1]-1
                 if nc <= 2
@@ -427,30 +439,27 @@ function _hadamard_level!(Ub::Array{R,3}, Sb::Array{R,3}, il::InteractionList, M
     return Ub
 end
 
-# spectra (nfreq × ncols) -> blocked real layout, and back
-function _to_blocked!(Sb::Array{R,3}, Z::AbstractMatrix{Complex{R}}, B::Int) where {R}
-    nb = size(Sb, 3)
-    ncols = size(Z, 2)
-    _balanced(nb) do blk
-        q0 = (blk - 1) * B
-        @inbounds for c in 1:ncols, q in 1:B
-            z = Z[q0 + q, c]
+# a box's spectra (nfreq × ncp, linear in Z) into its columns of the blocked layout, and back
+@inline function _to_blocked_box!(Sb::Array{R,3}, Z::AbstractArray{Complex{R}}, B::Int, j::Int, ncp::Int) where {R}
+    nfreq = length(Z) ÷ ncp
+    @inbounds for blk in axes(Sb, 3), k in 1:ncp
+        c = (j - 1) * ncp + k
+        z0 = (k - 1) * nfreq + (blk - 1) * B
+        @simd for q in 1:B
+            z = Z[z0 + q]
             Sb[q, c, blk] = real(z)
             Sb[B + q, c, blk] = imag(z)
         end
     end
     return Sb
 end
-# back for the columns of the level's targets only (box torder[g] - off, ncp columns each)
-function _from_blocked!(Z::AbstractMatrix{Complex{R}}, Ub::Array{R,3}, B::Int, torder::Vector{Int}, off::Int, ncp::Int) where {R}
-    nb = size(Ub, 3)
-    _balanced(nb) do blk
-        q0 = (blk - 1) * B
-        @inbounds for g in eachindex(torder), k in 1:ncp
-            c = (torder[g] - off - 1) * ncp + k
-            for q in 1:B
-                Z[q0 + q, c] = Complex(Ub[q, c, blk], Ub[B + q, c, blk])
-            end
+@inline function _from_blocked_box!(Z::AbstractArray{Complex{R}}, Ub::Array{R,3}, B::Int, j::Int, ncp::Int) where {R}
+    nfreq = length(Z) ÷ ncp
+    @inbounds for blk in axes(Ub, 3), k in 1:ncp
+        c = (j - 1) * ncp + k
+        z0 = (k - 1) * nfreq + (blk - 1) * B
+        @simd for q in 1:B
+            Z[z0 + q] = Complex(Ub[q, c, blk], Ub[B + q, c, blk])
         end
     end
     return Z
@@ -475,103 +484,83 @@ function _spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::Abstr
     np = _nparts(S)
     embed = ops.extra.embed
     nl = size(pL, 2)
-    nfreq = size(ws.Σ̂, 1)
-    Σ̂, Û = ws.Σ̂, ws.Û
     ncp = nc * np
     n = 2 * ops.extra.p
-    ldims = (ntuple(_ -> n, Val(D))..., ncp, nl)
-    hdims = (n ÷ 2 + 1, ntuple(_ -> n, Val(D - 1))..., ncp, nl)
-    # 1. embed the multipoles, one lattice per (component, part), and transform
-    if RP
-        X = ws.X
-        fill!(X, zero(R))
-        _balanced(nl) do j
-            @inbounds for b in 1:nc, k in 1:np
-                col = (b - 1) * np + k
-                for i in 1:N
-                    X[embed[i], col, j] = _rpart(Mp[(b - 1) * N + i, off + j], k)
-                end
-            end
-        end
-        Xr, Σ̂h = reshape(X, ldims), reshape(Σ̂, hdims)
-        _transform_boxes!(nl) do b
-            mul!(_slab(Σ̂h, b), ws.fwd, _slab(Xr, b))
-        end
-    else
-        fill!(Σ̂, zero(Complex{R}))
-        _balanced(nl) do j
-            @inbounds for b in 1:nc, k in 1:np
-                col = (b - 1) * np + k
-                for i in 1:N
-                    Σ̂[embed[i], col, j] = _cpart(Mp[(b - 1) * N + i, off + j], k)
-                end
-            end
-        end
-        Σ̂r = reshape(Σ̂, ldims)
-        _transform_boxes!(nl) do b
-            ws.fwd * _slab(Σ̂r, b)
-        end
-    end
-    # 2. Hadamard products in the blocked layout: every pair of the level per block,
-    #    threads over blocks (Sb aliases Û, Ub aliases Σ̂; see SpectralWorkspace)
+    nlat = n^D
     B = ws.B
     Sb, Ub = ws.Sb, ws.Ub
-    _to_blocked!(Sb, reshape(Σ̂, nfreq, ncp * nl), B)
-    _hadamard_level!(Ub, Sb, il, ops.M2L, off, B, np, NC, SYM, Val(min(_hadamard_width(nc), B)), Val(RP))
-    _from_blocked!(reshape(Û, nfreq, ncp * nl), Ub, B, il.torder, off, ncp)
-    # dense corrections per pair: the pinned pressure and the point-source column,
-    # over the level's by-target view in one thread region (the tasks own targets;
-    # a region per offset, 316 per level, cost 48 s on a 96-core node)
-    if any(op -> !(isempty(op.pin_row) && isempty(op.src_col)), ops.M2L)
-        _balanced(length(il.torder)) do g
-            @inbounds begin
-                t = il.torder[g] - off
-                for q in il.tptr[g]:il.tptr[g+1]-1
-                    op = ops.M2L[il.tfar[q]]
-                    src = il.tsrc[q]
-                    if !isempty(op.pin_row)
-                        acc = zero(S)
-                        for j in eachindex(op.pin_row)
-                            acc += op.pin_row[j] * Mp[j, src]
-                        end
-                        pL[nc * N + 1, t] += α * acc
-                    end
-                    if !isempty(op.src_col)
-                        v = Mp[end, src]
-                        for j in 1:nc * N
-                            pL[j, t] += α * op.src_col[j] * v
-                        end
-                    end
+    # 1. every box of the level: embed its multipole, one lattice per (component, part),
+    #    transform, and store its spectra in the blocked layout
+    _balanced_task(nl) do j, t
+        if RP
+            X, Z = ws.lat[t], ws.spec[t]
+            fill!(X, zero(R))
+            @inbounds for b in 1:nc, k in 1:np
+                c0 = ((b - 1) * np + k - 1) * nlat
+                for i in 1:N
+                    X[c0 + embed[i]] = _rpart(Mp[(b - 1) * N + i, off + j], k)
                 end
+            end
+            mul!(Z, ws.fwd, X)
+        else
+            Z = ws.spec[t]
+            fill!(Z, zero(Complex{R}))
+            @inbounds for b in 1:nc, k in 1:np
+                c0 = ((b - 1) * np + k - 1) * nlat
+                for i in 1:N
+                    Z[c0 + embed[i]] = _cpart(Mp[(b - 1) * N + i, off + j], k)
+                end
+            end
+            ws.fwd * Z
+        end
+        _to_blocked_box!(Sb, Z, B, j, ncp)
+    end
+    # 2. Hadamard products in the blocked layout: every pair of the level
+    _hadamard_level!(Ub, Sb, il, ops.M2L, off, B, np, NC, SYM, Val(min(_hadamard_width(nc), B)), Val(RP))
+    # 3. every target of the level: its sums out of the blocked layout, the dense
+    #    corrections of its pairs (the pinned pressure and the point-source column),
+    #    the backward transform (unnormalised: divided by the lattice size) and the
+    #    extraction. Any other box's spectrum is zero (ghosts are never targets).
+    β = α / n^D
+    tord = il.torder
+    corr = any(op -> !(isempty(op.pin_row) && isempty(op.src_col)), ops.M2L)
+    _balanced_task(length(tord)) do g, t
+        j = tord[g] - off
+        Z = ws.spec[t]
+        _from_blocked_box!(Z, Ub, B, j, ncp)
+        corr && _m2l_corrections!(pL, ops.M2L, Mp, il, g, j, α, nc, N)
+        if RP
+            Y = ws.lat[t]
+            mul!(Y, ws.bwd, Z)
+            @inbounds for a in 1:nc, i in 1:N
+                pL[(a - 1) * N + i, j] += β * _cassemble(S, ntuple(k -> Y[((a - 1) * np + k - 1) * nlat + embed[i]], np))
+            end
+        else
+            ws.bwd * Z
+            @inbounds for a in 1:nc, i in 1:N
+                pL[(a - 1) * N + i, j] += β * _cassemble(S, ntuple(k -> Z[((a - 1) * np + k - 1) * nlat + embed[i]], np))
             end
         end
     end
-    # 3. transform back and extract (unnormalised backward transforms: divide by the lattice size),
-    #    for the level's targets only: any other box's spectrum is zero (ghosts are never targets)
-    β = α / n^D
-    tord = il.torder
-    if RP
-        Y = ws.Y
-        Yr, Ûh = reshape(Y, ldims), reshape(Û, hdims)
-        _transform_boxes!(length(tord)) do g
-            b = tord[g] - off
-            mul!(_slab(Yr, b), ws.bwd, _slab(Ûh, b))
-        end
-        _balanced(length(tord)) do g
-            j = tord[g] - off
-            @inbounds for a in 1:nc, i in 1:N
-                pL[(a - 1) * N + i, j] += β * _cassemble(S, ntuple(k -> Y[embed[i], (a - 1) * np + k, j], np))
+    return pL
+end
+# the dense corrections of target g's pairs (column j of the level's partial locals)
+function _m2l_corrections!(pL::AbstractMatrix, M2L, Mp::AbstractMatrix{S}, il::InteractionList, g::Int, j::Int, α,
+                           nc::Int, N::Int) where {S}
+    @inbounds for q in il.tptr[g]:il.tptr[g+1]-1
+        op = M2L[il.tfar[q]]
+        src = il.tsrc[q]
+        if !isempty(op.pin_row)
+            acc = zero(S)
+            for i in eachindex(op.pin_row)
+                acc += op.pin_row[i] * Mp[i, src]
             end
+            pL[nc * N + 1, j] += α * acc
         end
-    else
-        Ûr = reshape(Û, ldims)
-        _transform_boxes!(length(tord)) do g
-            ws.bwd * _slab(Ûr, tord[g] - off)
-        end
-        _balanced(length(tord)) do g
-            j = tord[g] - off
-            @inbounds for a in 1:nc, i in 1:N
-                pL[(a - 1) * N + i, j] += β * _cassemble(S, ntuple(k -> Û[embed[i], (a - 1) * np + k, j], np))
+        if !isempty(op.src_col)
+            v = Mp[end, src]
+            for i in 1:nc * N
+                pL[i, j] += α * op.src_col[i] * v
             end
         end
     end

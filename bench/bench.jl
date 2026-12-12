@@ -56,8 +56,8 @@
 # construction. Evaluation at separate targets is not timed: it is not the usual
 # use of an FMM, and its cost is the near field of the leaves the targets land in.
 # Rates are thousands of points per second per core, with cores=N the cores the run
-# has (default: half the hardware threads, the Python README's assumption of a
-# hyperthreaded machine; on a cluster without SMT pass cores=Sys.CPU_THREADS). It
+# has (default: the machine's cores, `physical_cores` in common.jl: half the hardware
+# threads where SMT is on, all of them where it is off and on Apple silicon). It
 # only normalises the printed rate: the threads used are those Julia was started
 # with, shown with the rest of the threading configuration in the first line.
 using FlexibleFMM: upward_pass!, downward_pass!, FMMState, expansion_eltype, nlevels, near_kernel
@@ -195,7 +195,7 @@ precision = get(args, "precision", device == "metal" ? "float32" : "float64")
 precision in ("float32", "float64") || error("precision must be float32 or float64")
 T = precision == "float32" ? Float32 : Float64
 nerr = parse(Int, get(args, "nerr", "500"))
-cores = parse(Int, get(args, "cores", string(max(1, Sys.CPU_THREADS ÷ 2))))
+cores = parse(Int, get(args, "cores", string(physical_cores())))
 fast = get(args, "fast", "false") == "true"
 devtree = get(args, "tree", "host") == "device"
 devtree && to === nothing && error("tree=device needs a device")

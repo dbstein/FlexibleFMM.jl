@@ -57,7 +57,7 @@
 # first application, with its workspace), run (an application: the best of at least 3 runs and mintime seconds
 # (default 0.5), and the best of rounds= rounds (default 1 on the host, 3 on a device, with a GC and pause= seconds,
 # default 1, between them: Metal's long passes have been seen to run at two speeds for seconds at a time)), the
-# unknowns per second, and on the host per core (cores=: default half the hardware threads, as bench/bench.jl).
+# unknowns per second, and on the host per core (cores=: default the machine's cores, as bench/bench.jl).
 # Errors in units of tol·scale (the box code's `scale`): err=off (default) the largest error off the nodes, at the
 # order-q Chebyshev tensor grid of every leaf and 8 random points mapped into each (the measure of the planner's
 # promise), err=node at the nodes, err=both, err=none. With a plan: its predicted run time and off-node error (over
@@ -356,7 +356,7 @@ cfg = (; to, T, err, solves=parse(Float64, get(args, "solves", "Inf")), basis=Sy
        aggressive=get(args, "aggressive", "false") == "true", orders=haskey(args, "orders") ? ints(args["orders"]) : nothing,
        threaded=get(args, "threaded", "true") == "true", verbose=get(args, "verbose", "false") == "true",
        mintime=parse(Float64, get(args, "mintime", "0.5")), rounds=parse(Int, get(args, "rounds", to === nothing ? "1" : "3")),
-       pause=parse(Float64, get(args, "pause", "1")), cores=parse(Int, get(args, "cores", string(max(1, Sys.CPU_THREADS ÷ 2)))))
+       pause=parse(Float64, get(args, "pause", "1")), cores=parse(Int, get(args, "cores", string(physical_cores()))))
 
 println(config_line())
 @printf("box code: dimension %d, %s in %s, threaded refinement %s, %s; run: best of ≥ 3 and %.2g s, %d round(s); rates per core over %d cores\n",

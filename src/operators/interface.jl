@@ -113,35 +113,59 @@ state's work buffer, `rows × max level size`).
 """
 function m2m_apply!(out, m::AbstractMethod, ops::LevelOperators, B, α, work)
     T = eltype(ops.M2M)
-    column_blocks(size(B, 2)) do cols
-        mul!(view(out, :, cols), ops.M2M, view(B, :, cols), T(α), false)
-    end
+    _mul_blocks!(out, ops.M2M, B, T(α))
     return out
 end
 function l2l_apply!(out, m::AbstractMethod, ops::LevelOperators, G, α, work)
     T = eltype(ops.L2L)
-    column_blocks(size(G, 2)) do cols
-        mul!(view(out, :, cols), ops.L2L, view(G, :, cols), T(α), false)
-    end
+    _mul_blocks!(out, ops.L2L, G, T(α))
     return out
 end
 
 """
-    column_blocks(f, n)
+    column_blocks(f, n, flops=0)
 
 Runs `f(cols)` over the columns `1:n` of one of the passes' large products (M2M,
 L2L, the pseudo-inverse transforms): in one call when BLAS has threads of its own,
-in Julia-threaded blocks when it has one. Splitting these products over Julia
+in Julia-threaded blocks when it has one: given `flops`, a column's, as many blocks
+as give each 2^21 flops or more (about 50 µs of a core's GEMM), else one per thread
+from 64 columns (a product of few, costly columns, the M2M of the 3D Stokeslet at
+p = 8, 12.6 MFlop a column, ran on one core). Splitting these products over Julia
 threads with single-threaded BLAS calls was measured slower than OpenBLAS's own
 threading on a 12-core machine (`docs/kifmm.md`), so it is not the default; it is
 what lets a run without BLAS threads (`OPENBLAS_NUM_THREADS=1`, the configuration
 for many-core nodes whose Julia threads spin, `bench/threads.jl`) use its cores.
 """
-function column_blocks(f, n::Int)
-    if n < 64 || Threads.nthreads() == 1 || BLAS.get_num_threads() > 1
+# C = α·A·B as `column_blocks` runs a product, but in blocks of rows as well as of columns where
+# the columns are few for the threads (at least 32 a block): each thread then reads its rows of
+# A once, where blocks of one or two columns each read all of A (the M2M of the 3D Stokeslet at
+# p = 8, 50 MB, on 64 parents: 19 ms on 96 cores of a Genoa node against 13 under BLAS's threads)
+function _mul_blocks!(C::AbstractMatrix, A::AbstractMatrix, B::AbstractMatrix, α)
+    m, n = size(C)
+    nt = Threads.nthreads() == 1 || BLAS.get_num_threads() > 1 || _blas_accelerate() ? 1 :
+         clamp(floor(Int, 2.0 * m * n * size(A, 2) / (1 << 21)), 1, Threads.nthreads())
+    if nt == 1
+        mul!(C, A, B, α, false)
+        return C
+    end
+    nc = clamp(n ÷ 32, 1, nt)
+    nr = clamp(nt ÷ nc, 1, max(1, m ÷ 64))
+    @_threads for t in 1:nr*nc
+        i, j = divrem(t - 1, nc)
+        rows = i * m ÷ nr + 1:(i + 1) * m ÷ nr
+        cols = j * n ÷ nc + 1:(j + 1) * n ÷ nc
+        mul!(view(C, rows, cols), view(A, rows, :), view(B, :, cols), α, false)
+    end
+    return C
+end
+function column_blocks(f, n::Int, flops::Real=0)
+    nt = Threads.nthreads() == 1 || BLAS.get_num_threads() > 1 ? 1 :
+         flops > 0 ? clamp(floor(Int, n * flops / (1 << 21)), 1, min(n, Threads.nthreads())) :
+         n < 64 ? 1 : Threads.nthreads()
+    if nt == 1
         f(1:n)
     else
-        @_threads for cols in _chunks(n, Threads.nthreads())
+        @_threads for cols in _chunks(n, nt)
             f(cols)
         end
     end

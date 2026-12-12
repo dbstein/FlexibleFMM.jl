@@ -1,0 +1,17 @@
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+nq   256 N   64 | threads × 1-thread BLAS  2558.7 GF/s ( 26.7 per thread) | one BLAS-threaded product (48 threads)   791.2 GF/s
+nq   256 N  128 | threads × 1-thread BLAS  3186.5 GF/s ( 33.2 per thread) | one BLAS-threaded product (48 threads)   864.1 GF/s
+nq   256 N  256 | threads × 1-thread BLAS  4932.5 GF/s ( 51.4 per thread) | one BLAS-threaded product (48 threads)   924.0 GF/s
+nq   256 N  512 | threads × 1-thread BLAS  5001.5 GF/s ( 52.1 per thread) | one BLAS-threaded product (48 threads)   997.7 GF/s
+nq   334 N   64 | threads × 1-thread BLAS  2548.0 GF/s ( 26.5 per thread) | one BLAS-threaded product (48 threads)   992.5 GF/s
+nq   334 N  128 | threads × 1-thread BLAS  3889.9 GF/s ( 40.5 per thread) | one BLAS-threaded product (48 threads)  1210.8 GF/s
+nq   334 N  256 | threads × 1-thread BLAS  4752.0 GF/s ( 49.5 per thread) | one BLAS-threaded product (48 threads)  1125.3 GF/s
+nq   334 N  512 | threads × 1-thread BLAS  3317.2 GF/s ( 34.6 per thread) | one BLAS-threaded product (48 threads)  1090.6 GF/s
+nq   425 N   64 | threads × 1-thread BLAS  3983.9 GF/s ( 41.5 per thread) | one BLAS-threaded product (48 threads)  1034.8 GF/s
+nq   425 N  128 | threads × 1-thread BLAS  4000.3 GF/s ( 41.7 per thread) | one BLAS-threaded product (48 threads)  1013.3 GF/s
+nq   425 N  256 | threads × 1-thread BLAS  3395.2 GF/s ( 35.4 per thread) | one BLAS-threaded product (48 threads)  1362.3 GF/s
+nq   425 N  512 | threads × 1-thread BLAS  3329.9 GF/s ( 34.7 per thread) | one BLAS-threaded product (48 threads)  1003.3 GF/s
+nq  1275 N   64 | threads × 1-thread BLAS  1986.1 GF/s ( 20.7 per thread) | one BLAS-threaded product (48 threads)  2200.6 GF/s
+nq  1275 N  128 | threads × 1-thread BLAS  3215.8 GF/s ( 33.5 per thread) | one BLAS-threaded product (48 threads)  2234.0 GF/s
+nq  1275 N  256 | threads × 1-thread BLAS  4632.3 GF/s ( 48.3 per thread) | one BLAS-threaded product (48 threads)  2119.8 GF/s
+nq  1275 N  512 | threads × 1-thread BLAS  4608.8 GF/s ( 48.0 per thread) | one BLAS-threaded product (48 threads)  1787.9 GF/s
