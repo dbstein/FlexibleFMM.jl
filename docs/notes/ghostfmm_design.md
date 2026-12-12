@@ -341,7 +341,12 @@ From FlexibleFMM's measurements, in rough order of importance:
 6. **No planner for the particle FMM:** the user chooses `p` and points per leaf.
    A tolerance-driven choice, like the box code's, is missing.
 7. **Backend gaps:**
-   - Metal has no complex GEMM, so no Helmholtz there.
+   - Metal has no complex GEMM, so no Helmholtz there. The failure kills the process:
+     FlexibleFMM's Metal `_batched_mul!` hands every element type to MPS, whose matrix
+     product fails an assertion on ComplexF32 (`MPSMatrixMultiplication.mm`: "Input data
+     type must be one of MPSDataTypeFloat32, …"; the 3D Helmholtz black box, bench.jl
+     `device=metal`, the Mac at fbd432e). A method for real types only would leave
+     complex matrices to the generic loop of `mul!`, or an error could be raised first.
    - The 2D Bessel functions call C libraries: Yukawa 2D's `besselk` (openspecfun),
      Helmholtz 2D's `besselj0`, `bessely0` and so on (libm). No GPU or POCL kernel can
      call C, so with the CPU through KernelAbstractions alone these two kernels have no
