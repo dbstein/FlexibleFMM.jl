@@ -11,9 +11,11 @@ for ppl in 100 200 400 800; do
     julia --project=$env -t 12 bench/bench.jl dim=3 N=1000000 ppl=$ppl kernel=laplace,stokes method=bb:6,bb:8 dist=uniform,clustered cores=12 device=$dev 2>&1 | grep -Ev "$F"
   done
 done
-for env dev in . cpu . ka_cpu $KA10 ka_cpu; do
-  echo "== 2D ppl=200 device=$dev env=$env"
-  julia --project=$env -t 12 bench/bench.jl dim=2 N=1000000 ppl=200 kernel=laplace method=bb:12 dist=uniform,clustered cores=12 device=$dev 2>&1 | grep -Ev "$F"
+for ppl in 100 200 400 800; do
+  for env dev in . cpu . ka_cpu $KA10 ka_cpu; do
+    echo "== 2D ppl=$ppl device=$dev env=$env"
+    julia --project=$env -t 12 bench/bench.jl dim=2 N=1000000 ppl=$ppl kernel=laplace method=bb:12 dist=uniform,clustered cores=12 device=$dev 2>&1 | grep -Ev "$F"
+  done
 done
 for env dev in . cpu . ka_cpu $KA10 ka_cpu; do
   echo "== box code device=$dev env=$env"

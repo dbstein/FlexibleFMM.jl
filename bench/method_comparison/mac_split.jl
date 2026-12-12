@@ -14,12 +14,6 @@ kerns = split(get(kv, "kernel", "laplace,stokes"), ","); methods = split(get(kv,
 dists = split(get(kv, "dist", "uniform,clustered"), ","); ppls = parse.(Int, split(get(kv, "ppl", "200,800"), ","))
 N = 1_000_000
 dim = parse(Int, get(kv, "dim", "3"))
-# jlog=1: the 2D Laplace kernel through Julia's own logarithm (`Base.Math._log`), which SPIRVIntrinsics' override of
-# `Base.log` (the OpenCL builtin, on POCL) does not catch; the host's `log` is that same function
-if get(kv, "jlog", "0") == "1"
-    @eval @inline (K::FlexibleFMM.Laplace2D)(s::SVector{2}, t::SVector{2}) = K.c * Base.Math._log(FlexibleFMM._sqnorm(t - s), Val(:ℯ), :log)
-    println("Laplace2D through Base.Math._log")
-end
 get(kv, "blas", "openblas") == "accelerate" && (F.use_accelerate() || error("no Accelerate"))
 println(Threads.nthreads(), " threads, KernelAbstractions ", pkgversion(KernelAbstractions), ", BLAS ", BLAS.get_num_threads(), " ", BLAS.get_config())
 best(f) = (f(); minimum(_ -> @elapsed(f()), 1:3))

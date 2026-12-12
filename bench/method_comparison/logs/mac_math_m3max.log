@@ -1,0 +1,191 @@
+# The kernels' elementary functions, M3 Max, 12 threads, Julia 1.12.5, Float64, 10⁶ points (docs/notes/ghostfmm_design.md,
+# open problem 1; `_klog`, `_kexp`, `_ksincos` in src/kernels.jl, their POCL overlays in src/device.jl).
+#  1. The host's 3D near field, `exp` (Yukawa3D) and `sincos` (Helmholtz3D) called and inlined: mac_self3d.jl in two
+#     trees, separate processes, A B A B. A: fbd432e (`exp(-k r)/r`, `cis(k r)/r`). B: the same with `@inline(exp(…))`
+#     and `@inline(sincos(…))`, as `_kexp` and `_ksincos` now.
+#  2. POCL (KernelAbstractions 0.10.9) with OpenCL's builtins, at fbd432e: mac_split.jl, 2D (`log`) and 3D (`exp`,
+#     `sincos`), host and POCL in one process.
+#  3. POCL with Julia's code (the overlays), the same cases.
+#  4. bench.jl's 2D Laplace row of the note's table, after the change, at 100–800 points per leaf (as mac_grid.sh): the
+#     host and KernelAbstractions 0.9 (this project's environment), POCL ($KA10).
+# The 2D host's `log` inlined: mac_log2d_host_m3max.log.
+
+== 1. host, 3D near field: exp and sincos called (A) and inlined (B)
+== round 1 A (main checkout)
+FlexibleFMM at FlexibleFMM, 12 threads
+uniform   yukawa:10    BB6  ppl  200  6 lev |    370.1 ms | Σ|u|² 3.610424975595392e+09
+uniform   yukawa:10    BB6  ppl  800  5 lev |   2701.3 ms | Σ|u|² 3.610424995876574e+09
+uniform   helmholtz:10 BB6  ppl  200  6 lev |    533.4 ms | Σ|u|² 3.293756215703571e+10
+uniform   helmholtz:10 BB6  ppl  800  5 lev |   6586.8 ms | Σ|u|² 3.293756217014248e+10
+clustered yukawa:10    BB6  ppl  200 10 lev |    986.8 ms | Σ|u|² 3.678884859361338e+12
+clustered yukawa:10    BB6  ppl  800  9 lev |   3524.6 ms | Σ|u|² 3.678884810025188e+12
+clustered helmholtz:10 BB6  ppl  200 10 lev |   1503.0 ms | Σ|u|² 4.936968087796824e+12
+clustered helmholtz:10 BB6  ppl  800  9 lev |   5365.8 ms | Σ|u|² 4.936968035170666e+12
+== round 1 B (exp, sincos inlined)
+FlexibleFMM at wt, 12 threads
+uniform   yukawa:10    BB6  ppl  200  6 lev |    315.1 ms | Σ|u|² 3.610424975595392e+09
+uniform   yukawa:10    BB6  ppl  800  5 lev |   2443.6 ms | Σ|u|² 3.610424995876574e+09
+uniform   helmholtz:10 BB6  ppl  200  6 lev |    411.1 ms | Σ|u|² 3.293756215703652e+10
+uniform   helmholtz:10 BB6  ppl  800  5 lev |   5432.5 ms | Σ|u|² 3.293756217014332e+10
+clustered yukawa:10    BB6  ppl  200 10 lev |    957.3 ms | Σ|u|² 3.678884859361338e+12
+clustered yukawa:10    BB6  ppl  800  9 lev |   3527.9 ms | Σ|u|² 3.678884810025188e+12
+clustered helmholtz:10 BB6  ppl  200 10 lev |   1141.3 ms | Σ|u|² 4.936968087796797e+12
+clustered helmholtz:10 BB6  ppl  800  9 lev |   4042.8 ms | Σ|u|² 4.936968035170639e+12
+== round 2 A (main checkout)
+FlexibleFMM at FlexibleFMM, 12 threads
+uniform   yukawa:10    BB6  ppl  200  6 lev |    342.2 ms | Σ|u|² 3.610424975595392e+09
+uniform   yukawa:10    BB6  ppl  800  5 lev |   2652.8 ms | Σ|u|² 3.610424995876574e+09
+uniform   helmholtz:10 BB6  ppl  200  6 lev |    536.7 ms | Σ|u|² 3.293756215703571e+10
+uniform   helmholtz:10 BB6  ppl  800  5 lev |   7272.5 ms | Σ|u|² 3.293756217014248e+10
+clustered yukawa:10    BB6  ppl  200 10 lev |   1045.7 ms | Σ|u|² 3.678884859361338e+12
+clustered yukawa:10    BB6  ppl  800  9 lev |   3799.8 ms | Σ|u|² 3.678884810025188e+12
+clustered helmholtz:10 BB6  ppl  200 10 lev |   1562.6 ms | Σ|u|² 4.936968087796824e+12
+clustered helmholtz:10 BB6  ppl  800  9 lev |   5454.0 ms | Σ|u|² 4.936968035170666e+12
+== round 2 B (exp, sincos inlined)
+FlexibleFMM at wt, 12 threads
+uniform   yukawa:10    BB6  ppl  200  6 lev |    316.6 ms | Σ|u|² 3.610424975595392e+09
+uniform   yukawa:10    BB6  ppl  800  5 lev |   2478.8 ms | Σ|u|² 3.610424995876574e+09
+uniform   helmholtz:10 BB6  ppl  200  6 lev |    413.1 ms | Σ|u|² 3.293756215703652e+10
+uniform   helmholtz:10 BB6  ppl  800  5 lev |   5623.9 ms | Σ|u|² 3.293756217014332e+10
+clustered yukawa:10    BB6  ppl  200 10 lev |    960.5 ms | Σ|u|² 3.678884859361338e+12
+clustered yukawa:10    BB6  ppl  800  9 lev |   3491.4 ms | Σ|u|² 3.678884810025188e+12
+clustered helmholtz:10 BB6  ppl  200 10 lev |   1146.0 ms | Σ|u|² 4.936968087796797e+12
+clustered helmholtz:10 BB6  ppl  800  9 lev |   4149.4 ms | Σ|u|² 4.936968035170639e+12
+
+== 2. POCL with OpenCL's builtins (fbd432e)
+-- 2D (log): mac_split.jl dim=2 kernel=laplace,stokes method=bb:12 dist=uniform,clustered ppl=200,800
+12 threads, KernelAbstractions 0.10.9, BLAS 12 LBTConfig([ILP64] libopenblas64_.dylib)
+uniform   laplace BB12 ppl  200  8 lev | host: up+down    45.0 (up   12.1) self   156.2 =   201.2 ms | KA: expansions    50.8 self   703.0 rest  53.7 =   807.5 ms | KA/host 1.13 4.50 4.01 | BBCompressedM2L
+uniform   laplace BB12 ppl  800  7 lev | host: up+down    23.2 (up   12.4) self   651.9 =   675.1 ms | KA: expansions    25.0 self  1679.4 rest -19.9 =  1684.4 ms | KA/host 1.08 2.58 2.50 | BBCompressedM2L
+uniform   stokes  BB12 ppl  200  8 lev | host: up+down   142.5 (up   51.3) self   269.5 =   411.9 ms | KA: expansions   109.7 self   845.9 rest   8.7 =   964.3 ms | KA/host 0.77 3.14 2.34 | BBCompressedM2L
+uniform   stokes  BB12 ppl  800  7 lev | host: up+down    56.6 (up   34.3) self  1045.3 =  1102.0 ms | KA: expansions    53.1 self  1745.5 rest  79.7 =  1878.3 ms | KA/host 0.94 1.67 1.70 | BBCompressedM2L
+clustered laplace BB12 ppl  200 11 lev | host: up+down    49.6 (up   18.0) self   346.7 =   396.3 ms | KA: expansions    66.8 self  1076.7 rest  40.3 =  1183.8 ms | KA/host 1.35 3.11 2.99 | BBCompressedM2L
+clustered laplace BB12 ppl  800 10 lev | host: up+down    38.1 (up   17.2) self  1374.3 =  1412.4 ms | KA: expansions    49.6 self  3170.2 rest -64.8 =  3155.0 ms | KA/host 1.30 2.31 2.23 | BBCompressedM2L
+clustered stokes  BB12 ppl  200 11 lev | host: up+down   137.5 (up   70.2) self   519.0 =   656.6 ms | KA: expansions    90.2 self  1122.6 rest  92.8 =  1305.6 ms | KA/host 0.66 2.16 1.99 | BBCompressedM2L
+clustered stokes  BB12 ppl  800 10 lev | host: up+down    78.6 (up   51.8) self  1976.8 =  2055.4 ms | KA: expansions    82.7 self  3212.6 rest  23.1 =  3318.4 ms | KA/host 1.05 1.63 1.61 | BBCompressedM2L
+-- 3D (exp, sincos): mac_split.jl dim=3 kernel=yukawa:10,helmholtz:10 method=bb:6 dist=uniform,clustered ppl=200,800
+12 threads, KernelAbstractions 0.10.9, BLAS 12 LBTConfig([ILP64] libopenblas64_.dylib)
+uniform   yukawa:10 BB6  ppl  200  6 lev | host: up+down   669.3 (up   23.6) self   326.1 =   995.5 ms | KA: expansions   818.6 self  1448.5 rest -48.2 =  2218.9 ms | KA/host 1.22 4.44 2.23 | BBCompressedM2L
+uniform   yukawa:10 BB6  ppl  800  5 lev | host: up+down   121.5 (up   17.2) self  2891.6 =  3013.1 ms | KA: expansions   164.3 self  2702.5 rest  26.2 =  2893.0 ms | KA/host 1.35 0.93 0.96 | BBCompressedM2L
+uniform   helmholtz:10 BB6  ppl  200  6 lev | host: up+down  2070.8 (up   77.4) self   569.4 =  2640.2 ms | KA: expansions  2298.4 self  4959.8 rest -239.3 =  7018.9 ms | KA/host 1.11 8.71 2.66 | BBCompressedM2L
+uniform   helmholtz:10 BB6  ppl  800  5 lev | host: up+down   351.2 (up   25.8) self  7431.2 =  7782.5 ms | KA: expansions   432.8 self 10048.1 rest -563.1 =  9917.8 ms | KA/host 1.23 1.35 1.27 | BBCompressedM2L
+clustered yukawa:10 BB6  ppl  200 10 lev | host: up+down   732.1 (up   82.8) self  1064.9 =  1797.0 ms | KA: expansions   881.1 self  1933.8 rest  40.4 =  2855.4 ms | KA/host 1.20 1.82 1.59 | BBCompressedM2L
+clustered yukawa:10 BB6  ppl  800  9 lev | host: up+down   257.7 (up   45.3) self  3859.3 =  4117.0 ms | KA: expansions   431.7 self  3982.3 rest  50.2 =  4464.1 ms | KA/host 1.68 1.03 1.08 | BBCompressedM2L
+clustered helmholtz:10 BB6  ppl  200 10 lev | host: up+down  2228.5 (up  222.8) self  1624.1 =  3852.6 ms | KA: expansions  2177.4 self  6555.4 rest  24.4 =  8757.2 ms | KA/host 0.98 4.04 2.27 | BBCompressedM2L
+clustered helmholtz:10 BB6  ppl  800  9 lev | host: up+down   909.8 (up  113.9) self  5658.5 =  6568.3 ms | KA: expansions   959.9 self 14039.9 rest 216.9 = 15216.7 ms | KA/host 1.05 2.48 2.32 | BBCompressedM2L
+
+== 3. POCL with Julia's code (the package's overlays)
+-- 2D
+12 threads, KernelAbstractions 0.10.9, BLAS 12 LBTConfig([ILP64] libopenblas64_.dylib)
+uniform   laplace BB12 ppl  200  8 lev | host: up+down    39.4 (up   10.4) self   165.0 =   204.3 ms | KA: expansions    58.2 self   345.5 rest 110.3 =   513.9 ms | KA/host 1.48 2.09 2.51 | BBCompressedM2L
+uniform   laplace BB12 ppl  800  7 lev | host: up+down    33.0 (up   16.7) self   601.3 =   634.3 ms | KA: expansions    30.8 self   766.9 rest  82.4 =   880.1 ms | KA/host 0.93 1.28 1.39 | BBCompressedM2L
+uniform   stokes  BB12 ppl  200  8 lev | host: up+down   106.1 (up   49.3) self   257.1 =   363.2 ms | KA: expansions    96.4 self   553.3 rest  54.4 =   704.2 ms | KA/host 0.91 2.15 1.94 | BBCompressedM2L
+uniform   stokes  BB12 ppl  800  7 lev | host: up+down    65.1 (up   35.3) self   948.7 =  1013.8 ms | KA: expansions    47.7 self  1275.8 rest  36.1 =  1359.5 ms | KA/host 0.73 1.34 1.34 | BBCompressedM2L
+clustered laplace BB12 ppl  200 11 lev | host: up+down    47.2 (up   17.7) self   304.7 =   351.9 ms | KA: expansions    61.3 self   545.5 rest  72.8 =   679.7 ms | KA/host 1.30 1.79 1.93 | BBCompressedM2L
+clustered laplace BB12 ppl  800 10 lev | host: up+down    26.7 (up   14.3) self  1275.5 =  1302.2 ms | KA: expansions    46.3 self  1507.6 rest  91.4 =  1645.4 ms | KA/host 1.73 1.18 1.26 | BBCompressedM2L
+clustered stokes  BB12 ppl  200 11 lev | host: up+down   153.1 (up   67.0) self   496.6 =   649.7 ms | KA: expansions   113.7 self   844.2 rest  67.5 =  1025.5 ms | KA/host 0.74 1.70 1.58 | BBCompressedM2L
+clustered stokes  BB12 ppl  800 10 lev | host: up+down    74.0 (up   47.7) self  1884.0 =  1958.0 ms | KA: expansions    59.6 self  2390.5 rest  93.9 =  2544.1 ms | KA/host 0.81 1.27 1.30 | BBCompressedM2L
+-- 3D
+12 threads, KernelAbstractions 0.10.9, BLAS 12 LBTConfig([ILP64] libopenblas64_.dylib)
+uniform   yukawa:10 BB6  ppl  200  6 lev | host: up+down   732.1 (up   26.2) self   322.0 =  1054.1 ms | KA: expansions   874.4 self  1092.9 rest -16.9 =  1950.4 ms | KA/host 1.19 3.39 1.85 | BBCompressedM2L
+uniform   yukawa:10 BB6  ppl  800  5 lev | host: up+down   116.8 (up   12.3) self  2566.3 =  2683.1 ms | KA: expansions   198.5 self  2252.3 rest -23.3 =  2427.6 ms | KA/host 1.70 0.88 0.90 | BBCompressedM2L
+uniform   helmholtz:10 BB6  ppl  200  6 lev | host: up+down  2026.0 (up   64.0) self   429.9 =  2456.0 ms | KA: expansions  2417.9 self  1944.7 rest -243.7 =  4118.9 ms | KA/host 1.19 4.52 1.68 | BBCompressedM2L
+uniform   helmholtz:10 BB6  ppl  800  5 lev | host: up+down   387.8 (up   23.1) self  6112.2 =  6500.0 ms | KA: expansions   349.8 self  6167.6 rest 352.1 =  6869.5 ms | KA/host 0.90 1.01 1.06 | BBCompressedM2L
+clustered yukawa:10 BB6  ppl  200 10 lev | host: up+down   681.3 (up   61.6) self   969.5 =  1650.8 ms | KA: expansions   901.3 self  1722.3 rest 130.8 =  2754.5 ms | KA/host 1.32 1.78 1.67 | BBCompressedM2L
+clustered yukawa:10 BB6  ppl  800  9 lev | host: up+down   293.5 (up   56.5) self  3555.0 =  3848.6 ms | KA: expansions   519.2 self  3581.0 rest -47.0 =  4053.2 ms | KA/host 1.77 1.01 1.05 | BBCompressedM2L
+clustered helmholtz:10 BB6  ppl  200 10 lev | host: up+down  2178.3 (up  182.1) self  1204.6 =  3382.9 ms | KA: expansions  2080.2 self  2592.4 rest  71.3 =  4743.9 ms | KA/host 0.95 2.15 1.40 | BBCompressedM2L
+clustered helmholtz:10 BB6  ppl  800  9 lev | host: up+down   954.0 (up  121.3) self  4223.2 =  5177.2 ms | KA: expansions   855.7 self  5270.4 rest  97.0 =  6223.1 ms | KA/host 0.90 1.25 1.20 | BBCompressedM2L
+
+== 4. bench.jl, 2D Laplace BB12, after the change
+== 2D ppl=100 device=cpu env=.
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend CPU; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 2, precision: Float64
+Laplace BB12 / uniform               ppl=100  N=1000000   8 lev | tree   167.9 | first   318.8 | up    12.3 | down    50.9 | self   178.8 | matvec   242.0 ms (  344 kpts/s/core) | with tree   409.9 ms (  203)
+Laplace BB12 / clustered             ppl=100  N=1000000  12 lev | tree   279.7 | first   361.3 | up    29.1 | down    51.7 | self   151.8 | matvec   232.7 ms (  358 kpts/s/core) | with tree   512.3 ms (  163)
+== 2D ppl=100 device=ka_cpu env=.
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend CPU; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 2, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.036 s, buffers and uploads 0.022 s, other 0.0 s
+    plan: compile 0.115 s, gc 0.016 s; first matvec: compile 0.083 s, gc 0.022 s
+Laplace BB12 / uniform               ppl=100  N=1000000   8 lev | tree   189.4 | plan    81.4 | first   447.1 | matvec   391.6 ms (  2553 kpts/s) | with tree   581.0 ms | vs direct 2.3e-10
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.025 s, buffers and uploads 0.04 s, other 0.0 s
+    plan: compile 0.004 s, gc 0.039 s; first matvec: compile 0.000 s, gc 0.000 s
+Laplace BB12 / clustered             ppl=100  N=1000000  12 lev | tree   182.2 | plan    68.1 | first   367.6 | matvec   403.0 ms (  2481 kpts/s) | with tree   585.2 ms | vs direct 8.7e-11
+== 2D ppl=100 device=ka_cpu env=envka10
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 2, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.014 s, operators 0.0 s, pair lists 0.028 s, buffers and uploads 0.023 s, other 0.0 s
+    plan: compile 0.029 s, gc 0.022 s; first matvec: compile 0.003 s, gc 0.000 s
+Laplace BB12 / uniform               ppl=100  N=1000000   8 lev | tree   191.0 | plan    90.1 | first   541.4 | matvec   529.1 ms (  1890 kpts/s) | with tree   720.1 ms | vs direct 2.3e-10
+DevicePlan: evaluator 0.001 s, operators 0.0 s, pair lists 0.019 s, buffers and uploads 0.051 s, other 0.0 s
+    plan: compile 0.004 s, gc 0.049 s; first matvec: compile 0.004 s, gc 0.000 s
+Laplace BB12 / clustered             ppl=100  N=1000000  12 lev | tree   207.5 | plan    74.5 | first   572.6 | matvec   589.8 ms (  1695 kpts/s) | with tree   797.3 ms | vs direct 8.7e-11
+== 2D ppl=200 device=cpu env=.
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend CPU; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 2, precision: Float64
+Laplace BB12 / uniform               ppl=200  N=1000000   8 lev | tree   166.8 | first   347.9 | up     7.6 | down    35.4 | self   173.1 | matvec   216.0 ms (  386 kpts/s/core) | with tree   382.9 ms (  218)
+Laplace BB12 / clustered             ppl=200  N=1000000  12 lev | tree   213.8 | first   519.2 | up    14.6 | down    38.9 | self   301.7 | matvec   355.3 ms (  235 kpts/s/core) | with tree   569.1 ms (  146)
+== 2D ppl=200 device=ka_cpu env=.
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend CPU; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 2, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.036 s, buffers and uploads 0.02 s, other 0.0 s
+    plan: compile 0.116 s, gc 0.014 s; first matvec: compile 0.101 s, gc 0.025 s
+Laplace BB12 / uniform               ppl=200  N=1000000   8 lev | tree   183.6 | plan    79.4 | first   406.7 | matvec   385.8 ms (  2592 kpts/s) | with tree   569.4 ms | vs direct 2.3e-10
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.015 s, buffers and uploads 0.038 s, other 0.0 s
+    plan: compile 0.004 s, gc 0.037 s; first matvec: compile 0.000 s, gc 0.000 s
+Laplace BB12 / clustered             ppl=200  N=1000000  12 lev | tree   201.8 | plan    55.6 | first   588.8 | matvec   555.7 ms (  1800 kpts/s) | with tree   757.4 ms | vs direct 8.7e-11
+== 2D ppl=200 device=ka_cpu env=envka10
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 2, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.014 s, operators 0.0 s, pair lists 0.029 s, buffers and uploads 0.056 s, other 0.0 s
+    plan: compile 0.029 s, gc 0.056 s; first matvec: compile 0.010 s, gc 0.000 s
+Laplace BB12 / uniform               ppl=200  N=1000000   8 lev | tree   186.1 | plan   123.0 | first   566.1 | matvec   531.9 ms (  1880 kpts/s) | with tree   718.0 ms | vs direct 2.3e-10
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.019 s, buffers and uploads 0.035 s, other 0.0 s
+    plan: compile 0.005 s, gc 0.043 s; first matvec: compile 0.004 s, gc 0.000 s
+Laplace BB12 / clustered             ppl=200  N=1000000  12 lev | tree   187.4 | plan    57.7 | first   708.1 | matvec   647.0 ms (  1546 kpts/s) | with tree   834.4 ms | vs direct 8.7e-11
+== 2D ppl=400 device=cpu env=.
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend CPU; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 2, precision: Float64
+Laplace BB12 / uniform               ppl=400  N=1000000   7 lev | tree   126.9 | first   766.3 | up     5.6 | down    16.5 | self   645.8 | matvec   667.8 ms (  125 kpts/s/core) | with tree   794.7 ms (  105)
+Laplace BB12 / clustered             ppl=400  N=1000000  11 lev | tree   161.7 | first   679.7 | up    10.6 | down    26.9 | self   581.5 | matvec   619.0 ms (  135 kpts/s/core) | with tree   780.8 ms (  107)
+== 2D ppl=400 device=ka_cpu env=.
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend CPU; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 2, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.017 s, buffers and uploads 0.004 s, other 0.0 s
+    plan: compile 0.080 s, gc 0.002 s; first matvec: compile 0.064 s, gc 0.002 s
+Laplace BB12 / uniform               ppl=400  N=1000000   7 lev | tree   147.8 | plan    46.1 | first   912.4 | matvec   830.4 ms (  1204 kpts/s) | with tree   978.2 ms | vs direct 2.3e-10
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.011 s, buffers and uploads 0.036 s, other 0.0 s
+    plan: compile 0.004 s, gc 0.033 s; first matvec: compile 0.000 s, gc 0.000 s
+Laplace BB12 / clustered             ppl=400  N=1000000  11 lev | tree   123.8 | plan    49.0 | first   856.4 | matvec   842.0 ms (  1188 kpts/s) | with tree   965.8 ms | vs direct 8.7e-11
+== 2D ppl=400 device=ka_cpu env=envka10
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 2, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.014 s, operators 0.0 s, pair lists 0.022 s, buffers and uploads 0.016 s, other 0.0 s
+    plan: compile 0.028 s, gc 0.021 s; first matvec: compile 0.003 s, gc 0.000 s
+Laplace BB12 / uniform               ppl=400  N=1000000   7 lev | tree    98.5 | plan    75.1 | first   947.1 | matvec   872.4 ms (  1146 kpts/s) | with tree   970.9 ms | vs direct 2.3e-10
+DevicePlan: evaluator 0.001 s, operators 0.0 s, pair lists 0.007 s, buffers and uploads 0.043 s, other 0.0 s
+    plan: compile 0.004 s, gc 0.039 s; first matvec: compile 0.007 s, gc 0.000 s
+Laplace BB12 / clustered             ppl=400  N=1000000  11 lev | tree   168.4 | plan    53.2 | first   912.1 | matvec   900.9 ms (  1110 kpts/s) | with tree  1069.2 ms | vs direct 8.7e-11
+== 2D ppl=800 device=cpu env=.
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend CPU; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 2, precision: Float64
+Laplace BB12 / uniform               ppl=800  N=1000000   7 lev | tree   112.4 | first   774.7 | up     5.7 | down    17.4 | self   644.6 | matvec   667.7 ms (  125 kpts/s/core) | with tree   780.1 ms (  107)
+Laplace BB12 / clustered             ppl=800  N=1000000  11 lev | tree   146.8 | first  1374.4 | up     8.5 | down    18.3 | self  1280.2 | matvec  1307.0 ms (   64 kpts/s/core) | with tree  1453.8 ms (   57)
+== 2D ppl=800 device=ka_cpu env=.
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend CPU; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 2, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.028 s, buffers and uploads 0.032 s, other 0.0 s
+    plan: compile 0.081 s, gc 0.041 s; first matvec: compile 0.069 s, gc 0.000 s
+Laplace BB12 / uniform               ppl=800  N=1000000   7 lev | tree   104.1 | plan    85.2 | first   921.1 | matvec   839.4 ms (  1191 kpts/s) | with tree   943.5 ms | vs direct 2.3e-10
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.007 s, buffers and uploads 0.003 s, other 0.0 s
+    plan: compile 0.000 s, gc 0.001 s; first matvec: compile 0.000 s, gc 0.000 s
+Laplace BB12 / clustered             ppl=800  N=1000000  11 lev | tree    86.4 | plan    12.1 | first  1524.6 | matvec  1576.0 ms (   635 kpts/s) | with tree  1662.4 ms | vs direct 8.7e-11
+== 2D ppl=800 device=ka_cpu env=envka10
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 2, precision: Float64, device: ka_cpu
+DevicePlan: evaluator 0.013 s, operators 0.0 s, pair lists 0.013 s, buffers and uploads 0.013 s, other 0.0 s
+    plan: compile 0.029 s, gc 0.010 s; first matvec: compile 0.003 s, gc 0.002 s
+Laplace BB12 / uniform               ppl=800  N=1000000   7 lev | tree   157.2 | plan    63.1 | first   891.0 | matvec   874.3 ms (  1144 kpts/s) | with tree  1031.5 ms | vs direct 2.3e-10
+DevicePlan: evaluator 0.0 s, operators 0.0 s, pair lists 0.001 s, buffers and uploads 0.003 s, other 0.0 s
+    plan: compile 0.000 s, gc 0.001 s; first matvec: compile 0.005 s, gc 0.001 s
+Laplace BB12 / clustered             ppl=800  N=1000000  11 lev | tree   134.9 | plan     6.3 | first  1549.6 | matvec  1537.4 ms (   650 kpts/s) | with tree  1672.4 ms | vs direct 8.7e-11
