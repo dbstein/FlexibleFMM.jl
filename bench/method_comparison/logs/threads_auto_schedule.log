@@ -1,0 +1,14 @@
+#### genoa t=96 BLAS 24 TO4 host
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.53 first  0.0687 run   0.0514 s |    4.74 M/s  0.099 /core | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   1.03 first  0.1860 run   0.0740 s |    6.26 M/s  0.130 /core | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.50 first  0.0959 run   0.0782 s |    6.23 M/s  0.130 /core | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   1.02 first  0.2788 run   0.1791 s |    8.01 M/s  0.167 /core | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   1.09 first  0.8679 run   0.5254 s |    8.93 M/s  0.186 /core | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   2.86 first  2.4770 run   1.8806 s |    8.63 M/s  0.180 /core | off  0.82 tol·scale
+#### icelake t=64 BLAS 16 TO4 host
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.64 first  0.0771 run   0.0519 s |    4.69 M/s  0.147 /core | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   1.27 first  0.1546 run   0.0743 s |    6.23 M/s  0.195 /core | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.59 first  0.1102 run   0.0806 s |    6.04 M/s  0.189 /core | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   1.33 first  0.3434 run   0.1775 s |    8.08 M/s  0.252 /core | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   1.31 first  0.9481 run   0.5365 s |    8.74 M/s  0.273 /core | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   3.56 first  2.7567 run   1.8220 s |    8.91 M/s  0.278 /core | off  0.82 tol·scale

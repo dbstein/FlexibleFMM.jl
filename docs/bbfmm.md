@@ -127,9 +127,17 @@ the black box's own (`src/device_bbfmm.jl`).
 - **By offset**, the other pairs: the compressed multipoles of each offset's sources
   gathered into a slab, the products of all offsets one strided-batched GEMM (the
   `C_o` of each slab), and each target summing its pairs' products itself, in the
-  order of its pairs (no atomics; the same result every run). Three launches for all
-  316 offsets: as a GEMM per offset with its gather and scatter, a million points on
-  a sphere spent 12 of the matvec's 17 ms launching them. The offsets are ordered by
+  order of their places among their offsets' pairs (no atomics; the same result every
+  run). Three launches for all 316 offsets: as a GEMM per offset with its gather and
+  scatter, a million points on a sphere spent 12 of the matvec's 17 ms launching them.
+  A batch's sums run over the targets with pairs in it only (the plan's entries: a
+  target, its first and last pair there, `_bb_entries!`); run over all targets with
+  pairs, skipping the others' pairs, they took 113 of a 138 s Stokes matvec at
+  `p = 8` with 542 batches (POCL, 16 threads). On the CPU the batch's GEMMs go over
+  Julia threads with BLAS on one (`_batched_mul!`), where that keeps more cores busy
+  than BLAS's own threads on one slice: 316 slices of `107 × 107 × 96` took 24 ms as a
+  loop of GEMMs on 24 BLAS threads of a 96-core Genoa node and 1.3 ms over its Julia
+  threads. The offsets are ordered by
   their pairs' counts (the level's two lists together, the operators permuted alike),
   and an offset's pairs past a batch's columns go in further batches of the offsets
   that have them, a prefix of that order: 1.1–1.3 times the pairs in columns, against
@@ -139,7 +147,7 @@ A homogeneous kernel's levels share the operators (rescaled) and go at once; ano
 kernel's go level by level, the bases padded to the largest rank. The groups' operators
 (`2^D·ru × (3^D − 1)·2^D·rv`, one per compression whose levels have groups) take at most
 an eighth of the device's memory and at least 2 GiB (`_BB_GROUP_BYTES`; the CUDA
-extension reports the memory, other backends get 2 GiB), the compressions of the most
+extension and the CPU backend report the memory, Metal gets 2 GiB), the compressions of the most
 groups first; the pairs of the others go by offset. 512 MiB left the Stokeslet at
 `p = 8` (1.5 GB) without groups, 1.5–1.8 times slower on a million points; no other
 case moved by more than 10%. The operators grow with the ranks squared, and Float64 at

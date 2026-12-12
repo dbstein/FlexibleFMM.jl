@@ -123,18 +123,33 @@ of about 1e-5 is reached by `nequiv ≈ 24–32` and more points add nothing
 
 ## Threading
 
-`Threads.@threads :dynamic` over contiguous chunks of leaves (`s2m!`) and of
-leaf-sorted targets (`evaluate`), with the threaded body in its own function:
+`@_threads` (`src/util.jl`: `Threads.@threads` with the session's schedule, below)
+over contiguous chunks of leaves (`s2m!`) and of leaf-sorted targets (`evaluate`),
+with the threaded body in its own function:
 a variable that is assigned both inside a `@threads` body and in the enclosing
 function is one shared boxed variable, and tasks race on it. Every output element is
 written by exactly one task in a fixed order, so results are bitwise independent of
 the Julia thread count.
 
 The number of thread regions per matvec matters as much as the work in them on
-many-core nodes. A region spawns one task per thread and wakes the sleeping
-threads one by one; on a 96-core Genoa node waking a thread takes 0.3 ms, so a
-region costs 30 ms (21 µs on a 12-core M3 Max; `bench/threads.jl` measures it),
-and a matvec made of 340 regions took 14 s there against 0.3 s of work. The
+many-core nodes. A region spawns one task per thread. Left free to run on any
+thread (`:dynamic`), its tasks cost 12–18 ms a region with little work at 95–96
+threads of a 96-core Genoa node (21 µs on a 12-core M3 Max; `bench/threads.jl`,
+`bench/method_comparison/threads_overhead.jl`), and a matvec made of 340 regions
+took 14 s there against 0.3 s of work. Pinned to the threads (`:static`, which
+splits the iterations alike) the same region costs 0.3–0.7 ms there, but on a
+64-core Icelake node pinning is the slower: 0.35–0.4 ms against 0.16. So
+`@_threads` pins its tasks where the session's first threaded loop measures
+pinning at least twice as fast (`_thread_schedule`; `FLEXIBLEFMM_THREADS=static`
+or `dynamic` overrides it): the Genoa node pins at 48 and 96 threads, the Icelake
+node at none, and nested loops, where `:static` may not run, never. Pinned, the
+host box code at 96 threads on the Genoa node went from 1.5 to 0.050 s (`paper`
+at tol 1e-4) and from 15 to 1.8 s (`many` at 1e-6), and the black box's Laplace
+matvec at `p = 6` from 141 to 93 ms (10⁶ uniform points, 800 per leaf); on the
+Icelake node pinning made the box code 15–37% slower on its small problems. The
+KernelAbstractions CPU backend (POCL) runs its kernels on threads of its own, which
+is why it scaled past the host on the Genoa node before the host's loops were
+pinned. The
 passes are therefore organised as few regions: one per level for S2M, one per
 level for the class-wise M2L of the harmonic methods (tasks take blocks of 32
 consecutive targets from a counter and do their own gather, product and scatter

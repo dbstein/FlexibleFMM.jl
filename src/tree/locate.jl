@@ -32,7 +32,7 @@ function locate!(out::AbstractVector{Int}, t::Tree{D}, targets::AbstractVector{<
     for x in targets
         all(t.origin .<= x .<= t.origin .+ t.W0) || throw(ArgumentError("point $x lies outside the tree's box"))
     end
-    Threads.@threads :dynamic for j in eachindex(targets)
+    @_threads for j in eachindex(targets)
         @inbounds out[j] = locate(t, targets[j])
     end
     return out

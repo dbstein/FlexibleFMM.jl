@@ -268,7 +268,7 @@ function _balanced(f, n::Int)
     end
     nch = min(n, 8 * nt)
     cl = [_Claims(0, ntuple(_ -> 0, Val(15))) for _ in 1:nt]
-    Threads.@threads :dynamic for t in 1:nt
+    @_threads for t in 1:nt
         for s in 0:nt-1
             v = mod1(t + s, nt)                         # own chunks first, then the next tasks'
             c0 = (v - 1) * nch ÷ nt

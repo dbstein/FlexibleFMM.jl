@@ -1,0 +1,21 @@
+Julia threads 96
+    4 iterations: dynamic  12820.3 µs, static    286.3 µs, greedy   6787.1 µs, spawned chunks    619.5 µs
+   96 iterations: dynamic  16230.0 µs, static    327.5 µs, greedy  17661.6 µs, spawned chunks  15179.1 µs
+ 1000 iterations: dynamic  15402.9 µs, static    687.5 µs, greedy 200896.9 µs, spawned chunks  17961.3 µs
+Julia threads 95
+    4 iterations: dynamic  13506.4 µs, static    284.0 µs, greedy   8421.0 µs, spawned chunks    192.5 µs
+   96 iterations: dynamic  16360.7 µs, static    331.4 µs, greedy  17414.4 µs, spawned chunks   7011.4 µs
+ 1000 iterations: dynamic  12789.7 µs, static    688.3 µs, greedy 161398.7 µs, spawned chunks  14611.4 µs
+Julia threads 48
+    4 iterations: dynamic    456.4 µs, static     50.6 µs, greedy   1173.4 µs, spawned chunks     50.2 µs
+   96 iterations: dynamic    487.5 µs, static    168.6 µs, greedy  12425.5 µs, spawned chunks    473.3 µs
+ 1000 iterations: dynamic    636.5 µs, static    386.8 µs, greedy  90371.4 µs, spawned chunks    610.0 µs
+-- 48 threads on socket 0
+Julia threads 48
+    4 iterations: dynamic    189.6 µs, static    192.2 µs, greedy    593.2 µs, spawned chunks     34.4 µs
+   96 iterations: dynamic    233.3 µs, static    230.2 µs, greedy   5004.8 µs, spawned chunks    386.1 µs
+ 1000 iterations: dynamic    763.6 µs, static    589.9 µs, greedy  43588.9 µs, spawned chunks    575.0 µs
+-- 473 x 473 x 64 GEMMs, 96 threads, BLAS 24, OPENBLAS_THREAD_TIMEOUT=4
+  4 slices: toggled+threaded   17.65, threaded at BLAS 24    3.94, BLAS 1 threaded   18.63 (static    0.55), BLAS 1 serial    2.11; one GEMM after a toggle   0.26, without   0.25 ms
+ 40 slices: toggled+threaded   18.27, threaded at BLAS 24   10.42, BLAS 1 threaded    7.34 (static    0.71), BLAS 1 serial   24.52; one GEMM after a toggle   0.26, without   0.26 ms
+316 slices: toggled+threaded    7.28, threaded at BLAS 24   58.34, BLAS 1 threaded    7.71 (static    5.20), BLAS 1 serial  192.94; one GEMM after a toggle   0.23, without   0.23 ms

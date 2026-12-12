@@ -479,7 +479,7 @@ function direct!(out::AbstractVector, K, sources::AbstractVector, τ::AbstractVe
     length(sources) == length(τ) || throw(DimensionMismatch("sources and τ differ in length"))
     length(out) == length(targets) || throw(DimensionMismatch("out and targets differ in length"))
     z = zero(eltype(out))
-    Threads.@threads :dynamic for j in eachindex(targets)
+    @_threads for j in eachindex(targets)
         @inbounds out[j] = _direct_target(K, sources, τ, targets[j], 0, z, output)
     end
     return out
@@ -494,7 +494,7 @@ function direct_self!(out::AbstractVector, K, sources::AbstractVector, τ::Abstr
     length(sources) == length(τ) || throw(DimensionMismatch("sources and τ differ in length"))
     length(out) == length(sources) || throw(DimensionMismatch("out and sources differ in length"))
     z = zero(eltype(out))
-    Threads.@threads :dynamic for j in eachindex(sources)
+    @_threads for j in eachindex(sources)
         @inbounds out[j] = _direct_target(K, sources, τ, sources[j], j, z, output)
     end
     return out

@@ -1,0 +1,19 @@
+== /tmp/claude-1077/s/887751247573/scratchpad/base
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree     0.0 | plan    61.7 | first     9.9 | matvec     6.5 ms (154002 kpts/s) | with tree     6.5 ms | vs direct 1.3e-05
+Laplace fast BB8 / uniform           ppl=800  N=1000000   5 lev | tree     0.0 | plan    13.6 | first    13.5 | matvec     9.5 ms (105263 kpts/s) | with tree     9.5 ms | vs direct 3.9e-06
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree     0.0 | plan    12.7 | first    27.9 | matvec    22.3 ms ( 44863 kpts/s) | with tree    22.3 ms | vs direct 3.6e-05
+Stokes fast BB8 / uniform            ppl=800  N=1000000   5 lev | tree     0.0 | plan    18.3 | first    39.0 | matvec    34.6 ms ( 28934 kpts/s) | with tree    34.6 ms | vs direct 4.1e-06
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree     0.0 | plan    29.5 | first    28.0 | matvec    11.8 ms ( 84822 kpts/s) | with tree    11.8 ms | vs direct 7.7e-06
+Laplace fast BB8 / clustered         ppl=800  N=1000000   9 lev | tree     0.0 | plan    30.3 | first    30.0 | matvec    18.5 ms ( 54031 kpts/s) | with tree    18.5 ms | vs direct 3.6e-06
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree     0.0 | plan    31.1 | first    70.3 | matvec    43.9 ms ( 22769 kpts/s) | with tree    43.9 ms | vs direct 4.9e-05
+Stokes fast BB8 / clustered          ppl=800  N=1000000   9 lev | tree     0.0 | plan    33.8 | first   108.3 | matvec    86.6 ms ( 11545 kpts/s) | with tree    86.6 ms | vs direct 3.0e-06
+== /mnt/home/dstein/repos/FlexibleFMM.jl
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree     0.0 | plan    63.3 | first    10.1 | matvec     6.5 ms (154048 kpts/s) | with tree     6.5 ms | vs direct 1.3e-05
+Laplace fast BB8 / uniform           ppl=800  N=1000000   5 lev | tree     0.0 | plan    14.2 | first    14.0 | matvec     9.5 ms (105277 kpts/s) | with tree     9.5 ms | vs direct 3.9e-06
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree     0.0 | plan    14.8 | first    27.0 | matvec    22.3 ms ( 44769 kpts/s) | with tree    22.3 ms | vs direct 3.6e-05
+Stokes fast BB8 / uniform            ppl=800  N=1000000   5 lev | tree     0.0 | plan    16.9 | first    40.0 | matvec    34.9 ms ( 28635 kpts/s) | with tree    34.9 ms | vs direct 4.1e-06
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree     0.0 | plan    38.1 | first    30.1 | matvec    11.7 ms ( 85675 kpts/s) | with tree    11.7 ms | vs direct 7.7e-06
+Laplace fast BB8 / clustered         ppl=800  N=1000000   9 lev | tree     0.0 | plan    37.4 | first    30.2 | matvec    18.3 ms ( 54647 kpts/s) | with tree    18.3 ms | vs direct 3.6e-06
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree     0.0 | plan    37.8 | first    54.6 | matvec    43.6 ms ( 22950 kpts/s) | with tree    43.6 ms | vs direct 4.9e-05
+Stokes fast BB8 / clustered          ppl=800  N=1000000   9 lev | tree     0.0 | plan    41.6 | first   112.8 | matvec    84.5 ms ( 11832 kpts/s) | with tree    84.5 ms | vs direct 3.0e-06
+exit 0

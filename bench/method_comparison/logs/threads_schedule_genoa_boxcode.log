@@ -1,0 +1,15 @@
+#### box code host t=96 BLAS 24 wrapper ''
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   1.59 first  1.5207 run   1.5103 s |    0.16 M/s  0.003 /core | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   1.82 first  1.4381 run   1.3596 s |    0.34 M/s  0.007 /core | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   1.81 first  1.9302 run   1.9234 s |    0.25 M/s  0.005 /core | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   2.31 first  2.2824 run   2.1947 s |    0.65 M/s  0.014 /core | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   2.95 first  9.0494 run   9.0005 s |    0.52 M/s  0.011 /core | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   4.71 first 15.6455 run  15.2353 s |    1.07 M/s  0.022 /core | off  0.82 tol·scale
+#### box code host t=96 BLAS 24 wrapper 'bench/method_comparison/static_threads.jl'
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.60 first  0.0686 run   0.0503 s |    4.84 M/s  0.101 /core | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   0.96 first  0.0992 run   0.0758 s |    6.10 M/s  0.127 /core | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.45 first  0.0878 run   0.0762 s |    6.39 M/s  0.133 /core | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   1.02 first  0.2965 run   0.1937 s |    7.40 M/s  0.154 /core | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   1.12 first  0.8765 run   0.5318 s |    8.82 M/s  0.184 /core | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   2.71 first  2.6234 run   1.9015 s |    8.53 M/s  0.178 /core | off  0.82 tol·scale
+exit 0

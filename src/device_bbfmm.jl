@@ -167,9 +167,9 @@ struct BBList{VI}
     off::Int                # node = off + target (level-local)
     csrc::VI                # the sources, offset-major
     cfirst::VI              # per offset its first pair there (and np + 1)
-    ptr::VI                 # per target its pairs, target-major (and np + 1)
-    far::VI; rank::VI       # per pair its offset and its place among the offset's (from 0)
-    tq::VI                  # the targets with pairs
+    far::VI; rank::VI       # per pair (target-major, a target's by rank) its offset and its place among the offset's (from 0)
+    eptr::Vector{Int}       # per batch its entries eptr[b]+1:eptr[b+1] (host)
+    etq::VI; ep0::VI; ep1::VI   # per entry its target (level-local) and its first and last pair in the batch
     counts::Vector{Int}     # per offset its pairs (host)
 end
 
@@ -346,6 +346,79 @@ end
         end
     end
 end
+# The lists' sums go batch by batch over the targets with pairs in the batch only (scanning all targets with
+# pairs in each batch made the sums 113 of 138 s of a Stokes matvec at p = 8 with 542 batches, POCL): a
+# target's pairs sorted by their place among their offset's (`rank`), so that those of a batch are consecutive,
+# each run an entry (the target, its first and last pair), the entries placed batch-major by the counting sort
+# over blocks of targets.
+@kernel function _bb_rank_sort!(far, rank, @Const(ptr))
+    q = @index(Global, Linear)
+    @inbounds begin
+        p0 = Int(ptr[q]); p1 = Int(ptr[q+1]) - 1
+        for i in p0+1:p1                                   # insertion sort: a target has at most 6^D − 3^D pairs
+            r = rank[i]; f = far[i]
+            j = i - 1
+            while j >= p0 && rank[j] > r
+                rank[j+1] = rank[j]; far[j+1] = far[j]
+                j -= 1
+            end
+            rank[j+1] = r; far[j+1] = f
+        end
+    end
+end
+@kernel function _bb_entry_count!(bcnt, @Const(rank), @Const(ptr), nl::Int32, lb::Int32)
+    b = @index(Global, Linear)
+    @inbounds begin
+        for c in 1:size(bcnt, 2)
+            bcnt[b, c] = Int32(0)
+        end
+        for q in (b - 1) * _BB_SORT_BLOCK + 1:min(b * _BB_SORT_BLOCK, Int(nl))
+            prev = Int32(-1)
+            for p in ptr[q]:ptr[q+1]-Int32(1)
+                t = rank[p] ÷ lb
+                if t != prev
+                    bcnt[b, t+1] += Int32(1)
+                    prev = t
+                end
+            end
+        end
+    end
+end
+@kernel function _bb_entry_place!(etq, ep0, ep1, cursor, @Const(rank), @Const(ptr), nl::Int32, lb::Int32)
+    b = @index(Global, Linear)
+    @inbounds for q in (b - 1) * _BB_SORT_BLOCK + 1:min(b * _BB_SORT_BLOCK, Int(nl))
+        p = ptr[q]
+        pe = ptr[q+1] - Int32(1)
+        while p <= pe
+            t = rank[p] ÷ lb
+            s = p
+            while p < pe && rank[p+1] ÷ lb == t
+                p += Int32(1)
+            end
+            pos = cursor[b, t+1] + Int32(1)
+            cursor[b, t+1] = pos
+            etq[pos] = Int32(q); ep0[pos] = s; ep1[pos] = p
+            p += Int32(1)
+        end
+    end
+end
+# the entries of the list's pairs (far, rank: sorted in place) in batches of lb: per batch its entries
+# eptr[b]+1:eptr[b+1] (host)
+function _bb_entries!(far, rank, ptr, nl::Int, lmax::Int, lb::Int)
+    backend = get_backend(far)
+    _bb_rank_sort!(backend, 64)(far, rank, ptr; ndrange=nl)
+    nbt = cld(lmax, lb)
+    nbk = cld(nl, _BB_SORT_BLOCK)
+    bcnt = similar(far, nbk, nbt)
+    _bb_entry_count!(backend, 64)(bcnt, rank, ptr, Int32(nl), Int32(lb); ndrange=nbk)
+    bstart = similar(bcnt)
+    _exclusive_scan!(vec(bstart), vec(bcnt))
+    ne = _last_entry(vec(bstart)) + _last_entry(vec(bcnt))
+    etq = similar(far, ne); ep0 = similar(far, ne); ep1 = similar(far, ne)
+    _bb_entry_place!(backend, 64)(etq, ep0, ep1, copy(bstart), rank, ptr, Int32(nl), Int32(lb); ndrange=nbk)
+    eptr = vcat(Int.(Array(bstart[1, :])), ne)
+    return eptr, etq, ep0, ep1
+end
 function _bb_list(dt::DeviceTree{D}, lo::Int, nl::Int, far_index, nfar::Int, bl, sel::Int, cap::Int) where {D}
     nl <= 0 && return nothing
     backend = get_backend(dt.parent)
@@ -366,16 +439,16 @@ function _bb_list(dt::DeviceTree{D}, lo::Int, nl::Int, far_index, nfar::Int, bl,
     _bb_block_place!(backend, 64)(csrc, rank, copy(bstart), bstart, src, far, ptr, Int32(nl); ndrange=nb)
     cf = vcat(Int32.(Array(bstart[1, :])) .+ Int32(1), Int32(np + 1))
     lmax = Int(maximum(diff(cf)))
-    hp = Array(ptr)
-    tq = Int32[q for q in 1:nl if hp[q+1] > hp[q]]
     lb = min(_pad_cols(lmax), cap >= 16 ? prevpow(2, cap) : max(1, cap))
+    eptr, etq, ep0, ep1 = _bb_entries!(far, rank, ptr, nl, lmax, lb)
     up(x) = (y = similar(cnt, length(x)); copyto!(y, x); y)
-    return BBList(np, lmax, lb, Int[], lo - 1, csrc, up(cf), ptr, far, rank, up(tq), Int.(diff(cf)))
+    return BBList(np, lmax, lb, Int[], lo - 1, csrc, up(cf), far, rank, eptr, etq, ep0, ep1, Int.(diff(cf)))
 end
 # the batches of a list in the level's order of the offsets (`slab`, host): per batch the last slab with pairs there
 function _bb_batches(li::BBList, slab::Vector{Int})
     kb = [maximum((slab[c] for c in eachindex(li.counts) if li.counts[c] > b0); init=0) for b0 in 0:li.lb:li.lmax-1]
-    return BBList(li.np, li.lmax, li.lb, kb, li.off, li.csrc, li.cfirst, li.ptr, li.far, li.rank, li.tq, li.counts)
+    return BBList(li.np, li.lmax, li.lb, kb, li.off, li.csrc, li.cfirst, li.far, li.rank, li.eptr, li.etq, li.ep0, li.ep1,
+                  li.counts)
 end
 
 # the compressed translations of a plan: its bases and operators on the device, the groups (with `groups`) and
@@ -580,33 +653,42 @@ end
         end
     end
 end
-# L̃_t += scale·Σ (the products of t's pairs in the batch b0:b0+lb−1, in their order): a workgroup per target
-@kernel function _bb_list_sum!(Lt, @Const(Y), @Const(tq), @Const(ptr), @Const(far), @Const(slab), @Const(rank), @Const(level),
-                               @Const(scale), off::Int, b0::Int32, lb::Int32)
+# L̃_t += scale·Σ (the products of t's pairs in the batch b0:b0+lb−1, in their order): a workgroup per entry of the
+# batch (a target with pairs there, `_bb_entries!`), from its e0 + 1
+@kernel function _bb_list_sum!(Lt, @Const(Y), @Const(etq), @Const(ep0), @Const(ep1), @Const(far), @Const(slab), @Const(rank),
+                               @Const(level), @Const(scale), off::Int, e0::Int, b0::Int32, lb::Int32)
     k = @index(Group, Linear)
     l = @index(Local, Linear)
     gs = @groupsize()[1]
     @inbounds begin
         ru = size(Lt, 1)
-        q = Int(tq[k])
-        node = off + q
+        e = e0 + k
+        node = off + Int(etq[e])
         sc = scale[Int(level[node])]
-        p0 = Int(ptr[q]); p1 = Int(ptr[q+1]) - 1
+        p0 = Int(ep0[e]); p1 = Int(ep1[e])
         nb = size(Lt, 2) ÷ length(level)
         for a in 0:nb-1
-            e = l
-            while e <= ru
+            i = l
+            while i <= ru
                 acc = zero(eltype(Lt))
                 for p in p0:p1
-                    j = rank[p] - b0
-                    (j >= Int32(0) && j < lb) || continue
-                    acc += Y[e + (((Int(slab[Int(far[p])]) - 1) * nb + a) * Int(lb) + Int(j)) * ru]
+                    acc += Y[i + (((Int(slab[Int(far[p])]) - 1) * nb + a) * Int(lb) + Int(rank[p] - b0)) * ru]
                 end
-                Lt[e, a*length(level)+node] += sc * acc
-                e += gs
+                Lt[i, a*length(level)+node] += sc * acc
+                i += gs
             end
         end
     end
+end
+# the sums of batch ib (its pairs b0:b0+lb−1 of each offset) into the compressed locals
+function _bb_list_batch_sum!(b::BBCompressedM2L, li::BBList, l::Int, plan::DevicePlan, backend, ib::Int)
+    e0 = li.eptr[ib]; ne = li.eptr[ib+1] - e0
+    ne == 0 && return b
+    ru = size(b.Lt, 1)
+    gu = clamp(32 * cld(ru, 32), 32, 256)
+    _bb_list_sum!(backend, gu)(b.Lt, b.Y, li.etq, li.ep0, li.ep1, li.far, b.slab[l], li.rank, plan.dev.level, plan.m2l_scale, li.off,
+                               e0, Int32((ib - 1) * li.lb), Int32(li.lb); ndrange=gu * ne)
+    return b
 end
 
 # the nodes and the compression of the translations of level l (merged: those of all levels, at l = 3)
@@ -676,7 +758,6 @@ function _bb_lists!(b::BBCompressedM2L, li::Union{Nothing,BBList}, l::Int, plan:
     lb = li.lb
     st = b.stack[l]
     gv = clamp(32 * cld(rv, 32), 32, 256)
-    gu = clamp(32 * cld(ru, 32), 32, 256)
     for (ib, b0) in enumerate(0:lb:li.lmax-1)
         k = li.kb[ib]
         k == 0 && continue
@@ -687,8 +768,7 @@ function _bb_lists!(b::BBCompressedM2L, li::Union{Nothing,BBList}, l::Int, plan:
         _bb_list_gather!(backend, gv)(b.G, b.Mt, li.csrc, li.cfirst, b.order[l], Int32(b0), Int32(lb), Val(nb), plan.offs;
                                       ndrange=gv * nb * lb * k)
         _batched_mul!(Y, A, G)
-        _bb_list_sum!(backend, gu)(b.Lt, b.Y, li.tq, li.ptr, li.far, b.slab[l], li.rank, plan.dev.level, plan.m2l_scale, li.off,
-                                   Int32(b0), Int32(lb); ndrange=gu * length(li.tq))
+        _bb_list_batch_sum!(b, li, l, plan, backend, ib)
     end
     return b
 end

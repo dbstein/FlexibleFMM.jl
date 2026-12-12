@@ -360,8 +360,35 @@ Base.show(io::IO, dbc::DeviceBoxCode) = print(io, "DeviceBoxCode(", dbc.nq, " va
 # Y[:, :, k] = A[:, :, k]·X[:, :, k] for every k: a GEMM per slice, on whole-array views
 # (a backend whose GEMM on views is slow, or that has a batched one, supplies a method)
 function _batched_mul!(Y::AbstractArray{<:Any,3}, A::AbstractArray{<:Any,3}, X::AbstractArray{<:Any,3})
+    _threaded_slices(Y, A, X) && return _batched_mul_threaded!(Y, A, X)
     for k in axes(Y, 3)
         mul!(view(Y, :, :, k), view(A, :, :, k), view(X, :, :, k))
+    end
+    return Y
+end
+# On the CPU the slices go over Julia threads, BLAS on one thread, where that keeps at least as many cores busy
+# as BLAS's own threads would on one slice, taken as one per `_SLICE_FLOPS` of its products: a slice's GEMM is
+# too small for BLAS's threads (the black box's lists, 316 slices of 107 × 107 × 96 at p = 6, took 24 ms in a
+# loop of GEMMs on 24 BLAS threads of a 96-core Genoa node, 29 GFlop/s, and 1.3 ms over the Julia threads), but
+# for a few large slices, which BLAS's threads serve (the box code's classes: 4 to 27 slices of up to tens of
+# thousands of columns).
+const _SLICE_FLOPS = 1 << 24
+function _threaded_slices(Y, A, X)
+    Threads.nthreads() > 1 && get_backend(Y) isa CPU && eltype(Y) <: LinearAlgebra.BlasFloat || return false
+    ns = size(Y, 3)
+    ns > 1 || return false
+    f = 2 * size(A, 1) * size(A, 2) * size(X, 2)
+    return ns >= min(Threads.nthreads(), BLAS.get_num_threads(), cld(f, _SLICE_FLOPS))
+end
+function _batched_mul_threaded!(Y, A, X)
+    nblas = BLAS.get_num_threads()
+    nblas > 1 && BLAS.set_num_threads(1)
+    try
+        @_threads for k in axes(Y, 3)
+            mul!(view(Y, :, :, k), view(A, :, :, k), view(X, :, :, k))
+        end
+    finally
+        nblas > 1 && BLAS.set_num_threads(nblas)
     end
     return Y
 end

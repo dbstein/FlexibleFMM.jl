@@ -1,0 +1,233 @@
+#### parts, BLAS 24, timeout 4
+== laplace:6:uniform:800 BLAS 24
+empty kernel, workgroup  64,      64 work-items:     0.8 µs
+empty kernel, workgroup  64,    6144 work-items:     0.9 µs
+empty kernel, workgroup  64,   98304 work-items:    17.2 µs
+empty kernel, workgroup 128,      64 work-items:     0.8 µs
+empty kernel, workgroup 128,    6144 work-items:     0.8 µs
+empty kernel, workgroup 128,   98304 work-items:    20.5 µs
+synchronize alone: 0.0 µs
+N=1000000 ppl=800 p=6 laplace uniform, levels 5, groups 560, list pairs 9288 in 1 batches (lb 96), ranks rv 107 ru 107
+device_matvec! 131.0 ms (best of 3)
+  evaluate (near + L2T)        70.7 ms   70.0%  (1 launches)
+  blocks: group GEMM           23.4 ms   23.2%  (1 launches)
+  s2m                           1.6 ms    1.6%  (1 launches)
+  lists: batched GEMMs          1.2 ms    1.2%  (1 launches)
+  blocks: compress              0.9 ms    0.9%  (1 launches)
+  expand (U)                    0.8 ms    0.8%  (1 launches)
+  blocks: group gather          0.7 ms    0.7%  (1 launches)
+  l2l                           0.4 ms    0.3%  (2 launches)
+  lists: sum                    0.3 ms    0.3%  (1 launches)
+  blocks: group store           0.3 ms    0.3%  (1 launches)
+  lists: gather                 0.2 ms    0.2%  (1 launches)
+  gather + leaf locals          0.1 ms    0.1%  (1 launches)
+  scatter up                    0.1 ms    0.1%  (1 launches)
+  m2m                           0.1 ms    0.1%  (2 launches)
+  sum of the parts            100.9 ms
+host: up 4.8, down 30.7, self 57.6, total 93.0 ms
+device against host: 3.00e-15 of max|u|
+== laplace:6:clustered:400 BLAS 24
+empty kernel, workgroup  64,      64 work-items:     0.8 µs
+empty kernel, workgroup  64,    6144 work-items:     0.9 µs
+empty kernel, workgroup  64,   98304 work-items:    21.1 µs
+empty kernel, workgroup 128,      64 work-items:     0.8 µs
+empty kernel, workgroup 128,    6144 work-items:     0.8 µs
+empty kernel, workgroup 128,   98304 work-items:    18.2 µs
+synchronize alone: 0.0 µs
+N=1000000 ppl=400 p=6 laplace clustered, levels 10, groups 1313, list pairs 195866 in 7 batches (lb 256), ranks rv 107 ru 107
+device_matvec! 227.7 ms (best of 3)
+  evaluate (near + L2T)        75.2 ms   42.6%  (1 launches)
+  blocks: group GEMM           48.4 ms   27.4%  (1 launches)
+  blocks: compress             11.5 ms    6.5%  (1 launches)
+  expand (U)                   11.0 ms    6.2%  (1 launches)
+  lists: batched GEMMs          7.8 ms    4.4%  (7 launches)
+  l2l                           5.2 ms    3.0%  (7 launches)
+  lists: gather                 4.5 ms    2.5%  (7 launches)
+  lists: sum                    3.0 ms    1.7%  (7 launches)
+  s2m                           2.6 ms    1.5%  (4 launches)
+  m2m                           2.5 ms    1.4%  (7 launches)
+  blocks: group gather          1.8 ms    1.0%  (1 launches)
+  scatter up                    1.5 ms    0.8%  (4 launches)
+  gather + leaf locals          1.3 ms    0.7%  (7 launches)
+  blocks: group store           0.4 ms    0.2%  (1 launches)
+  sum of the parts            176.5 ms
+host: up 34.5, down 125.9, self 58.2, total 218.6 ms
+device against host: 5.24e-15 of max|u|
+== stokes:6:uniform:400 BLAS 24
+empty kernel, workgroup  64,      64 work-items:     0.8 µs
+empty kernel, workgroup  64,    6144 work-items:     0.9 µs
+empty kernel, workgroup  64,   98304 work-items:    18.8 µs
+empty kernel, workgroup 128,      64 work-items:     0.8 µs
+empty kernel, workgroup 128,    6144 work-items:     0.8 µs
+empty kernel, workgroup 128,   98304 work-items:    16.7 µs
+synchronize alone: 0.0 µs
+N=1000000 ppl=400 p=6 stokes uniform, levels 5, groups 560, list pairs 9288 in 1 batches (lb 96), ranks rv 282 ru 282
+device_matvec! 376.6 ms (best of 3)
+  evaluate (near + L2T)       203.2 ms   57.7%  (1 launches)
+  blocks: group GEMM          132.0 ms   37.5%  (1 launches)
+  lists: batched GEMMs          3.4 ms    1.0%  (1 launches)
+  s2m                           2.8 ms    0.8%  (1 launches)
+  blocks: compress              2.6 ms    0.7%  (1 launches)
+  blocks: group store           2.1 ms    0.6%  (1 launches)
+  expand (U)                    2.1 ms    0.6%  (1 launches)
+  blocks: group gather          1.6 ms    0.5%  (1 launches)
+  l2l                           0.6 ms    0.2%  (2 launches)
+  lists: gather                 0.5 ms    0.1%  (1 launches)
+  lists: sum                    0.4 ms    0.1%  (1 launches)
+  gather + leaf locals          0.3 ms    0.1%  (1 launches)
+  m2m                           0.3 ms    0.1%  (2 launches)
+  scatter up                    0.2 ms    0.1%  (1 launches)
+  sum of the parts            352.0 ms
+host: up 18.9, down 201.2, self 105.0, total 325.1 ms
+device against host: 3.86e-15 of max|u|
+== stokes:8:clustered:800 BLAS 24
+empty kernel, workgroup  64,      64 work-items:     0.8 µs
+empty kernel, workgroup  64,    6144 work-items:     0.9 µs
+empty kernel, workgroup  64,   98304 work-items:    20.0 µs
+empty kernel, workgroup 128,      64 work-items:     0.8 µs
+empty kernel, workgroup 128,    6144 work-items:     0.8 µs
+empty kernel, workgroup 128,   98304 work-items:    21.2 µs
+synchronize alone: 0.0 µs
+N=1000000 ppl=800 p=8 stokes clustered, levels 9, groups 960, list pairs 160570 in 22 batches (lb 64), ranks rv 473 ru 473
+device_matvec! 1602.7 ms (best of 3)
+  blocks: group GEMM          748.5 ms   54.1%  (3 launches)
+  evaluate (near + L2T)       282.8 ms   20.4%  (1 launches)
+  blocks: compress            121.9 ms    8.8%  (1 launches)
+  expand (U)                  100.4 ms    7.3%  (1 launches)
+  lists: batched GEMMs         60.5 ms    4.4%  (22 launches)
+  l2l                          13.8 ms    1.0%  (6 launches)
+  lists: gather                11.8 ms    0.9%  (22 launches)
+  lists: sum                    9.9 ms    0.7%  (22 launches)
+  s2m                           7.8 ms    0.6%  (3 launches)
+  gather + leaf locals          7.4 ms    0.5%  (6 launches)
+  m2m                           6.9 ms    0.5%  (6 launches)
+  blocks: group gather          5.9 ms    0.4%  (3 launches)
+  blocks: group store           4.6 ms    0.3%  (3 launches)
+  scatter up                    1.2 ms    0.1%  (3 launches)
+  sum of the parts           1383.2 ms
+host: up 440.0, down 1388.5, self 157.6, total 1986.2 ms
+device against host: 4.02e-15 of max|u|
+#### parts, BLAS 96, timeout 4
+== laplace:6:uniform:800 BLAS 96
+empty kernel, workgroup  64,      64 work-items:     0.8 µs
+empty kernel, workgroup  64,    6144 work-items:     0.9 µs
+empty kernel, workgroup  64,   98304 work-items:    19.3 µs
+empty kernel, workgroup 128,      64 work-items:     0.8 µs
+empty kernel, workgroup 128,    6144 work-items:     0.8 µs
+empty kernel, workgroup 128,   98304 work-items:    20.2 µs
+synchronize alone: 0.0 µs
+N=1000000 ppl=800 p=6 laplace uniform, levels 5, groups 560, list pairs 9288 in 1 batches (lb 96), ranks rv 107 ru 107
+device_matvec! 122.7 ms (best of 3)
+  evaluate (near + L2T)        70.5 ms   73.2%  (1 launches)
+  blocks: group GEMM           18.1 ms   18.8%  (1 launches)
+  s2m                           1.6 ms    1.7%  (1 launches)
+  blocks: compress              1.4 ms    1.4%  (1 launches)
+  expand (U)                    1.3 ms    1.3%  (1 launches)
+  lists: batched GEMMs          1.2 ms    1.2%  (1 launches)
+  blocks: group gather          0.7 ms    0.7%  (1 launches)
+  l2l                           0.3 ms    0.3%  (2 launches)
+  lists: gather                 0.3 ms    0.3%  (1 launches)
+  lists: sum                    0.2 ms    0.2%  (1 launches)
+  blocks: group store           0.2 ms    0.2%  (1 launches)
+  gather + leaf locals          0.2 ms    0.2%  (1 launches)
+  scatter up                    0.2 ms    0.2%  (1 launches)
+  m2m                           0.1 ms    0.1%  (2 launches)
+  sum of the parts             96.3 ms
+host: up 5.4, down 48.1, self 65.1, total 118.6 ms
+device against host: 3.00e-15 of max|u|
+== laplace:6:clustered:400 BLAS 96
+empty kernel, workgroup  64,      64 work-items:     0.8 µs
+empty kernel, workgroup  64,    6144 work-items:     0.9 µs
+empty kernel, workgroup  64,   98304 work-items:    18.3 µs
+empty kernel, workgroup 128,      64 work-items:     0.8 µs
+empty kernel, workgroup 128,    6144 work-items:     0.8 µs
+empty kernel, workgroup 128,   98304 work-items:    28.5 µs
+synchronize alone: 0.0 µs
+N=1000000 ppl=400 p=6 laplace clustered, levels 10, groups 1313, list pairs 195866 in 7 batches (lb 256), ranks rv 107 ru 107
+device_matvec! 223.2 ms (best of 3)
+  evaluate (near + L2T)        72.3 ms   44.5%  (1 launches)
+  blocks: group GEMM           43.1 ms   26.5%  (1 launches)
+  blocks: compress              9.6 ms    5.9%  (1 launches)
+  lists: batched GEMMs          7.3 ms    4.5%  (7 launches)
+  expand (U)                    7.2 ms    4.4%  (1 launches)
+  l2l                           5.2 ms    3.2%  (7 launches)
+  lists: gather                 4.7 ms    2.9%  (7 launches)
+  lists: sum                    3.6 ms    2.2%  (7 launches)
+  m2m                           2.7 ms    1.7%  (7 launches)
+  s2m                           2.5 ms    1.6%  (4 launches)
+  blocks: group gather          1.8 ms    1.1%  (1 launches)
+  gather + leaf locals          1.5 ms    1.0%  (7 launches)
+  scatter up                    0.7 ms    0.4%  (4 launches)
+  blocks: group store           0.3 ms    0.2%  (1 launches)
+  sum of the parts            162.6 ms
+host: up 33.7, down 165.9, self 59.2, total 258.7 ms
+device against host: 5.24e-15 of max|u|
+== stokes:6:uniform:400 BLAS 96
+empty kernel, workgroup  64,      64 work-items:     0.8 µs
+empty kernel, workgroup  64,    6144 work-items:     0.9 µs
+empty kernel, workgroup  64,   98304 work-items:    20.3 µs
+empty kernel, workgroup 128,      64 work-items:     0.8 µs
+empty kernel, workgroup 128,    6144 work-items:     0.8 µs
+empty kernel, workgroup 128,   98304 work-items:    20.5 µs
+synchronize alone: 0.0 µs
+N=1000000 ppl=400 p=6 stokes uniform, levels 5, groups 560, list pairs 9288 in 1 batches (lb 96), ranks rv 282 ru 282
+device_matvec! 331.5 ms (best of 3)
+  evaluate (near + L2T)       199.9 ms   66.0%  (1 launches)
+  blocks: group GEMM           86.9 ms   28.7%  (1 launches)
+  lists: batched GEMMs          3.9 ms    1.3%  (1 launches)
+  s2m                           2.8 ms    0.9%  (1 launches)
+  blocks: compress              2.7 ms    0.9%  (1 launches)
+  expand (U)                    2.5 ms    0.8%  (1 launches)
+  blocks: group gather          1.5 ms    0.5%  (1 launches)
+  l2l                           0.6 ms    0.2%  (2 launches)
+  lists: gather                 0.6 ms    0.2%  (1 launches)
+  lists: sum                    0.4 ms    0.1%  (1 launches)
+  scatter up                    0.3 ms    0.1%  (1 launches)
+  gather + leaf locals          0.3 ms    0.1%  (1 launches)
+  blocks: group store           0.3 ms    0.1%  (1 launches)
+  m2m                           0.3 ms    0.1%  (2 launches)
+  sum of the parts            303.0 ms
+host: up 18.7, down 209.2, self 105.2, total 333.1 ms
+device against host: 3.96e-15 of max|u|
+== stokes:8:clustered:800 BLAS 96
+empty kernel, workgroup  64,      64 work-items:     0.8 µs
+empty kernel, workgroup  64,    6144 work-items:     0.9 µs
+empty kernel, workgroup  64,   98304 work-items:    15.2 µs
+empty kernel, workgroup 128,      64 work-items:     0.8 µs
+empty kernel, workgroup 128,    6144 work-items:     0.8 µs
+empty kernel, workgroup 128,   98304 work-items:    15.6 µs
+synchronize alone: 0.0 µs
+N=1000000 ppl=800 p=8 stokes clustered, levels 9, groups 960, list pairs 160570 in 22 batches (lb 64), ranks rv 473 ru 473
+device_matvec! 1240.9 ms (best of 3)
+  blocks: group GEMM          509.3 ms   47.6%  (3 launches)
+  evaluate (near + L2T)       285.4 ms   26.7%  (1 launches)
+  lists: batched GEMMs         73.1 ms    6.8%  (22 launches)
+  blocks: compress             71.9 ms    6.7%  (1 launches)
+  expand (U)                   57.4 ms    5.4%  (1 launches)
+  l2l                          15.5 ms    1.4%  (6 launches)
+  lists: gather                12.6 ms    1.2%  (22 launches)
+  lists: sum                   11.0 ms    1.0%  (22 launches)
+  gather + leaf locals          9.4 ms    0.9%  (6 launches)
+  blocks: group gather          7.8 ms    0.7%  (3 launches)
+  s2m                           7.5 ms    0.7%  (3 launches)
+  m2m                           7.0 ms    0.7%  (6 launches)
+  scatter up                    1.2 ms    0.1%  (3 launches)
+  blocks: group store           1.0 ms    0.1%  (3 launches)
+  sum of the parts           1070.0 ms
+host: up 379.1, down 1191.5, self 157.5, total 1728.0 ms
+device against host: 4.02e-15 of max|u|
+#### box code t=96 BLAS 24 timeout 4 device=cpu
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.55 first  0.0688 run   0.0486 s |    5.02 M/s  0.105 /core | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   1.12 first  0.0939 run   0.0713 s |    6.49 M/s  0.135 /core | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.48 first  0.0886 run   0.0757 s |    6.43 M/s  0.134 /core | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   0.91 first  0.3334 run   0.1871 s |    7.66 M/s  0.160 /core | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   1.09 first  0.8749 run   0.5228 s |    8.97 M/s  0.187 /core | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   2.84 first  2.6420 run   1.8452 s |    8.80 M/s  0.183 /core | off  0.82 tol·scale
+#### box code t=96 BLAS 24 timeout 4 device=ka_cpu
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.77 first  0.4592 run   0.0523 s |    4.66 M/s | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   1.76 first  1.8223 run   0.0967 s |    4.78 M/s | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.61 first  0.0810 run   0.0805 s |    6.05 M/s | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   1.57 first  0.2761 run   0.2336 s |    6.14 M/s | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   1.38 first  0.5834 run   0.5596 s |    8.38 M/s | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   3.89 first  2.3667 run   2.1879 s |    7.42 M/s | off  0.82 tol·scale
+exit 0

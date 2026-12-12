@@ -1,0 +1,16 @@
+BLAS threads 24, Julia threads 96; toggling BLAS to 1 and back: 1.2 µs
+ 107 ×  107 ×    96 × 316 slices (  0.69 GFlop): loop    30.75 ms (   23 GF/s), threaded    13.25 ms (   52 GF/s), _batched_mul!    17.68 ms (threaded)
+ 107 ×  107 ×   256 × 316 slices (  1.85 GFlop): loop    29.30 ms (   63 GF/s), threaded    15.91 ms (  116 GF/s), _batched_mul!    12.58 ms (threaded)
+ 473 ×  473 ×    64 × 316 slices (  9.05 GFlop): loop    83.79 ms (  108 GF/s), threaded     7.48 ms ( 1209 GF/s), _batched_mul!     7.93 ms (threaded)
+ 473 ×  473 ×    64 ×  40 slices (  1.15 GFlop): loop     9.64 ms (  119 GF/s), threaded    16.24 ms (   71 GF/s), _batched_mul!    16.67 ms (threaded)
+ 473 ×  473 ×    64 ×   4 slices (  0.11 GFlop): loop     0.78 ms (  147 GF/s), threaded    16.44 ms (    7 GF/s), _batched_mul!    16.76 ms (threaded)
+ 216 ×  216 ×  4096 ×  27 slices ( 10.32 GFlop): loop    18.36 ms (  562 GF/s), threaded    14.63 ms (  705 GF/s), _batched_mul!    15.04 ms (threaded)
+1000 × 1000 ×  4096 ×   8 slices ( 65.54 GFlop): loop    59.70 ms ( 1098 GF/s), threaded   141.17 ms (  464 GF/s), _batched_mul!    58.89 ms (loop)
+BLAS threads 96, Julia threads 96; toggling BLAS to 1 and back: 1.2 µs
+ 107 ×  107 ×    96 × 316 slices (  0.69 GFlop): loop    32.15 ms (   22 GF/s), threaded     7.43 ms (   94 GF/s), _batched_mul!    17.10 ms (threaded)
+ 107 ×  107 ×   256 × 316 slices (  1.85 GFlop): loop    29.18 ms (   63 GF/s), threaded    18.74 ms (   99 GF/s), _batched_mul!     7.31 ms (threaded)
+ 473 ×  473 ×    64 × 316 slices (  9.05 GFlop): loop    91.12 ms (   99 GF/s), threaded     9.27 ms (  976 GF/s), _batched_mul!     8.91 ms (threaded)
+ 473 ×  473 ×    64 ×  40 slices (  1.15 GFlop): loop    11.83 ms (   97 GF/s), threaded    20.65 ms (   55 GF/s), _batched_mul!    20.00 ms (threaded)
+ 473 ×  473 ×    64 ×   4 slices (  0.11 GFlop): loop     1.01 ms (  113 GF/s), threaded    20.51 ms (    6 GF/s), _batched_mul!    19.53 ms (threaded)
+ 216 ×  216 ×  4096 ×  27 slices ( 10.32 GFlop): loop    33.57 ms (  307 GF/s), threaded    16.17 ms (  638 GF/s), _batched_mul!    15.86 ms (threaded)
+1000 × 1000 ×  4096 ×   8 slices ( 65.54 GFlop): loop    59.41 ms ( 1103 GF/s), threaded   142.35 ms (  460 GF/s), _batched_mul!    57.23 ms (loop)

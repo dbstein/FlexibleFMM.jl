@@ -411,7 +411,7 @@ function _bb_cores(A::Vector{<:Matrix}, sc, nfar::Int, Uc, Vc, su, sv, ::Type{T}
     nblas = BLAS.get_num_threads()
     nblas > 1 && BLAS.set_num_threads(1)
     try
-        Threads.@threads :dynamic for c in eachindex(chunks)
+        @_threads for c in eachindex(chunks)
             X = zeros(W, nu, length(pv)); Y = zeros(W, nu, nv)
             for f in chunks[c]
                 a = Matrix{W}(_bb_dense(A, sc, f))[pu, pv]
@@ -453,7 +453,7 @@ function _bb_grams(A::Vector{<:Matrix}, sc, nfar::Int, ::Type{W}) where {W}
     return Gu, Gv
 end
 function _bb_scatter!(G, P, ix, sg)
-    Threads.@threads for j in axes(P, 2)
+    @_threads for j in axes(P, 2)
         @inbounds for i in axes(P, 1)
             G[ix[i], ix[j]] += sg[i] * sg[j] * P[i, j]
         end
@@ -505,7 +505,7 @@ function _bb_deflated_bases(A::Vector{<:Matrix}, sc, tol::Float64, nfar::Int, ::
     nblas = BLAS.get_num_threads()
     nblas > 1 && BLAS.set_num_threads(1)
     try
-        Threads.@threads :dynamic for c in eachindex(chunks)
+        @_threads for c in eachindex(chunks)
             hu = HU[c]; hv = HV[c]
             Bu = [zeros(W, length(s), N2) for s in su]; Bv = [zeros(W, N1, length(s)) for s in sv]
             Tu = [zeros(W, size(B0, 2), N2) for B0 in U0]; Tv = [zeros(W, N1, size(B0, 2)) for B0 in V0]
@@ -797,7 +797,7 @@ function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<
     nblas = BLAS.get_num_threads()
     nblas > 1 && BLAS.set_num_threads(1)
     try
-        Threads.@threads :dynamic for t in 1:length(ws)
+        @_threads for t in 1:length(ws)
             G, Rw, _ = ws[t]
             while true
                 blk = Threads.atomic_add!(next, 1)
@@ -871,7 +871,7 @@ function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<
     nblas = BLAS.get_num_threads()
     nblas > 1 && BLAS.set_num_threads(1)
     try
-        Threads.@threads :dynamic for t in 1:length(ws)
+        @_threads for t in 1:length(ws)
             G, Rw, _ = ws[t]
             while true
                 blk = Threads.atomic_add!(next, 1)

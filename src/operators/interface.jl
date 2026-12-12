@@ -141,7 +141,7 @@ function column_blocks(f, n::Int)
     if n < 64 || Threads.nthreads() == 1 || BLAS.get_num_threads() > 1
         f(1:n)
     else
-        Threads.@threads :dynamic for cols in _chunks(n, Threads.nthreads())
+        @_threads for cols in _chunks(n, Threads.nthreads())
             f(cols)
         end
     end

@@ -5,6 +5,70 @@
 # builders and the interaction-list builder can never disagree on an ordering.
 
 """
+    @_threads for x in itr ... end
+
+`Threads.@threads` with its tasks pinned to the threads (`:static`) on a machine where that is
+clearly faster, else free (`:dynamic`, also inside another threaded loop, where `:static` may not
+run, and when two tasks start one at once, for the second). Both split the iterations alike, one
+contiguous share a thread; only the tasks' placement differs, and what that costs depends on the
+machine: a loop with little work took 12–18 ms with free tasks at 95–96 Julia threads of a 96-core
+Genoa node against 0.3–0.7 ms pinned, which made the host box code 8 to 30 times slower there
+(`paper` at tol 1e-4: 1.51 → 0.050 s), while on a 64-core Icelake node free tasks took 0.16 ms
+against 0.35–0.4 ms pinned, and pinned the host box code was 15–37% slower on its small problems
+(`bench/method_comparison/threads_overhead.jl`). The choice is the session's (`_thread_schedule`).
+"""
+macro _threads(loop)
+    err = gensym("err")                     # the loop's body may use a variable of any name
+    return esc(quote
+        if ccall(:jl_in_threaded_region, Cint, ()) == 0 && $(@__MODULE__)._thread_schedule() === :static
+            try
+                Threads.@threads :static $loop
+            catch $err
+                $err isa ErrorException && occursin("cannot be used concurrently", $err.msg) || rethrow()
+                Threads.@threads :dynamic $loop
+            end
+        else
+            Threads.@threads :dynamic $loop
+        end
+    end)
+end
+
+"""
+    _thread_schedule() -> :static or :dynamic
+
+The schedule of `@_threads` for the session: `ENV["FLEXIBLEFMM_THREADS"]` (`static` or
+`dynamic`) if set, else measured on the first call (outside threaded loops): a loop of one
+iteration a thread with pinned and with free tasks, the best of 7 each, pinned where it takes
+less than half the time. A single thread: `:dynamic`.
+"""
+function _thread_schedule()
+    s = _THREAD_SCHEDULE[]
+    s === :unset || return s
+    e = get(ENV, "FLEXIBLEFMM_THREADS", "")
+    s = e == "static" ? :static : e == "dynamic" ? :dynamic : Threads.nthreads() == 1 ? :dynamic :
+        try
+            _measure_schedule()
+        catch err                           # another task's loop began meanwhile: measured later
+            err isa ErrorException && occursin("cannot be used concurrently", err.msg) || rethrow()
+            return :dynamic
+        end
+    _THREAD_SCHEDULE[] = s
+    return s
+end
+const _THREAD_SCHEDULE = Ref(:unset)
+function _measure_schedule()
+    n = Threads.nthreads()
+    acc = zeros(n)
+    pinned() = (Threads.@threads :static for i in 1:n; acc[i] += 1; end)
+    free() = (Threads.@threads :dynamic for i in 1:n; acc[i] += 1; end)
+    ts = fill(Inf, 2)
+    for _ in 1:8, (k, f) in enumerate((pinned, free))
+        t = time_ns(); f(); ts[k] = min(ts[k], (time_ns() - t) / 1e9)
+    end
+    return ts[1] < ts[2] / 2 ? :static : :dynamic
+end
+
+"""
     _offset_tuple(::Val{D}, ::Val{R}) -> NTuple{(2R+1)^D, SVector{D,Int}}
 
 All lattice offsets in `(-R:R)^D`, coordinate 1 varying fastest.

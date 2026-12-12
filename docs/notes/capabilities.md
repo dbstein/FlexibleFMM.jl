@@ -132,6 +132,12 @@ The package has two solvers on one tree and one set of translation passes:
   numbers on a device runs its passes on the CPU and its evaluation on the device;
   the device box code takes dual densities. No reverse mode.
 - **`StokesFMMPlan`** (the JellySim-shaped API): the host only.
+- **Many-core CPUs:** the host's threaded loops take the session's faster schedule,
+  measured on the first one (`FLEXIBLEFMM_THREADS=static` or `dynamic` overrides it;
+  `docs/framework.md`). On 64 and 96 cores, KernelAbstractions' CPU backend runs the
+  black box at 0.7–1.4 times the host's time, its Stokes near field the slowest part
+  (`docs/notes/ghostfmm_design.md`, open problem 1). `OPENBLAS_THREAD_TIMEOUT=4` helps
+  both there.
 
 ## 6. Gaps and failures
 

@@ -350,7 +350,7 @@ function _ensure_samples!(r::DensityRule{D,T,Tf}, l::Int, cells::Vector{SVector{
     end
     vals = Vector{Vector{Tf}}(undef, length(missing_keys))
     if r.threaded && length(missing_keys) > 1
-        Threads.@threads :dynamic for ch in _chunks(length(missing_keys), 4 * Threads.nthreads())
+        @_threads for ch in _chunks(length(missing_keys), 4 * Threads.nthreads())
             _sample_boxes!(vals, r, missing_keys, ch)
         end
     else
@@ -990,13 +990,13 @@ function _near_add_cols!(u, R, G, tgt, perm, nt::NearTables, ω, α, β, r::Unit
     return u
 end
 function _near_gather_threads!(G, F, src, perm, nt::NearTables, n::Int, nth::Int, CO::Val)
-    Threads.@threads :dynamic for t in 1:nth
+    @_threads for t in 1:nth
         _near_gather_cols!(G, F, src, perm, nt, n, _thread_columns(length(src), nth, t), CO)
     end
     return G
 end
 function _near_add_threads!(u, R, G, tgt, perm, nt::NearTables, ω, α, β, nth::Int, CO::Val)
-    Threads.@threads :dynamic for t in 1:nth
+    @_threads for t in 1:nth
         _near_add_cols!(u, R, G, tgt, perm, nt, ω, α, β, _target_columns(tgt, nth, t), CO)
     end
     return u
@@ -1154,7 +1154,7 @@ function evaluate!(out::AbstractVector, bc::BoxCode{D}, u::AbstractMatrix, targe
     (bc.ncomp == 1 ? eltype(out) <: Number : eltype(out) <: SVector{bc.ncomp}) ||
         throw(ArgumentError("out holds $(eltype(out)) for a field of $(bc.ncomp) component(s)"))
     nodes = locate(bc.fmm.tree, ts)
-    Threads.@threads :dynamic for ch in _chunks(length(ts), 4 * Threads.nthreads())
+    @_threads for ch in _chunks(length(ts), 4 * Threads.nthreads())
         _interpolate!(out, bc, u, ts, nodes, ch)
     end
     return out

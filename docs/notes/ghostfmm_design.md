@@ -226,47 +226,73 @@ translates.
 
 From FlexibleFMM's measurements, in rough order of importance:
 
-1. **The CPU through KernelAbstractions** costs 1.1–1.9 times the threaded host's
-   time on Linux (KernelAbstractions 0.10, whose CPU backend is POCL). The Mac, which
-   Metal.jl holds on KernelAbstractions 0.9 without local-memory tiles, is not yet
-   measured. Setup: FlexibleFMM's black box, Float64, 10⁶ points, 16 threads on both
-   paths (2× Xeon Gold 6244). Each path ran at 100–800 points per leaf, and the table
-   gives its best. Errors match.
+1. **The CPU through KernelAbstractions** runs at 0.7–1.4 times the threaded host's
+   time on many-core Linux nodes (KernelAbstractions 0.10, whose CPU backend is POCL),
+   after the fixes below in both paths. The Mac, which Metal.jl holds on
+   KernelAbstractions 0.9 without local-memory tiles, is not yet measured. Setup:
+   FlexibleFMM's black box, Float64, 10⁶ points, all cores, memory interleaved over
+   the two sockets, `OPENBLAS_THREAD_TIMEOUT=4`; the best of 24 and 96 BLAS threads on
+   the Genoa node (2× EPYC 9474F, 96 cores), 16 on the Icelake node (2× Xeon Platinum
+   8362, 64 cores). Errors match to 1e-14 of `max|u|`.
 
-   | case | host | KA (POCL) | ratio |
-   |---|---|---|---|
-   | 3D Laplace p6, uniform / clustered | 517 / 823 ms | 845 / 1230 ms | 1.63 / 1.50 |
-   | 3D Laplace p8, uniform / clustered | 781 / 1532 ms | 974 / 1953 ms | 1.25 / 1.27 |
-   | 3D Stokes p6, uniform / clustered | 1580 / 2620 ms | 1889 / 3473 ms | 1.20 / 1.33 |
-   | 3D Stokes p8, uniform / clustered | 2197 / 5459 ms | 2550 / 5869 ms\* | 1.16 / 1.08 |
-   | 2D Laplace p12, uniform / clustered | 385 / 398 ms | 557 / 656 ms | 1.45 / 1.65 |
-   | box code, `paper` to `many`, fixed plans | 0.057–3.80 s | 0.096–4.87 s | 1.28–1.92 |
+   | case (points per leaf) | Genoa: host / KA | ratio | Icelake: host / KA | ratio |
+   |---|---|---|---|---|
+   | 3D Laplace p6, uniform (800) | 93 / 123 ms | 1.32 | 202 / 266 ms | 1.32 |
+   | 3D Laplace p6, clustered (400) | 219 / 223 ms | 1.02 | 375 / 422 ms | 1.12 |
+   | 3D Stokes p6, uniform (400) | 325 / 332 ms | 1.02 | 489 / 547 ms | 1.12 |
+   | 3D Stokes p8, clustered (800) | 1728 / 1241 ms | 0.72 | | |
+   | box code, `paper` to `many`, fixed plans | 0.049–1.85 / 0.052–2.19 s | 1.06–1.36 | 0.053–1.82 / 0.048–2.08 s | 0.84–1.24 |
 
-   - **Where the gap is:** the ratio is largest where the near field dominates, at low
-     order and on the box code's small problems. POCL's near-field kernels are the
-     likely cause, but the device path doesn't time stages, so this is unconfirmed.
-     The host's M2M and L2L are still dense GEMMs, so a tuned host would gain a little.
-   - **POCL wants larger leaves:** its best was at 400–800 points per leaf, against
-     200–400 on the host.
-   - \* **Stokes p8 needed a larger group budget.** As measured, POCL took 88–289 s at
-     100–200 points per leaf and 2.4–2.8 times the host's time at 400–800. FlexibleFMM's
-     CPU backend reports no memory (`_device_memory`), so its sibling-group operators
-     get the 2 GiB floor. Stokes p8 in Float64 needs 3.0 GB, so every pair went through
-     the lists by offset. There, one kernel, `_bb_list_sum!`, took 113 of the 138 s: each
-     batch's launch covers all targets and skips the pairs outside the batch
-     (1.7·10¹² loop steps at 542 batches). With an 8 GB budget the matvec takes 2.6 and
-     5.9 s, the table's starred numbers. FlexibleFMM's CPU backend now reports the
-     machine's memory, which brought the 138 s case to 7.8 s with no setting changed.
-   - **For GhostFMM:** take the group budget from the CPU's memory, as FlexibleFMM now
-     does, and launch each batch's list sum over just the targets the batch touches. On GPUs, with groups,
-     the list sum is at most 3.5% of a matvec (A6000, Float32, 10⁶ clustered points).
-     It matters wherever the groups don't fit: Float64 at high orders (the A6000 at
-     Stokes p10), and Metal, which also reports no memory.
-   - **Conclusion:** no separate host path. KernelAbstractions on the CPU costs
-     1.1–1.9 times the host. The Mac's KernelAbstractions 0.9 numbers could still
-     change this.
+   On 16 threads of ccblin013 (2× Xeon Gold 6244), before the fixes, KA took 1.1–1.9
+   times the host's time (`logs/pocl_grid_ccblin013.log`), and on the Genoa node, before
+   them, 0.85–1.32 times on the cases above (host 149, 496, 353, 2085 ms; KA 170, 420,
+   466, 2396 ms; `logs/ka_cpu_parts_genoa_base.log`), the host's box code there 8 to 30
+   times slower than at 48 threads.
+   - **The batched GEMMs of the lists by offset** were the largest part of KA's gap: a
+     loop of small GEMMs on BLAS's threads (316 slices of `107 × 107 × 96` at p = 6:
+     24 ms on the Genoa node, 29 GFlop/s). On the CPU they now go over Julia threads
+     with BLAS on one, where that keeps more cores busy (`_batched_mul!`): 1.3 ms.
+   - **The lists' sums** scanned all targets with pairs in every batch, skipping the
+     others' pairs; at Stokes p8 without sibling groups (542 batches) that was 113 of a
+     138 s matvec. A batch's sums now launch over the targets with pairs in it only
+     (`_bb_entries!`). FlexibleFMM's CPU backend also reports the machine's memory to the
+     groups' budget, which kept that case's groups (138 → 7.8 s). On the A6000 neither
+     change moved the black box by more than 3%.
+   - **Free Julia tasks on many cores:** a threaded loop with free tasks (`:dynamic`)
+     cost 12–18 ms at 95–96 threads of the Genoa node against 0.3–0.7 ms pinned
+     (`:static`), but on the Icelake node 0.16 ms against 0.35–0.4 pinned
+     (`logs/threads_overhead_*.log`). FlexibleFMM's loops now take the session's faster
+     (`@_threads`, `docs/framework.md`): the host box code at 96 threads on the Genoa
+     node 1.5 → 0.050 s (`paper` at tol 1e-4), the host's Laplace matvec above 141 → 93
+     ms, and KA's batched GEMMs, which run on Julia threads, at Stokes p8 219 → 60 ms.
+     POCL runs its kernels on threads of its own and never paid this.
+   - **OpenBLAS's spinning threads:** after each call its threads spin for about 0.1 s
+     and compete with the kernels and loops that follow; `OPENBLAS_THREAD_TIMEOUT=4`
+     removes that (`docs/kifmm.md`). On the Genoa node it took KA's Laplace matvec
+     149 → 128 ms at 24 BLAS threads, and made 96 BLAS threads, which the sibling
+     groups' large GEMMs want (Stokes p8: 749 → 509 ms), no slower elsewhere.
+   - **What remains:** the near field. POCL's leaf evaluation takes 1.2 times the host's
+     time for Laplace and 1.7–1.9 times for Stokes (Genoa: 70 against 58 ms, 193–200
+     against 105–111 ms). Its workgroup size and targets per work-item move it by 3–6%
+     at best (`ka_cpu_leaf.jl`), and a work-item per target without local memory is
+     slower. The likely cause is how POCL compiles the kernel's per-work-item state
+     across its barriers, which was not investigated. Second, the large GEMMs of the
+     sibling groups run on BLAS's threads, where the host spreads its translations over
+     all cores: 24 BLAS threads leave cores idle.
+   - **An earlier misreading:** single passes of the staged timer (`pocl_stages.jl`)
+     put the S2M at 53 ms and the tensor M2M and L2L at 30–45 ms on the Genoa node; best
+     of three passes they are 2, 0.1 and 0.6–0.9 ms. The single passes paid first-call
+     costs, and those parts were never the gap.
+   - **For GhostFMM:** small batched GEMMs over Julia threads and large ones to BLAS,
+     each batch's sums over its touched targets, the groups' budget from the CPU's
+     memory, the thread schedule measured per machine, `OPENBLAS_THREAD_TIMEOUT=4` on
+     many-core nodes, and a look at the near-field kernel's code under POCL.
+   - **Conclusion:** no separate host path. On many cores KernelAbstractions on the CPU
+     is within 0.7–1.4 times the host, and the host needed fixes of its own to get
+     there. The Mac's KernelAbstractions 0.9 numbers could still change this.
 
-   Scripts and logs are in `bench/method_comparison/` (`pocl_*`).
+   Scripts and logs are in `bench/method_comparison/` (`pocl_*`, `ka_cpu_*`,
+   `threads_*`).
 2. **Stresslets and pressure** fit the black box with one extra scalar Laplace
    expansion each, about +25% on the far field per expansion
    (`docs/notes/method_comparison.md`).
@@ -287,11 +313,13 @@ From FlexibleFMM's measurements, in rough order of importance:
 
 ## Milestones
 
-0. **Freeze FlexibleFMM:** the Metal check (the Mac agent), the merge of
-   `boxcode-cuda` to `main`, and a tagged release for GhostFMM's tests.
+0. **FlexibleFMM as the reference:** the Metal check (the Mac agent), the merge of
+   `boxcode-cuda` to `main`, and a tagged release for GhostFMM's tests. On hold
+   (2026-12-12): FlexibleFMM is not frozen, and its work goes on on branches.
 1. **Measure the CPU through KernelAbstractions** against FlexibleFMM's host black
    box (open problem 1). This decides whether GhostFMM needs a host path. Done on
-   Linux (POCL: 1.1–1.9 times the host's time, so no host path); the Mac's
+   Linux (POCL: 0.7–1.4 times the host's time on 64 and 96 cores after fixes to both
+   paths, 1.1–1.9 on 16 cores before them, so no host path); the Mac's
    KernelAbstractions 0.9 is pending.
 2. **The particle FMM core** on KernelAbstractions:
    - the ghost-cell tree, the black box operators and their compression, the passes

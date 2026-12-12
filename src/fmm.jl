@@ -144,7 +144,7 @@ end
 # S2M of the listed nodes into the columns of `pM`, one per node in the list's order
 function _s2m_level!(pM::AbstractMatrix, m::AbstractMethod, ops, nodes::Vector{Int}, tree::Tree, sources::Vector, τ::Tuple)
     chunks = _chunks(length(nodes), 4 * Threads.nthreads())
-    Threads.@threads :dynamic for ch in chunks
+    @_threads for ch in chunks
         @inbounds for q in ch
             node = nodes[q]
             col = view(pM, :, q)

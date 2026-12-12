@@ -72,7 +72,7 @@ end
 # parent's colleagues at a far offset
 function _count_pairs!(cnt, lo, n, cell, parent, child_first, colleagues, ghost, has_source, ::Val{D}) where {D}
     nc = 1 << D
-    Threads.@threads :dynamic for q in 1:n
+    @_threads for q in 1:n
         i = lo + q
         c = 0
         @inbounds if !ghost[i]
@@ -95,7 +95,7 @@ function _count_pairs!(cnt, lo, n, cell, parent, child_first, colleagues, ghost,
 end
 function _fill_pairs!(fs, ts, ss, ptr, lo, n, cell, parent, child_first, colleagues, ghost, has_source, far_index, ::Val{D}) where {D}
     nc = 1 << D
-    Threads.@threads :dynamic for q in 1:n
+    @_threads for q in 1:n
         i = lo + q
         @inbounds begin
             pos = ptr[q]

@@ -189,7 +189,7 @@ function evaluate!(out::AbstractVector, f::FMM{D}, state::FMMState, targets; out
     nodes = locate(f.tree, ts)
     order, _ = bucket_by_node(nodes, nnodes(f.tree))
     chunks = _chunks(nt, 8 * Threads.nthreads())
-    Threads.@threads :dynamic for ch in chunks
+    @_threads for ch in chunks
         _evaluate_runs!(out, f, state, ts, nodes, order, Base.OneTo(nt), _leaf_aligned(ch, nodes, order), 0, false, output)
     end
     return out
@@ -218,7 +218,7 @@ function evaluate_at_sources!(out::AbstractVector, f::FMM, state::FMMState, g::I
     gnode = tree.gpoint_node[g]
     xs = state.sources[g]
     chunks = _chunks(n, 8 * Threads.nthreads())
-    Threads.@threads :dynamic for ch in chunks
+    @_threads for ch in chunks
         _evaluate_runs!(out, f, state, xs, gnode, Base.OneTo(n), gperm, _leaf_aligned(ch, gnode, Base.OneTo(n)), g, true, output)
     end
     return out

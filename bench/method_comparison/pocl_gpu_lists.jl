@@ -37,13 +37,17 @@ for (kern, p, dist, ppl) in [("laplace", 8, "clustered", 800), ("stokes", 6, "cl
                 tick(() -> F._bb_list_gather!(be, gv)(b.G, b.Mt, li.csrc, li.cfirst, b.order[3], Int32(b0), Int32(lb), Val(nb), plan.offs;
                                                      ndrange=gv * nb * lb * k), "list gather")
                 tick(() -> F._batched_mul!(Y, A, G), "list GEMMs")
-                tick(() -> F._bb_list_sum!(be, gu)(b.Lt, b.Y, li.tq, li.ptr, li.far, b.slab[3], li.rank, plan.dev.level, plan.m2l_scale, li.off,
-                                                   Int32(b0), Int32(lb); ndrange=gu * length(li.tq)), "list sum")
+                if hasproperty(li, :etq)                 # the sums by entries (since the ka-cpu-perf branch)
+                    tick(() -> F._bb_list_batch_sum!(b, li, 3, plan, be, ib), "list sum")
+                else
+                    tick(() -> F._bb_list_sum!(be, gu)(b.Lt, b.Y, li.tq, li.ptr, li.far, b.slab[3], li.rank, plan.dev.level, plan.m2l_scale, li.off,
+                    Int32(b0), Int32(lb); ndrange=gu * length(li.tq)), "list sum")
+                end
             end
         end
     end
     li = b.lists[3]
-    info = li === nothing ? "no lists" : "list pairs $(li.np), targets $(length(li.tq)), batches $(count(>(0), li.kb)), lb $(li.lb)"
+    info = li === nothing ? "no lists" : "list pairs $(li.np), targets $(hasproperty(li, :tq) ? length(li.tq) : length(li.etq)) (entries), batches $(count(>(0), li.kb)), lb $(li.lb)"
     @printf "%-8s BB%d %-9s ppl %d | %d levels | matvec %7.2f ms | groups %s | %s\n" kern p dist ppl plan.nlevels 1e3tm (b.fat[b.set[3]] |> length) > 0 info
     for (k, v) in sort(collect(T); by=last, rev=true)
         @printf "    %-22s %8.2f ms\n" k 1e3v

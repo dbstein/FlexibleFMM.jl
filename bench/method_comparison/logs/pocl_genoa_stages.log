@@ -1,0 +1,50 @@
+/mnt/home/dstein/.bashrc: line 2: module: command not found
+/mnt/home/dstein/.bashrc: line 3: module: command not found
+== laplace 6 uniform 800
+N=1000000 ppl=800 p=6 laplace, levels 5, merged true, blocks BBCompressedM2L, far DeviceChebyshev
+uniform ppl 800: device_matvec! 0.178 s (best of 3)
+  evaluate (near + L2T)        0.080 s   26.6%
+  s2m                          0.053 s   17.6%
+  m2l blocks                   0.043 s   14.4%
+  l2l                          0.043 s   14.3%
+  m2m                          0.029 s    9.5%
+  m2l finish                   0.028 s    9.3%
+  gather + leaf locals         0.020 s    6.7%
+  scatter up                   0.005 s    1.6%
+  m2l lists                    0.000 s    0.0%
+== stokes 6 uniform 400
+N=1000000 ppl=400 p=6 stokes, levels 5, merged true, blocks BBCompressedM2L, far DeviceChebyshev
+uniform ppl 400: device_matvec! 0.455 s (best of 3)
+  evaluate (near + L2T)        0.209 s   37.7%
+  m2l blocks                   0.157 s   28.4%
+  m2l finish                   0.060 s   10.8%
+  s2m                          0.058 s   10.4%
+  l2l                          0.031 s    5.6%
+  m2m                          0.029 s    5.2%
+  gather + leaf locals         0.006 s    1.0%
+  scatter up                   0.005 s    0.9%
+  m2l lists                    0.000 s    0.0%
+== laplace 6 clustered 400
+N=1000000 ppl=400 p=6 laplace, levels 10, merged true, blocks BBCompressedM2L, far DeviceChebyshev
+clustered ppl 400: device_matvec! 0.429 s (best of 3)
+  m2l finish                   0.183 s   37.7%
+  m2l blocks                   0.085 s   17.6%
+  evaluate (near + L2T)        0.082 s   17.0%
+  s2m                          0.053 s   10.9%
+  l2l                          0.038 s    7.8%
+  m2m                          0.032 s    6.5%
+  gather + leaf locals         0.007 s    1.5%
+  scatter up                   0.005 s    1.0%
+  m2l lists                    0.000 s    0.0%
+== stokes 8 clustered 800
+N=1000000 ppl=800 p=8 stokes, levels 9, merged true, blocks BBCompressedM2L, far DeviceChebyshev
+clustered ppl 800: device_matvec! 2.389 s (best of 3)
+  m2l blocks                   0.962 s   41.8%
+  m2l finish                   0.866 s   37.6%
+  evaluate (near + L2T)        0.291 s   12.7%
+  s2m                          0.059 s    2.6%
+  l2l                          0.044 s    1.9%
+  m2m                          0.037 s    1.6%
+  gather + leaf locals         0.036 s    1.6%
+  scatter up                   0.007 s    0.3%
+  m2l lists                    0.000 s    0.0%

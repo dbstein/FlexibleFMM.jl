@@ -385,7 +385,7 @@ function near_table(K, clog::Float64, r::TableRules, c::SVector{D,Float64}, ws::
     for b in 1:C, a in 1:C
         Kab = C == 1 ? K : KernelEntry(K, a, b)
         cab = a == b ? clog : 0.0
-        Threads.@threads :dynamic for ch in _chunks(length(rows), 4 * Threads.nthreads())
+        @_threads for ch in _chunks(length(rows), 4 * Threads.nthreads())
             _table_rows!(B, Kab, cab, r, c, ws, xs, view(rows, ch))
         end
         for i in rows

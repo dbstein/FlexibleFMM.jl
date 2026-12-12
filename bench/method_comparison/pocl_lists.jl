@@ -24,7 +24,7 @@ F._device_build_expansions!(plan, ds, false)        # fills b.Mt, b.Lt (and leav
 l = 3; li = b.lists[l]
 rv, ru = size(b.Mt, 1), size(b.Lt, 1); lb = li.lb; st = b.stack[l]
 gv = clamp(32 * cld(rv, 32), 32, 256); gu = clamp(32 * cld(ru, 32), 32, 256)
-println("nb $(b.nb) rv $rv ru $ru lb $lb lmax $(li.lmax) batches $(length(li.kb)) k $(li.kb) gv $gv gu $gu tq $(length(li.tq))")
+println("nb $(b.nb) rv $rv ru $ru lb $lb lmax $(li.lmax) batches $(length(li.kb)) k $(li.kb) gv $gv gu $gu")
 for (ib, b0) in enumerate(0:lb:li.lmax-1)
     k = li.kb[ib]; k == 0 && continue
     nb = b.nb
@@ -34,8 +34,12 @@ for (ib, b0) in enumerate(0:lb:li.lmax-1)
     tick(() -> F._bb_list_gather!(be, gv)(b.G, b.Mt, li.csrc, li.cfirst, b.order[l], Int32(b0), Int32(lb), Val(nb), plan.offs;
                                          ndrange=gv * nb * lb * k), "list gather")
     tick(() -> F._batched_mul!(Y, A, G), "batched mul")
-    tick(() -> F._bb_list_sum!(be, gu)(b.Lt, b.Y, li.tq, li.ptr, li.far, b.slab[l], li.rank, plan.dev.level, plan.m2l_scale, li.off,
-                                       Int32(b0), Int32(lb); ndrange=gu * length(li.tq)), "list sum")
+    if hasproperty(li, :etq)                 # the sums by entries (since the ka-cpu-perf branch)
+        tick(() -> F._bb_list_batch_sum!(b, li, l, plan, be, ib), "list sum")
+    else
+        tick(() -> F._bb_list_sum!(be, gu)(b.Lt, b.Y, li.tq, li.ptr, li.far, b.slab[l], li.rank, plan.dev.level, plan.m2l_scale, li.off,
+        Int32(b0), Int32(lb); ndrange=gu * length(li.tq)), "list sum")
+    end
 end
 println(typeof(view(reshape(view(b.G, 1:10), 2, 5, 1), :, :, 1)) <: StridedArray)
 for (k, v) in sort(collect(T); by=last, rev=true)

@@ -580,7 +580,7 @@ function m2l_level!(pL::AbstractMatrix, m::HarmonicMethod, ops::LevelOperators,
     nblas = BLAS.get_num_threads()
     nblas > 1 && BLAS.set_num_threads(1)
     try
-        Threads.@threads :dynamic for t in 1:length(ws)         # one task per workspace
+        @_threads for t in 1:length(ws)         # one task per workspace
             G, Rw, work = ws[t]
             while true
                 blk = Threads.atomic_add!(next, 1)

@@ -68,7 +68,7 @@ function split_nodes!(par::LevelBuilder{D}, which::AbstractVector{Int}, l::Int,
     return nothing
 end
 function _split_many!(par::LevelBuilder{D}, which, pts, perm, spts, sperm, origin, w, counts, starts) where {D}
-    Threads.@threads :dynamic for q in eachindex(which)
+    @_threads for q in eachindex(which)
         i = which[q]
         _sort_range!(pts, perm, spts, sperm, par.lo[i], par.hi[i], _center(origin, par.cell[i], w),
                      view(counts, :, q), view(starts, :, q), false)
@@ -130,7 +130,7 @@ function _sort_range!(pts::Vector{SVector{D,T}}, perm, spts, sperm, lo::Int, hi:
     return nothing
 end
 function _chunk_histograms!(hist, pts, chunks, c)
-    Threads.@threads :dynamic for q in eachindex(chunks)
+    @_threads for q in eachindex(chunks)
         @inbounds for j in chunks[q]
             hist[child_slot(pts[j], c), q] += 1
         end
@@ -138,7 +138,7 @@ function _chunk_histograms!(hist, pts, chunks, c)
     return nothing
 end
 function _chunk_scatter!(hist, pts, perm, spts, sperm, chunks, c)
-    Threads.@threads :dynamic for q in eachindex(chunks)
+    @_threads for q in eachindex(chunks)
         @inbounds for j in chunks[q]
             k = child_slot(pts[j], c)
             p = hist[k, q]
@@ -150,7 +150,7 @@ function _chunk_scatter!(hist, pts, perm, spts, sperm, chunks, c)
     return nothing
 end
 function _chunk_copy!(pts, perm, spts, sperm, chunks)
-    Threads.@threads :dynamic for q in eachindex(chunks)
+    @_threads for q in eachindex(chunks)
         @inbounds for j in chunks[q]
             pts[j] = spts[j]
             perm[j] = sperm[j]
@@ -167,7 +167,7 @@ function _append_children!(par::LevelBuilder{D}, which, chi::LevelBuilder{D}, co
     for f in (chi.cell, chi.parent, chi.child_first, chi.lo, chi.hi, chi.leaf, chi.ghost, chi.xlist, chi.depth)
         resize!(f, n0 + nnew)
     end
-    Threads.@threads :dynamic for q in eachindex(which)
+    @_threads for q in eachindex(which)
         @inbounds begin
             i = which[q]
             par.child_first[i] = n0 + nc * (q - 1) + 1
@@ -216,7 +216,7 @@ function tag_colleagues!(lev::LevelBuilder{D}, par::LevelBuilder{D}) where {D}
     return lev
 end
 function _tag_from_parents!(col, cell, parent, pcol, pchild, offs, n)
-    Threads.@threads :dynamic for i in 1:n
+    @_threads for i in 1:n
         @inbounds begin
             c = cell[i]
             p = parent[i]
@@ -449,7 +449,7 @@ end
 # one level of `flatten`, threaded over its nodes (leaves write disjoint point ranges)
 function _flatten_level!(lev::LevelBuilder{D}, l::Int, offs, cell, level, parent, child_first, points, leaf, ghost, xlist,
                          has_source, colleagues, point_node, all_sources::Bool, ::Val{D}) where {D}
-    Threads.@threads :dynamic for i in 1:nnodes(lev)
+    @_threads for i in 1:nnodes(lev)
         @inbounds begin
             g = offs[l] + i
             cell[g] = lev.cell[i]

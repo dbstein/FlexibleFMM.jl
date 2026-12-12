@@ -1,0 +1,12 @@
+Julia threads 64
+    4 iterations: dynamic    156.6 µs, static    408.7 µs, greedy   3990.6 µs, spawned chunks     34.3 µs
+   96 iterations: dynamic    163.8 µs, static    405.0 µs, greedy   5262.7 µs, spawned chunks    153.0 µs
+ 1000 iterations: dynamic    841.7 µs, static    987.2 µs, greedy  48000.1 µs, spawned chunks    770.1 µs
+Julia threads 63
+    4 iterations: dynamic    163.2 µs, static    351.0 µs, greedy   1540.2 µs, spawned chunks     31.5 µs
+   96 iterations: dynamic    170.1 µs, static     78.3 µs, greedy   3071.1 µs, spawned chunks    152.9 µs
+ 1000 iterations: dynamic    805.7 µs, static    817.7 µs, greedy  43051.8 µs, spawned chunks    845.0 µs
+Julia threads 32
+    4 iterations: dynamic     31.8 µs, static    353.8 µs, greedy    374.7 µs, spawned chunks     31.9 µs
+   96 iterations: dynamic    166.0 µs, static    297.7 µs, greedy   1027.3 µs, spawned chunks    169.7 µs
+ 1000 iterations: dynamic   1703.9 µs, static   1146.4 µs, greedy  14289.9 µs, spawned chunks    905.0 µs
