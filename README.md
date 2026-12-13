@@ -85,18 +85,34 @@ points gives a single-precision tree, operators, expansions and output.
 (the `FastMath` policy: 1.2× on the near field, deviations of 3e-7 in Float32;
 `fast=true` in the bench scripts and on the device plan).
 
-With OpenBLAS (Julia's default) start Julia with `OPENBLAS_THREAD_TIMEOUT=4` in the
-environment: after each BLAS call its helper threads otherwise spin for ~0.1 s
-against the package's Julia-threaded phases, which costs the 3D matvec 1.3–1.7×
-(`docs/kifmm.md`); the variable makes them sleep at once and is read when OpenBLAS
-starts, so it cannot be set from inside Julia. On Apple silicon, forwarding BLAS
-to Accelerate instead (`BLAS.lbt_forward` on the Accelerate framework with the
-ILP64 suffix) gives the same speed. On a node where a thread region costs
-milliseconds (`bench/threads.jl` measures it; 30 ms on a 96-core Genoa node,
-40 µs on a 64-core Icelake node) try `JULIA_THREAD_SLEEP_THRESHOLD=infinite
-OPENBLAS_NUM_THREADS=1`: the Julia threads keep spinning between regions and the
-large products are split over them (`docs/framework.md`, Threading). Measure it:
-on the Icelake node, where regions are cheap, that configuration is 1.5× slower.
+### Threads and BLAS
+
+Start Julia with one thread per core. `-t auto` counts hardware threads, so on a
+machine with SMT it starts two per core: on a 16-core workstation the box code took
+1.27–1.37 times as long at `-t auto` (32 threads) as at `-t 16`.
+
+The BLAS library belongs to the whole Julia session, not to a package. Julia's BLAS
+calls go through libblastrampoline, and `using MKL` or `using AOCL`, in your code or
+in any package you load, before or after FlexibleFMM, sends every call of the
+session to that library. `BLAS.get_config()` shows which one is active. Each library
+needs its own environment settings, set in the shell before Julia starts:
+
+| BLAS | loaded by | set before starting Julia | measured against OpenBLAS |
+|---|---|---|---|
+| OpenBLAS | Julia's default | `OPENBLAS_THREAD_TIMEOUT=4` | the baseline |
+| MKL | `using MKL` (MKL.jl, x86) | `KMP_BLOCKTIME=0` | box code 1.0–1.3× faster on an Icelake node; particle FMM level |
+| AOCL | `using AOCL` (AOCL.jl, Linux) | `OMP_WAIT_POLICY=PASSIVE` | box code 1.2–1.3× faster on a Genoa node; particle FMM 1.06–1.3× faster in 7 of 12 cases there, 1.7–3.5× slower in 3 |
+| Accelerate | `use_accelerate()` (Apple silicon) | nothing | DGEMM on the matrix units |
+
+All of these libraries keep their threads spinning after a call, on the cores the
+package's threaded loops need, unless told not to. Without the settings above,
+OpenBLAS's spinning cost the 3D matvec 1.3–1.7×, and MKL's default made the particle
+FMM up to 4.5× slower on many-core nodes. AOCL starts as many BLAS threads as
+hardware threads, so on a machine with SMT also call `BLAS.set_num_threads` with the
+number of cores. The package holds BLAS at one thread inside its own threaded
+loops, whichever library is loaded. `docs/framework.md` ("Threading" and "Other BLAS
+libraries") has the measurements, and `bench/blas/run.jl` runs any bench script
+under each library.
 
 The whole matvec runs on GPUs through KernelAbstractions: `DevicePlan(f, MtlArray)`
 (or `CuArray`) moves the operators once and builds the interaction lists on the
@@ -145,7 +161,7 @@ cube method at equal accuracy, level on uniform data (`docs/harmonics.md`).
   determinism, allocation and ForwardDiff tests
 - `bench/bench.jl` — timings; `julia --project=. -t auto bench/bench.jl N=1000000`
   (kernel, method, distribution and `ppl` options in its header; `cores=` for the
-  per-core rates, half the hardware threads by default); with
+  per-core rates, the machine's physical cores by default); with
   `device=metal` from the `bench/gpu` environment (`julia --project=bench/gpu -t auto
   bench/bench.jl dim=3 device=metal …`) it adds the device matvec per case;
   `device=ka_cpu` runs the same passes on KernelAbstractions' CPU backend (Julia

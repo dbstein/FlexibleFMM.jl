@@ -707,6 +707,11 @@ Capping the products at 16 tasks inside a 32-thread session did not recover it: 
 are not pinned, two often land on one core while another idles, and the small stages took
 twice as long.
 
+Under MKL or AOCL instead of OpenBLAS the products by threads are still the faster
+arrangement. AOCL runs the larger cases 1.2–1.3 times faster on the Genoa node, and
+MKL 1.0–1.3 times faster on the Icelake node, with the OpenMP settings and the
+measurements in `docs/framework.md`, "Other BLAS libraries".
+
 ## On a device
 
 `DeviceBoxCode(bc, to)` moves the plan of a host `BoxCode` to a device (`to` as for

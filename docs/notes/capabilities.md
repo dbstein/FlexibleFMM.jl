@@ -141,6 +141,12 @@ The package has two solvers on one tree and one set of translation passes:
   threads under OpenBLAS (not under Accelerate; `FLEXIBLEFMM_PRODUCTS=blas` turns it
   off): 1.5 to 4.8 times faster on those nodes, and 2 to 3 times slower per core than
   an M3 Max on the largest problems (`docs/boxcode.md`, "On many-core x86 nodes").
+- **MKL and AOCL** (loading MKL.jl or AOCL.jl) work, with `KMP_BLOCKTIME=0` and
+  `OMP_WAIT_POLICY=PASSIVE` respectively: every threaded loop holds BLAS at one thread,
+  without which their OpenMP teams per caller hung the box code's table build. AOCL
+  runs the box code 1.2–1.3 times faster on the Genoa node but some particle cases up
+  to 3.5 times slower; MKL is 1.0–1.3 times faster on the Icelake node; OpenBLAS stays
+  the default (`docs/framework.md`, "Other BLAS libraries").
 
 ## 6. Gaps and failures
 

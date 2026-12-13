@@ -1,0 +1,95 @@
+host worker7211, cores 96, libraries: openblas, steps: stages particle 
+=== openblas: 
+=== openblas: box code stages, products by threads
+BLAS: openblas, libopenblas64_.so, threads 48
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | q  8 n 10 p 6 | leaves    120 nq  256 piece   696 pairs    4064 classes  22 | all     4.73 ms = dens   0.18 up   0.23 down    2.50 far   0.33 near     0.82 values   0.12 (sum     4.18) | near gemm     2.52 ms  211.4 GF/s
+two    tol 1e-05 | q 10 n 12 p 6 | leaves   1016 nq  425 piece  3400 pairs   33980 classes  22 | all    25.76 ms = dens   0.82 up   3.33 down    9.78 far   0.74 near     7.81 values   0.66 (sum    23.14) | near gemm    14.71 ms  834.3 GF/s
+many   tol 1e-05 | q  9 n 11 p 6 | leaves  15800 nq  334 piece  3139 pairs  592992 classes  22 | all   142.01 ms = dens   2.33 up   8.56 down   56.10 far   2.50 near    66.66 values   1.82 (sum   137.97) | near gemm   115.84 ms 1142.1 GF/s
+flow   tol 1e-05 | q 10 n 12 p 8 | leaves    890 nq 1275 piece  1644 pairs   28546 classes  22 | all   146.49 ms = dens   2.04 up  11.33 down   45.82 far   8.94 near    64.86 values   1.41 (sum   134.39) | near gemm    83.45 ms 1112.2 GF/s
+=== openblas: box code stages, products on the library's threads
+BLAS: openblas, libopenblas64_.so, threads 48
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | q  8 n 10 p 6 | leaves    120 nq  256 piece   696 pairs    4064 classes  22 | all    20.43 ms = dens   0.18 up   0.25 down    2.67 far   0.39 near    16.24 values   0.12 (sum    19.86) | near gemm     2.36 ms  225.9 GF/s
+two    tol 1e-05 | q 10 n 12 p 6 | leaves   1016 nq  425 piece  3400 pairs   33980 classes  22 | all    62.05 ms = dens   1.30 up   2.24 down   10.11 far   2.47 near    42.46 values   0.80 (sum    59.37) | near gemm    14.34 ms  856.0 GF/s
+many   tol 1e-05 | q  9 n 11 p 6 | leaves  15800 nq  334 piece  3139 pairs  592992 classes  22 | all   568.30 ms = dens  14.29 up  24.53 down   85.13 far  27.65 near   393.21 values   4.09 (sum   548.90) | near gemm   147.77 ms  895.3 GF/s
+flow   tol 1e-05 | q 10 n 12 p 8 | leaves    890 nq 1275 piece  1644 pairs   28546 classes  22 | all   225.01 ms = dens   3.63 up  11.28 down   63.70 far  14.84 near   120.47 values   2.31 (sum   216.23) | near gemm    75.90 ms 1222.8 GF/s
+=== openblas: particle black box
+BLAS: openblas, libopenblas64_.so, threads 48
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 96, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree   200.0 | first   176.8 | up     2.0 | down     9.6 | self    57.6 | matvec    69.1 ms (  151 kpts/s/core) | with tree   269.1 ms (   39)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree   152.9 | first   213.8 | up     4.7 | down    31.3 | self    77.1 | matvec   113.1 ms (   92 kpts/s/core) | with tree   266.0 ms (   39)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    74.9 | first   310.7 | up     4.1 | down    65.9 | self   124.1 | matvec   194.2 ms (   54 kpts/s/core) | with tree   269.0 ms (   39)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree   122.3 | first   406.7 | up    17.8 | down   201.5 | self   119.7 | matvec   339.0 ms (   31 kpts/s/core) | with tree   461.3 ms (   23)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree   131.3 | first   151.2 | up     2.3 | down    10.5 | self    82.5 | matvec    95.3 ms (  109 kpts/s/core) | with tree   226.7 ms (   46)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree   102.0 | first   168.7 | up     7.4 | down    35.3 | self    84.2 | matvec   126.8 ms (   82 kpts/s/core) | with tree   228.8 ms (   46)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    70.3 | first   247.8 | up     6.6 | down    60.6 | self   131.0 | matvec   198.2 ms (   53 kpts/s/core) | with tree   268.5 ms (   39)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    73.5 | first   429.2 | up    28.4 | down   194.0 | self   131.2 | matvec   353.6 ms (   29 kpts/s/core) | with tree   427.1 ms (   24)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree   159.5 | first   335.7 | up    14.5 | down    34.2 | self    88.9 | matvec   137.7 ms (   76 kpts/s/core) | with tree   297.2 ms (   35)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   199.8 | first   360.8 | up    25.8 | down   109.3 | self    94.7 | matvec   229.8 ms (   45 kpts/s/core) | with tree   429.6 ms (   24)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree   185.1 | first   453.8 | up    24.1 | down   164.2 | self   132.6 | matvec   320.9 ms (   32 kpts/s/core) | with tree   506.0 ms (   21)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   162.5 | first   800.2 | up    88.8 | down   448.0 | self   133.4 | matvec   670.2 ms (   16 kpts/s/core) | with tree   832.8 ms (   13)
+host worker7211, cores 96, libraries: mkl aocl, steps: stages particle 
+=== mkl: BLAS_THREADS=96 KMP_BLOCKTIME=0
+=== mkl: box code stages, products by threads
+BLAS: mkl, libmkl_rt.so, libmkl_rt.so, threads 96
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 96 (libmkl_rt.so), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | q  8 n 10 p 6 | leaves    120 nq  256 piece   696 pairs    4064 classes  22 | all     6.94 ms = dens   0.23 up   0.58 down    3.44 far   0.64 near     1.11 values   0.20 (sum     6.20) | near gemm     3.72 ms  143.1 GF/s
+two    tol 1e-05 | q 10 n 12 p 6 | leaves   1016 nq  425 piece  3400 pairs   33980 classes  22 | all    24.60 ms = dens   0.97 up   2.75 down    9.97 far   0.79 near     8.49 values   0.86 (sum    23.83) | near gemm    16.05 ms  764.8 GF/s
+many   tol 1e-05 | q  9 n 11 p 6 | leaves  15800 nq  334 piece  3139 pairs  592992 classes  22 | all   123.21 ms = dens   2.09 up   8.90 down   54.09 far   3.41 near    34.21 values   3.03 (sum   105.74) | near gemm    80.11 ms 1651.4 GF/s
+flow   tol 1e-05 | q 10 n 12 p 8 | leaves    890 nq 1275 piece  1644 pairs   28546 classes  22 | all   164.08 ms = dens   1.80 up  14.72 down   44.59 far  22.31 near    74.81 values   1.64 (sum   159.87) | near gemm    68.60 ms 1352.9 GF/s
+=== mkl: box code stages, products on the library's threads
+BLAS: mkl, libmkl_rt.so, libmkl_rt.so, threads 96
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 96 (libmkl_rt.so), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | q  8 n 10 p 6 | leaves    120 nq  256 piece   696 pairs    4064 classes  22 | all    24.84 ms = dens   0.23 up   0.60 down    3.30 far   0.66 near    17.52 values   0.17 (sum    22.48) | near gemm     3.85 ms  138.5 GF/s
+two    tol 1e-05 | q 10 n 12 p 6 | leaves   1016 nq  425 piece  3400 pairs   33980 classes  22 | all    59.70 ms = dens   0.97 up   2.61 down    9.47 far   2.70 near    41.80 values   0.60 (sum    58.15) | near gemm    12.25 ms 1002.4 GF/s
+many   tol 1e-05 | q  9 n 11 p 6 | leaves  15800 nq  334 piece  3139 pairs  592992 classes  22 | all   418.27 ms = dens   9.83 up  21.83 down   60.27 far  22.65 near   301.45 values   2.14 (sum   418.17) | near gemm    67.53 ms 1959.3 GF/s
+flow   tol 1e-05 | q 10 n 12 p 8 | leaves    890 nq 1275 piece  1644 pairs   28546 classes  22 | all   232.89 ms = dens   2.32 up  10.34 down   44.24 far  19.21 near   126.99 values   1.85 (sum   204.96) | near gemm    59.27 ms 1565.8 GF/s
+=== mkl: particle black box
+BLAS: mkl, libmkl_rt.so, libmkl_rt.so, threads 96
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 96 (libmkl_rt.so), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 96, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree   221.2 | first   231.6 | up     2.0 | down    11.3 | self    73.9 | matvec    87.3 ms (  119 kpts/s/core) | with tree   308.5 ms (   34)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree   107.1 | first   254.4 | up     4.5 | down    43.1 | self    74.9 | matvec   122.5 ms (   85 kpts/s/core) | with tree   229.6 ms (   45)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    96.0 | first   321.9 | up     4.4 | down    69.9 | self   116.3 | matvec   190.6 ms (   55 kpts/s/core) | with tree   286.6 ms (   36)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    91.8 | first   415.6 | up    16.9 | down   227.9 | self    91.1 | matvec   335.9 ms (   31 kpts/s/core) | with tree   427.7 ms (   24)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree   142.7 | first   110.4 | up     2.4 | down    12.0 | self    72.0 | matvec    86.4 ms (  121 kpts/s/core) | with tree   229.0 ms (   45)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    78.5 | first   173.8 | up     7.4 | down    45.4 | self    72.0 | matvec   124.8 ms (   83 kpts/s/core) | with tree   203.3 ms (   51)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    66.6 | first   264.4 | up     6.6 | down    79.8 | self   103.1 | matvec   189.5 ms (   55 kpts/s/core) | with tree   256.0 ms (   41)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    65.8 | first   441.0 | up    33.2 | down   234.3 | self   104.2 | matvec   371.7 ms (   28 kpts/s/core) | with tree   437.5 ms (   24)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree   154.9 | first   223.3 | up     7.0 | down    34.8 | self    84.1 | matvec   125.9 ms (   83 kpts/s/core) | with tree   280.8 ms (   37)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   196.0 | first   323.1 | up    21.2 | down   114.9 | self    96.6 | matvec   232.6 ms (   45 kpts/s/core) | with tree   428.7 ms (   24)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree   141.0 | first   402.5 | up    19.5 | down   159.6 | self   149.8 | matvec   328.8 ms (   32 kpts/s/core) | with tree   469.8 ms (   22)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   108.1 | first   829.9 | up   112.3 | down   477.5 | self   154.9 | matvec   744.8 ms (   14 kpts/s/core) | with tree   852.9 ms (   12)
+=== aocl: BLAS_THREADS=96 OMP_WAIT_POLICY=PASSIVE
+=== aocl: box code stages, products by threads
+BLAS: aocl, libaocl64.so, libaocl.so, threads 96
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 96 (libaocl64.so+libaocl.so), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY PASSIVE
+paper  tol 1e-03 | q  8 n 10 p 6 | leaves    120 nq  256 piece   696 pairs    4064 classes  22 | all     5.34 ms = dens   0.09 up   0.70 down    3.09 far   0.30 near     0.55 values   0.06 (sum     4.79) | near gemm     2.06 ms  258.6 GF/s
+two    tol 1e-05 | q 10 n 12 p 6 | leaves   1016 nq  425 piece  3400 pairs   33980 classes  22 | all    20.36 ms = dens   0.55 up   3.18 down   10.23 far   0.47 near     4.94 values   0.61 (sum    19.97) | near gemm    23.69 ms  518.2 GF/s
+many   tol 1e-05 | q  9 n 11 p 6 | leaves  15800 nq  334 piece  3139 pairs  592992 classes  22 | all   108.74 ms = dens   1.88 up  11.49 down   52.01 far   1.91 near    38.94 values   2.81 (sum   109.04) | near gemm   161.61 ms  818.7 GF/s
+flow   tol 1e-05 | q 10 n 12 p 8 | leaves    890 nq 1275 piece  1644 pairs   28546 classes  22 | all   119.98 ms = dens   1.12 up   7.70 down   41.61 far   9.35 near    53.15 values   1.09 (sum   114.02) | near gemm    44.61 ms 2080.4 GF/s
+=== aocl: box code stages, products on the library's threads
+BLAS: aocl, libaocl64.so, libaocl.so, threads 96
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 96 (libaocl64.so+libaocl.so), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY PASSIVE
+paper  tol 1e-03 | q  8 n 10 p 6 | leaves    120 nq  256 piece   696 pairs    4064 classes  22 | all    19.64 ms = dens   0.09 up   0.55 down    3.05 far   0.32 near    14.62 values   0.06 (sum    18.69) | near gemm     1.97 ms  270.3 GF/s
+two    tol 1e-05 | q 10 n 12 p 6 | leaves   1016 nq  425 piece  3400 pairs   33980 classes  22 | all    71.24 ms = dens   0.92 up   1.65 down    8.46 far   2.30 near    44.81 values   0.45 (sum    58.60) | near gemm    20.40 ms  601.8 GF/s
+many   tol 1e-05 | q  9 n 11 p 6 | leaves  15800 nq  334 piece  3139 pairs  592992 classes  22 | all   507.70 ms = dens  12.76 up  26.59 down   55.01 far  27.63 near   380.93 values   1.41 (sum   504.33) | near gemm   167.43 ms  790.2 GF/s
+flow   tol 1e-05 | q 10 n 12 p 8 | leaves    890 nq 1275 piece  1644 pairs   28546 classes  22 | all   209.98 ms = dens   2.10 up  10.01 down   53.15 far  20.96 near    91.61 values   0.97 (sum   178.80) | near gemm    37.84 ms 2452.4 GF/s
+=== aocl: particle black box
+BLAS: aocl, libaocl64.so, libaocl.so, threads 96
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 96 (libaocl64.so+libaocl.so), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY PASSIVE
+cores assumed for the rates: 96, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree   201.3 | first   136.3 | up     1.4 | down     8.1 | self    73.1 | matvec    82.6 ms (  126 kpts/s/core) | with tree   283.9 ms (   37)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    63.2 | first   203.7 | up     4.0 | down    29.8 | self    55.9 | matvec    89.8 ms (  116 kpts/s/core) | with tree   153.0 ms (   68)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    96.3 | first   222.8 | up     3.8 | down    53.8 | self    89.9 | matvec   147.5 ms (   71 kpts/s/core) | with tree   243.8 ms (   43)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    60.7 | first   442.6 | up    15.8 | down   160.8 | self    90.8 | matvec   267.4 ms (   39 kpts/s/core) | with tree   328.1 ms (   32)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    67.2 | first   166.0 | up     2.3 | down    13.2 | self    70.3 | matvec    85.7 ms (  121 kpts/s/core) | with tree   152.9 ms (   68)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    91.1 | first   145.2 | up     7.4 | down    40.7 | self    71.1 | matvec   119.3 ms (   87 kpts/s/core) | with tree   210.4 ms (   50)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    89.6 | first   199.1 | up     6.3 | down    54.2 | self   103.5 | matvec   164.0 ms (   64 kpts/s/core) | with tree   253.5 ms (   41)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree   118.9 | first   767.4 | up    24.1 | down   471.5 | self   104.5 | matvec   600.1 ms (   17 kpts/s/core) | with tree   719.0 ms (   14)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree   244.2 | first   206.7 | up     7.5 | down    30.9 | self    84.1 | matvec   122.5 ms (   85 kpts/s/core) | with tree   366.7 ms (   28)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   181.6 | first   966.9 | up    41.9 | down   658.6 | self    96.6 | matvec   797.1 ms (   13 kpts/s/core) | with tree   978.7 ms (   11)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree   201.3 | first   938.6 | up    17.3 | down   701.9 | self   132.9 | matvec   852.1 ms (   12 kpts/s/core) | with tree  1053.3 ms (   10)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   128.6 | first  1004.0 | up   112.0 | down   547.7 | self   133.9 | matvec   793.6 ms (   13 kpts/s/core) | with tree   922.1 ms (   11)

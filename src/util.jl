@@ -16,22 +16,43 @@ Genoa node against 0.3–0.7 ms pinned, which made the host box code 8 to 30 tim
 (`paper` at tol 1e-4: 1.51 → 0.050 s), while on a 64-core Icelake node free tasks took 0.16 ms
 against 0.35–0.4 ms pinned, and pinned the host box code was 15–37% slower on its small problems
 (`bench/method_comparison/threads_overhead.jl`). The choice is the session's (`_thread_schedule`).
+
+BLAS runs on one thread for the loop (outside another threaded loop; the count is restored after
+it): every thread's work is its own share, and a BLAS called from many threads at once with threads
+of its own either queues the calls (OpenBLAS, one pool) or starts a team of threads for every
+calling thread (MKL and AOCL, OpenMP): the box code's table build on 96 threads of a Genoa node
+under MKL ran 96 teams of 96 threads and did not finish in 20 minutes
+(`bench/blas/compare.sh`).
 """
 macro _threads(loop)
     err = gensym("err")                     # the loop's body may use a variable of any name
+    nb = gensym("nblas")
+    M = @__MODULE__
     return esc(quote
-        if ccall(:jl_in_threaded_region, Cint, ()) == 0 && $(@__MODULE__)._thread_schedule() === :static
+        if ccall(:jl_in_threaded_region, Cint, ()) == 0
+            local $nb = $M._blas_hold()
             try
-                Threads.@threads :static $loop
-            catch $err
-                $err isa ErrorException && occursin("cannot be used concurrently", $err.msg) || rethrow()
-                Threads.@threads :dynamic $loop
+                if $M._thread_schedule() === :static
+                    try
+                        Threads.@threads :static $loop
+                    catch $err
+                        $err isa ErrorException && occursin("cannot be used concurrently", $err.msg) || rethrow()
+                        Threads.@threads :dynamic $loop
+                    end
+                else
+                    Threads.@threads :dynamic $loop
+                end
+            finally
+                $M._blas_release($nb)
             end
         else
             Threads.@threads :dynamic $loop
         end
     end)
 end
+# BLAS on one thread for a threaded loop: the count it had, restored by `_blas_release`
+_blas_hold() = (n = BLAS.get_num_threads(); n > 1 && BLAS.set_num_threads(1); n)
+_blas_release(n::Int) = (n > 1 && BLAS.set_num_threads(n); nothing)
 
 """
     _thread_schedule() -> :static or :dynamic

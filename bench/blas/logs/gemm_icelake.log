@@ -1,0 +1,58 @@
+host worker6012, cores 64, libraries: openblas mkl aocl
+=== openblas: GEMMs
+BLAS: openblas, libopenblas64_.so, threads 32
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 32 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+nq   256 N   64 | threads × 1-thread BLAS  2579.6 GF/s ( 40.3 per thread) | one BLAS-threaded product (32 threads)   975.1 GF/s
+nq   256 N  128 | threads × 1-thread BLAS  3087.5 GF/s ( 48.2 per thread) | one BLAS-threaded product (32 threads)  1729.0 GF/s
+nq   256 N  256 | threads × 1-thread BLAS  2288.5 GF/s ( 35.8 per thread) | one BLAS-threaded product (32 threads)  1623.0 GF/s
+nq   256 N  512 | threads × 1-thread BLAS  2106.9 GF/s ( 32.9 per thread) | one BLAS-threaded product (32 threads)  1338.8 GF/s
+nq   334 N   64 | threads × 1-thread BLAS  2509.4 GF/s ( 39.2 per thread) | one BLAS-threaded product (32 threads)  1253.9 GF/s
+nq   334 N  128 | threads × 1-thread BLAS  2874.1 GF/s ( 44.9 per thread) | one BLAS-threaded product (32 threads)  1738.4 GF/s
+nq   334 N  256 | threads × 1-thread BLAS  2230.6 GF/s ( 34.9 per thread) | one BLAS-threaded product (32 threads)  1505.7 GF/s
+nq   334 N  512 | threads × 1-thread BLAS  1710.2 GF/s ( 26.7 per thread) | one BLAS-threaded product (32 threads)  1492.6 GF/s
+nq   425 N   64 | threads × 1-thread BLAS  1934.3 GF/s ( 30.2 per thread) | one BLAS-threaded product (32 threads)  1105.7 GF/s
+nq   425 N  128 | threads × 1-thread BLAS  2941.3 GF/s ( 46.0 per thread) | one BLAS-threaded product (32 threads)  2007.3 GF/s
+nq   425 N  256 | threads × 1-thread BLAS  2531.3 GF/s ( 39.6 per thread) | one BLAS-threaded product (32 threads)  1946.6 GF/s
+nq   425 N  512 | threads × 1-thread BLAS  1637.7 GF/s ( 25.6 per thread) | one BLAS-threaded product (32 threads)  1163.6 GF/s
+nq  1275 N   64 | threads × 1-thread BLAS  1655.6 GF/s ( 25.9 per thread) | one BLAS-threaded product (32 threads)  1612.5 GF/s
+nq  1275 N  128 | threads × 1-thread BLAS  1920.0 GF/s ( 30.0 per thread) | one BLAS-threaded product (32 threads)  1918.3 GF/s
+nq  1275 N  256 | threads × 1-thread BLAS  1977.7 GF/s ( 30.9 per thread) | one BLAS-threaded product (32 threads)  1657.2 GF/s
+nq  1275 N  512 | threads × 1-thread BLAS  2020.3 GF/s ( 31.6 per thread) | one BLAS-threaded product (32 threads)  1940.5 GF/s
+=== mkl: GEMMs
+BLAS: mkl, libmkl_rt.so, libmkl_rt.so, threads 64
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 64 (libmkl_rt.so), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+nq   256 N   64 | threads × 1-thread BLAS  3286.3 GF/s ( 51.3 per thread) | one BLAS-threaded product (64 threads)   942.4 GF/s
+nq   256 N  128 | threads × 1-thread BLAS  3091.7 GF/s ( 48.3 per thread) | one BLAS-threaded product (64 threads)  2243.0 GF/s
+nq   256 N  256 | threads × 1-thread BLAS  2779.5 GF/s ( 43.4 per thread) | one BLAS-threaded product (64 threads)  3336.4 GF/s
+nq   256 N  512 | threads × 1-thread BLAS  3158.2 GF/s ( 49.3 per thread) | one BLAS-threaded product (64 threads)  3122.7 GF/s
+nq   334 N   64 | threads × 1-thread BLAS  3496.3 GF/s ( 54.6 per thread) | one BLAS-threaded product (64 threads)  2892.0 GF/s
+nq   334 N  128 | threads × 1-thread BLAS  2633.8 GF/s ( 41.2 per thread) | one BLAS-threaded product (64 threads)  1878.4 GF/s
+nq   334 N  256 | threads × 1-thread BLAS  2466.7 GF/s ( 38.5 per thread) | one BLAS-threaded product (64 threads)  2838.3 GF/s
+nq   334 N  512 | threads × 1-thread BLAS  2708.2 GF/s ( 42.3 per thread) | one BLAS-threaded product (64 threads)  2953.1 GF/s
+nq   425 N   64 | threads × 1-thread BLAS  2989.7 GF/s ( 46.7 per thread) | one BLAS-threaded product (64 threads)  2317.3 GF/s
+nq   425 N  128 | threads × 1-thread BLAS  2452.1 GF/s ( 38.3 per thread) | one BLAS-threaded product (64 threads)  2827.2 GF/s
+nq   425 N  256 | threads × 1-thread BLAS  2434.4 GF/s ( 38.0 per thread) | one BLAS-threaded product (64 threads)  2821.3 GF/s
+nq   425 N  512 | threads × 1-thread BLAS  2510.7 GF/s ( 39.2 per thread) | one BLAS-threaded product (64 threads)  2057.2 GF/s
+nq  1275 N   64 | threads × 1-thread BLAS  1620.8 GF/s ( 25.3 per thread) | one BLAS-threaded product (64 threads)  1593.2 GF/s
+nq  1275 N  128 | threads × 1-thread BLAS  1529.7 GF/s ( 23.9 per thread) | one BLAS-threaded product (64 threads)  2531.1 GF/s
+nq  1275 N  256 | threads × 1-thread BLAS  2066.6 GF/s ( 32.3 per thread) | one BLAS-threaded product (64 threads)  2501.3 GF/s
+nq  1275 N  512 | threads × 1-thread BLAS  2212.3 GF/s ( 34.6 per thread) | one BLAS-threaded product (64 threads)  2570.4 GF/s
+=== aocl: GEMMs
+BLAS: aocl, libaocl64.so, libaocl.so, threads 64
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 64 (libaocl64.so+libaocl.so), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+nq   256 N   64 | threads × 1-thread BLAS  2764.0 GF/s ( 43.2 per thread) | one BLAS-threaded product (64 threads)  3392.8 GF/s
+nq   256 N  128 | threads × 1-thread BLAS  3659.5 GF/s ( 57.2 per thread) | one BLAS-threaded product (64 threads)  3654.3 GF/s
+nq   256 N  256 | threads × 1-thread BLAS  3968.0 GF/s ( 62.0 per thread) | one BLAS-threaded product (64 threads)  3754.6 GF/s
+nq   256 N  512 | threads × 1-thread BLAS  3631.3 GF/s ( 56.7 per thread) | one BLAS-threaded product (64 threads)  3378.0 GF/s
+nq   334 N   64 | threads × 1-thread BLAS  2904.7 GF/s ( 45.4 per thread) | one BLAS-threaded product (64 threads)  3092.9 GF/s
+nq   334 N  128 | threads × 1-thread BLAS  2961.1 GF/s ( 46.3 per thread) | one BLAS-threaded product (64 threads)  3206.2 GF/s
+nq   334 N  256 | threads × 1-thread BLAS  2552.2 GF/s ( 39.9 per thread) | one BLAS-threaded product (64 threads)  3187.1 GF/s
+nq   334 N  512 | threads × 1-thread BLAS  2803.9 GF/s ( 43.8 per thread) | one BLAS-threaded product (64 threads)  2907.9 GF/s
+nq   425 N   64 | threads × 1-thread BLAS  2179.0 GF/s ( 34.0 per thread) | one BLAS-threaded product (64 threads)  2549.1 GF/s
+nq   425 N  128 | threads × 1-thread BLAS  2002.9 GF/s ( 31.3 per thread) | one BLAS-threaded product (64 threads)  2927.1 GF/s
+nq   425 N  256 | threads × 1-thread BLAS  2158.6 GF/s ( 33.7 per thread) | one BLAS-threaded product (64 threads)  2645.3 GF/s
+nq   425 N  512 | threads × 1-thread BLAS  2144.9 GF/s ( 33.5 per thread) | one BLAS-threaded product (64 threads)  2136.0 GF/s
+nq  1275 N   64 | threads × 1-thread BLAS  1549.1 GF/s ( 24.2 per thread) | one BLAS-threaded product (64 threads)  2708.2 GF/s
+nq  1275 N  128 | threads × 1-thread BLAS  1758.1 GF/s ( 27.5 per thread) | one BLAS-threaded product (64 threads)  2946.0 GF/s
+nq  1275 N  256 | threads × 1-thread BLAS  1570.1 GF/s ( 24.5 per thread) | one BLAS-threaded product (64 threads)  3090.5 GF/s
+nq  1275 N  512 | threads × 1-thread BLAS  1390.6 GF/s ( 21.7 per thread) | one BLAS-threaded product (64 threads)  3301.0 GF/s

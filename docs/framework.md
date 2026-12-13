@@ -155,10 +155,13 @@ level for the class-wise M2L of the harmonic methods (tasks take blocks of 32
 consecutive targets from a counter and do their own gather, product and scatter
 with per-task workspaces; the block size is fixed so that the chunking of the
 products, and hence the results, do not depend on the thread count), one for the
-evaluation. The products inside that region run with one BLAS thread (the region
-sets the count to one and restores it: many tasks calling a threaded BLAS serialise
-on its queue). The large products between regions (M2M, L2L, the pseudo-inverse
-transforms) go to BLAS with its own threads by default, which is faster than
+evaluation. Every top-level `@_threads` region runs with one BLAS thread: it sets
+the count to one and restores it afterwards (`_blas_hold`, `_blas_release`; about
+7 µs a region under OpenBLAS), each task having its own share of the work. Many
+tasks calling OpenBLAS on its own threads serialise on its queue; MKL and AOCL go
+further and start an OpenMP team for every thread that calls them, so 96 tasks ran
+96 × 96 threads (below, "Other BLAS libraries"). The large products between
+regions (M2M, L2L, the pseudo-inverse transforms) go to BLAS with its own threads by default, which is faster than
 splitting them over Julia threads on the M3 Max (`docs/kifmm.md`); with
 `OPENBLAS_NUM_THREADS=1` they are split over Julia threads instead
 (`column_blocks`), the configuration for a node whose Julia threads are kept
@@ -205,6 +208,71 @@ threading above needs nothing new under Accelerate.
 At 10⁶ points it shortens the 2D black-box matvec 1.5 times and the circles' 1.2; in
 3D the cube method's on sphere points 1.35 times, and on uniform points hardly at
 all, the downward pass there being FFT translations.
+
+### Other BLAS libraries
+
+Loading MKL.jl or AOCL.jl (AMD's library, Linux only) replaces OpenBLAS for the
+whole session, whichever package loads it and whether before or after FlexibleFMM:
+every BLAS call goes through libblastrampoline. The package needs no change, but each
+library needs the settings below (the README's "Threads and BLAS" lists them for
+users). MKL starts one BLAS thread a core, AOCL one a hardware thread (the comparison
+set both to the cores). Both thread with OpenMP, which differs from OpenBLAS in two
+ways that matter here:
+
+- **A team per caller.** OpenMP starts a team of threads for every OS thread that
+  calls the library, where OpenBLAS keeps one pool and queues the calls. A threaded
+  loop of BLAS calls at 96 Julia threads then runs 96 × 96 threads. Before
+  `@_threads` held BLAS at one thread, the box code's table build (`_table_rows!`,
+  products inside a threaded loop) did not finish in 20 minutes under MKL on the
+  Genoa node, nor under AOCL on the Icelake node and the 16-core workstation.
+- **Spinning.** OpenMP threads keep spinning after a call (200 ms by default under
+  MKL), taking the cores Julia's threads need. Set `KMP_BLOCKTIME=0` for MKL and
+  `OMP_WAIT_POLICY=PASSIVE` for AOCL. With MKL's default the particle black box's
+  matvecs took up to 4.5 times as long on the two nodes (1.4 to 2 times in most
+  cases), and the box code with
+  its products on MKL's threads 65 to 70 times as long on the Icelake node; AOCL's
+  default was up to 5 times slower on its own threads.
+
+With those settings (`bench/blas/compare.sh`, logs in `bench/blas/logs`), all cores,
+Float64: run time of the box code's applications with products on Julia threads
+(`bench/method_comparison/boxcode_stages.jl`, the planned cases of
+`docs/boxcode.md`), OpenBLAS / MKL / AOCL, in ms:
+
+| case | Genoa, 96 cores | Icelake, 64 cores | workstation, 16 cores |
+|---|---|---|---|
+| paper 1e-3 | 4.7 / 6.9 / 5.3 | 4.1 / 16.0 / 7.1 | 5.8 / 4.6 / 4.8 |
+| two 1e-5 | 25.8 / 24.6 / 20.4 | 29.4 / 22.1 / 24.3 | 40.1 / 36.9 / 65.8 |
+| many 1e-5 | 142 / 123 / 109 | 215 / 185 / 192 | 475 / 441 / 469 |
+| flow 1e-5 | 146 / 164 / 120 | 170 / 168 / 177 | 433 / 454 / 484 |
+
+Run to run these vary by about 10% on the nodes and more on the workstation, which
+other users share. "paper" has too few leaves (120) for all its stages to run on 64
+or 96 Julia threads: only its near field does, and the rest of its products go to
+the library's own threads.
+
+- **The box code.** AOCL is 1.2 to 1.3 times faster than OpenBLAS on the Genoa
+  node's three larger cases. Its single-threaded DGEMM is the fastest of the three
+  there: 96 concurrent calls reach 3.3 to 6.0 TFlop/s at the box code's shapes,
+  against 1.3 to 5.0 for OpenBLAS (`bench/method_comparison/gemm_threads.jl`). MKL
+  is 1.0 to 1.3 times faster on the Icelake node's larger cases. On the workstation
+  the three are within noise.
+- **Products on the library's threads** (`FLEXIBLEFMM_PRODUCTS=blas`) stay 1.4 to
+  4.7 times slower than on Julia threads under all three libraries on the nodes. That
+  holds even though MKL's and AOCL's own threaded products on 96 threads are about
+  three times OpenBLAS's on its default 48 on the Genoa node (median 3.6 TFlop/s
+  against 1.1).
+- **The particle black box** (10⁶ points, 800 per leaf, Laplace and Stokes at
+  `p = 4` and 6, uniform, sphere and clustered points). On the Genoa node AOCL is
+  1.06 to 1.3 times faster than OpenBLAS in 7 of the 12 cases, but 1.7 to 3.5 times
+  slower in three (Stokes at `p = 6` on the sphere, Laplace at `p = 6` and Stokes at
+  `p = 4` on clustered points: 600–850 ms against 230–350). Its downward pass is the
+  difference, under either waiting policy, so it comes from AOCL's threaded
+  products at those shapes. On the Icelake node MKL is 1.0 to 1.16 times faster
+  on Stokes and level on Laplace; on the workstation the three are within 5%.
+
+So OpenBLAS stays the default to measure against. AOCL is worth trying for box
+codes on AMD nodes, and MKL on Intel nodes, with the settings above. The products
+on Julia threads are the faster arrangement under each of them.
 
 ## Sources and targets
 

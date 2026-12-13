@@ -24,7 +24,9 @@ physical_cores() = FlexibleFMM._physical_cores()
 # a mismatch there, or BLAS threads far above the cores a job was given, shows
 # up as GEMM phases many times slower than on another node)
 function config_line()
-    core = any(l -> occursin("Accelerate", l.libname), BLAS.get_config().loaded_libs) ? "Accelerate" :
+    libs = BLAS.get_config().loaded_libs
+    core = any(l -> occursin("Accelerate", l.libname), libs) ? "Accelerate" :
+        !any(l -> occursin("openblas", l.libname), libs) ? join(unique(basename(l.libname) for l in libs), "+") :
         "OpenBLAS core " * try
             jll = Base.require(Base.PkgId(Base.UUID("4536629a-c528-5b80-bd46-f80d51c5b363"), "OpenBLAS_jll"))
             dl = Base.require(Base.PkgId(Base.UUID("8f399da3-3557-5675-b5ff-fb832c97cbdb"), "Libdl"))

@@ -1,0 +1,15 @@
+# The environment for comparing BLAS libraries under the host code (bench/blas/run.jl):
+# OpenBLAS (Julia's own), MKL (MKL.jl) and AMD's AOCL (AOCL.jl), each swapped in through
+# libblastrampoline for one process. No manifest is committed: `julia --project=bench/blas
+# -e 'using Pkg; Pkg.instantiate()'` resolves it on a machine.
+[deps]
+AOCL = "f52889c3-24a9-4d04-95e9-8e965a4fc4c7"
+FlexibleFMM = "d62a88ff-728f-4e1a-a305-e911028260c3"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+MKL = "33e6dc65-8f57-5167-99aa-e5a354878fb2"
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+
+[sources]
+FlexibleFMM = {path = "../.."}
