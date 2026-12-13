@@ -135,7 +135,8 @@ The package has two solvers on one tree and one set of translation passes:
 - **Many-core CPUs:** the host's threaded loops take the session's faster schedule,
   measured on the first one (`FLEXIBLEFMM_THREADS=static` or `dynamic` overrides it;
   `docs/framework.md`). On 64 and 96 cores, KernelAbstractions' CPU backend runs the
-  black box at 0.7–1.4 times the host's time, its Stokes near field the slowest part
+  black box at 0.7–1.4 times the host's time, its Stokes near field the slowest part,
+  and the box code at 1.5–5 times since the host's box code was sped up
   (`docs/notes/ghostfmm_design.md`, open problem 1). `OPENBLAS_THREAD_TIMEOUT=4` helps
   both there. The host box code runs its products as single-threaded GEMMs on Julia
   threads under OpenBLAS (not under Accelerate; `FLEXIBLEFMM_PRODUCTS=blas` turns it

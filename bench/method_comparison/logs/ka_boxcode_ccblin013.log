@@ -1,0 +1,18 @@
+== host (device=cpu), 16 threads, OPENBLAS_THREAD_TIMEOUT=4
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 16 cores
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.67 first  0.4027 run   0.0261 s |    9.35 M/s  0.584 /core | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   1.58 first  0.1766 run   0.0591 s |    7.83 M/s  0.489 /core | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.61 first  0.1907 run   0.0516 s |    9.45 M/s  0.590 /core | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   1.76 first  0.3793 run   0.1994 s |    7.19 M/s  0.449 /core | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   1.80 first  0.7451 run   0.4909 s |    9.55 M/s  0.597 /core | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   5.36 first  2.5347 run   1.8849 s |    8.61 M/s  0.538 /core | off  0.82 tol·scale
+== KernelAbstractions (device=ka_cpu), 16 threads, OPENBLAS_THREAD_TIMEOUT=4
+CPU cascadelake (32 hardware threads, code for native), Julia threads 16, GC threads 16, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 16 cores
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.96 first  0.6566 run   0.0974 s |    2.50 M/s | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   2.39 first  2.3035 run   0.1685 s |    2.75 M/s | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.92 first  0.1951 run   0.1698 s |    2.87 M/s | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   2.69 first  0.5779 run   0.5042 s |    2.84 M/s | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   2.27 first  1.2625 run   1.2658 s |    3.71 M/s | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   6.84 first  5.0379 run   4.1996 s |    3.86 M/s | off  0.82 tol·scale

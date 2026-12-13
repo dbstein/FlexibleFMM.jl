@@ -1,0 +1,40 @@
+host worker6019, cores 64, numactl --interleave=all
+== A: host
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 64 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 64 cores
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.69 first  0.3820 run   0.0168 s |   14.51 M/s  0.227 /core | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   1.33 first  0.0984 run   0.0328 s |   14.12 M/s  0.221 /core | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.65 first  0.0872 run   0.0298 s |   16.33 M/s  0.255 /core | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   1.35 first  0.1951 run   0.0865 s |   16.58 M/s  0.259 /core | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   1.30 first  0.4487 run   0.1841 s |   25.47 M/s  0.398 /core | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   3.58 first  1.3500 run   0.7172 s |   22.63 M/s  0.354 /core | off  0.82 tol·scale
+== A: KernelAbstractions, BLAS threads 16
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 64 cores
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.85 first  0.6275 run   0.0370 s |    6.58 M/s | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   1.72 first  2.5901 run   0.0701 s |    6.61 M/s | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.71 first  0.0689 run   0.0650 s |    7.50 M/s | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   1.92 first  0.2012 run   0.1976 s |    7.26 M/s | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   1.60 first  0.4713 run   0.4388 s |   10.69 M/s | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   4.90 first  2.0567 run   2.0306 s |    7.99 M/s | off  0.82 tol·scale
+== A: KernelAbstractions, BLAS threads 64
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 64 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 64 cores
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.97 first  0.5947 run   0.0576 s |    4.23 M/s | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   1.93 first  2.2265 run   0.1009 s |    4.59 M/s | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.79 first  0.0759 run   0.0620 s |    7.86 M/s | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   2.01 first  0.2664 run   0.2535 s |    5.66 M/s | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   1.69 first  0.5219 run   0.4219 s |   11.12 M/s | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   5.13 first  2.2054 run   2.0547 s |    7.90 M/s | off  0.82 tol·scale
+== B: host stages
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 64 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | q  8 n 10 p 6 | leaves    120 nq  256 piece   696 pairs    4064 classes  22 | all     6.32 ms = dens   0.14 up   0.28 down    2.49 far   0.24 near     1.16 values   0.30 (sum     4.61) | near gemm     7.30 ms   73.0 GF/s
+two    tol 1e-05 | q 10 n 12 p 6 | leaves   1016 nq  425 piece  3400 pairs   33980 classes  22 | all    26.88 ms = dens   0.97 up   2.06 down    8.37 far   0.93 near     7.62 values   0.86 (sum    20.81) | near gemm    19.57 ms  627.3 GF/s
+many   tol 1e-05 | q  9 n 11 p 6 | leaves  15800 nq  334 piece  3139 pairs  592992 classes  22 | all   197.41 ms = dens   3.88 up   9.23 down   86.57 far   4.80 near    79.63 values   3.54 (sum   187.66) | near gemm   200.22 ms  660.8 GF/s
+flow   tol 1e-05 | q 10 n 12 p 8 | leaves    890 nq 1275 piece  1644 pairs   28546 classes  22 | all   169.17 ms = dens   2.28 up  11.66 down   71.04 far  11.39 near    63.42 values   1.89 (sum   161.69) | near gemm    58.63 ms 1582.9 GF/s
+== B: KernelAbstractions stages, BLAS threads 16
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | leaves    120 nq  256 | all    19.15 ms = zero   0.00 dens   0.11 passes    5.65 far   0.05 near     7.31 values   0.07 | products     2.98 ms, split over threads     4.35 ms | GFlop    0.7 (host    0.5)
+two    tol 1e-05 | leaves   1016 nq  425 | all    66.46 ms = zero   0.00 dens   1.88 passes   20.35 far   0.41 near    31.88 values   1.25 | products    25.48 ms, split over threads    15.93 ms | GFlop   15.7 (host   12.3)
+many   tol 1e-05 | leaves  15800 nq  334 | all   500.27 ms = zero   0.00 dens   8.67 passes  153.05 far   3.38 near   314.75 values   7.03 | products   206.25 ms, split over threads   172.90 ms | GFlop  156.7 (host  132.3)
+flow   tol 1e-05 | leaves    890 nq 1275 | all   382.02 ms = zero   0.00 dens   3.16 passes  235.10 far   0.84 near   124.56 values   2.13 | products   110.40 ms, split over threads   141.91 ms | GFlop  118.1 (host   92.8)

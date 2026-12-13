@@ -804,8 +804,12 @@ _gemm!(C, A, B) = mul!(C, A, B)
 _gemm_add!(C, A, B) = mul!(C, A, B, true, true)
 # Whether the device's GEMM reads its output at β = 0, so that the buffers it writes
 # are zeroed before an application (below). Metal's does; BLAS and cuBLAS do not, and
-# the CUDA extension says so. Unknown backends are taken to.
+# the CUDA extension says so. Unknown backends are taken to. On the CPU backend the
+# products are `mul!`, BLAS's or Julia's generic one, neither of which reads C at β = 0;
+# the fills cost the box code 3–14% of an application there (16 cores of a Cascade Lake
+# workstation: 0.45–42 ms against 16–1105).
 _gemm_reads_output(A) = true
+_gemm_reads_output(A::AbstractArray) = !(get_backend(A) isa CPU)
 
 # ---- the passes ----
 
