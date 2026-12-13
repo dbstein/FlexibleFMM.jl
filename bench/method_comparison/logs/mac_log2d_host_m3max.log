@@ -1,0 +1,135 @@
+# mac_log2d_host.jl on an M3 Max, 12 threads, Julia 1.12.5, at 416c375: the 2D kernels' logarithm on the host, the
+# variants redefined in one process, three rounds. The `written` variant ran slower in rounds 2 and 3 than in round 1
+# (282 against 221 ms) while the others held steady: an effect of redefining it, not of the machine, so the second
+# part times the package as loaded instead.
+12 threads, Julia 1.12.5
+== round 1, written: four at once true | log called in loops: Laplace 4 targets true, 1 target true, Stokes true
+   uniform   laplace BB12  ppl  200  8 lev |    221.3 ms | vs first 0e+00
+   uniform   laplace BB12  ppl  800  7 lev |    883.0 ms | vs first 0e+00
+   uniform   stokes  BB10  ppl  200  8 lev |    308.0 ms | vs first 0e+00
+   uniform   stokes  BB10  ppl  800  7 lev |   1257.9 ms | vs first 0e+00
+   clustered laplace BB12  ppl  200 11 lev |    466.3 ms | vs first 0e+00
+   clustered laplace BB12  ppl  800 10 lev |   1839.9 ms | vs first 0e+00
+   clustered stokes  BB10  ppl  200 11 lev |    605.8 ms | vs first 0e+00
+   clustered stokes  BB10  ppl  800 10 lev |   2481.7 ms | vs first 0e+00
+== round 1, inline: four at once true | log called in loops: Laplace 4 targets false, 1 target false, Stokes false
+   uniform   laplace BB12  ppl  200  8 lev |    193.4 ms | vs first 0e+00
+   uniform   laplace BB12  ppl  800  7 lev |    741.3 ms | vs first 0e+00
+   uniform   stokes  BB10  ppl  200  8 lev |    271.7 ms | vs first 3e-16
+   uniform   stokes  BB10  ppl  800  7 lev |   1099.6 ms | vs first 4e-16
+   clustered laplace BB12  ppl  200 11 lev |    337.7 ms | vs first 0e+00
+   clustered laplace BB12  ppl  800 10 lev |   1388.4 ms | vs first 0e+00
+   clustered stokes  BB10  ppl  200 11 lev |    493.4 ms | vs first 3e-16
+   clustered stokes  BB10  ppl  800 10 lev |   1949.4 ms | vs first 6e-16
+== round 1, inline_one: four at once false | log called in loops: Laplace 4 targets false, 1 target false, Stokes false
+   uniform   laplace BB12  ppl  200  8 lev |    218.1 ms | vs first 0e+00
+   uniform   laplace BB12  ppl  800  7 lev |    809.0 ms | vs first 0e+00
+   uniform   stokes  BB10  ppl  200  8 lev |    301.7 ms | vs first 3e-16
+   uniform   stokes  BB10  ppl  800  7 lev |   1113.8 ms | vs first 4e-16
+   clustered laplace BB12  ppl  200 11 lev |    383.5 ms | vs first 0e+00
+   clustered laplace BB12  ppl  800 10 lev |   1484.7 ms | vs first 0e+00
+   clustered stokes  BB10  ppl  200 11 lev |    554.6 ms | vs first 3e-16
+   clustered stokes  BB10  ppl  800 10 lev |   2035.8 ms | vs first 6e-16
+== round 2, written: four at once true | log called in loops: Laplace 4 targets true, 1 target true, Stokes true
+   uniform   laplace BB12  ppl  200  8 lev |    281.5 ms | vs first 0e+00
+   uniform   laplace BB12  ppl  800  7 lev |   1053.6 ms | vs first 0e+00
+   uniform   stokes  BB10  ppl  200  8 lev |    416.2 ms | vs first 0e+00
+   uniform   stokes  BB10  ppl  800  7 lev |   1514.8 ms | vs first 0e+00
+   clustered laplace BB12  ppl  200 11 lev |    505.3 ms | vs first 0e+00
+   clustered laplace BB12  ppl  800 10 lev |   2001.3 ms | vs first 0e+00
+   clustered stokes  BB10  ppl  200 11 lev |    704.2 ms | vs first 0e+00
+   clustered stokes  BB10  ppl  800 10 lev |   2715.4 ms | vs first 0e+00
+== round 2, inline: four at once true | log called in loops: Laplace 4 targets false, 1 target false, Stokes false
+   uniform   laplace BB12  ppl  200  8 lev |    195.1 ms | vs first 0e+00
+   uniform   laplace BB12  ppl  800  7 lev |    766.5 ms | vs first 0e+00
+   uniform   stokes  BB10  ppl  200  8 lev |    298.2 ms | vs first 3e-16
+   uniform   stokes  BB10  ppl  800  7 lev |   1087.6 ms | vs first 4e-16
+   clustered laplace BB12  ppl  200 11 lev |    369.4 ms | vs first 0e+00
+   clustered laplace BB12  ppl  800 10 lev |   1365.2 ms | vs first 0e+00
+   clustered stokes  BB10  ppl  200 11 lev |    551.3 ms | vs first 3e-16
+   clustered stokes  BB10  ppl  800 10 lev |   1975.0 ms | vs first 6e-16
+== round 2, inline_one: four at once false | log called in loops: Laplace 4 targets false, 1 target false, Stokes false
+   uniform   laplace BB12  ppl  200  8 lev |    211.3 ms | vs first 0e+00
+   uniform   laplace BB12  ppl  800  7 lev |    778.1 ms | vs first 0e+00
+   uniform   stokes  BB10  ppl  200  8 lev |    295.8 ms | vs first 3e-16
+   uniform   stokes  BB10  ppl  800  7 lev |   1121.8 ms | vs first 4e-16
+   clustered laplace BB12  ppl  200 11 lev |    362.1 ms | vs first 0e+00
+   clustered laplace BB12  ppl  800 10 lev |   1438.3 ms | vs first 0e+00
+   clustered stokes  BB10  ppl  200 11 lev |    522.5 ms | vs first 3e-16
+   clustered stokes  BB10  ppl  800 10 lev |   1994.1 ms | vs first 6e-16
+== round 3, written: four at once true | log called in loops: Laplace 4 targets true, 1 target true, Stokes true
+   uniform   laplace BB12  ppl  200  8 lev |    284.9 ms | vs first 0e+00
+   uniform   laplace BB12  ppl  800  7 lev |   1060.2 ms | vs first 0e+00
+   uniform   stokes  BB10  ppl  200  8 lev |    389.8 ms | vs first 0e+00
+   uniform   stokes  BB10  ppl  800  7 lev |   1457.4 ms | vs first 0e+00
+   clustered laplace BB12  ppl  200 11 lev |    481.8 ms | vs first 0e+00
+   clustered laplace BB12  ppl  800 10 lev |   1907.2 ms | vs first 0e+00
+   clustered stokes  BB10  ppl  200 11 lev |    717.4 ms | vs first 0e+00
+   clustered stokes  BB10  ppl  800 10 lev |   2716.9 ms | vs first 0e+00
+== round 3, inline: four at once true | log called in loops: Laplace 4 targets false, 1 target false, Stokes false
+   uniform   laplace BB12  ppl  200  8 lev |    212.7 ms | vs first 0e+00
+   uniform   laplace BB12  ppl  800  7 lev |    784.1 ms | vs first 0e+00
+   uniform   stokes  BB10  ppl  200  8 lev |    329.1 ms | vs first 3e-16
+   uniform   stokes  BB10  ppl  800  7 lev |   1209.4 ms | vs first 4e-16
+   clustered laplace BB12  ppl  200 11 lev |    387.2 ms | vs first 0e+00
+   clustered laplace BB12  ppl  800 10 lev |   1426.1 ms | vs first 0e+00
+   clustered stokes  BB10  ppl  200 11 lev |    505.0 ms | vs first 3e-16
+   clustered stokes  BB10  ppl  800 10 lev |   2081.4 ms | vs first 6e-16
+== round 3, inline_one: four at once false | log called in loops: Laplace 4 targets false, 1 target false, Stokes false
+   uniform   laplace BB12  ppl  200  8 lev |    205.1 ms | vs first 0e+00
+   uniform   laplace BB12  ppl  800  7 lev |    831.4 ms | vs first 0e+00
+   uniform   stokes  BB10  ppl  200  8 lev |    308.0 ms | vs first 3e-16
+   uniform   stokes  BB10  ppl  800  7 lev |   1173.4 ms | vs first 4e-16
+   clustered laplace BB12  ppl  200 11 lev |    392.0 ms | vs first 0e+00
+   clustered laplace BB12  ppl  800 10 lev |   1492.4 ms | vs first 0e+00
+   clustered stokes  BB10  ppl  200 11 lev |    516.8 ms | vs first 3e-16
+   clustered stokes  BB10  ppl  800 10 lev |   2097.8 ms | vs first 6e-16
+== best over the rounds (ms), and the ratios
+   uniform   laplace BB12  ppl  200  8 lev | written    221.3 inline    193.4 inline_one    205.1 | written/inline 1.14 | inline_one/inline 1.06
+   uniform   laplace BB12  ppl  800  7 lev | written    883.0 inline    741.3 inline_one    778.1 | written/inline 1.19 | inline_one/inline 1.05
+   uniform   stokes  BB10  ppl  200  8 lev | written    308.0 inline    271.7 inline_one    295.8 | written/inline 1.13 | inline_one/inline 1.09
+   uniform   stokes  BB10  ppl  800  7 lev | written   1257.9 inline   1087.6 inline_one   1113.8 | written/inline 1.16 | inline_one/inline 1.02
+   clustered laplace BB12  ppl  200 11 lev | written    466.3 inline    337.7 inline_one    362.1 | written/inline 1.38 | inline_one/inline 1.07
+   clustered laplace BB12  ppl  800 10 lev | written   1839.9 inline   1365.2 inline_one   1438.3 | written/inline 1.35 | inline_one/inline 1.05
+   clustered stokes  BB10  ppl  200 11 lev | written    605.8 inline    493.4 inline_one    516.8 | written/inline 1.23 | inline_one/inline 1.05
+   clustered stokes  BB10  ppl  800 10 lev | written   2481.7 inline   1949.4 inline_one   1994.1 | written/inline 1.27 | inline_one/inline 1.02
+
+# The package as loaded (variants=none): evaluate_at_sources on the same cases, best of 5, in alternating processes:
+# A, this checkout with `log(r²)` a call; B, a copy of it with `@inline(log(r²))` in Laplace2D and Stokeslet2D.
+# Over A's best: Laplace2D 1.34-1.43 times faster, Stokeslet2D 1.22-1.36 times. The outputs: as in the first part.
+== round 1 A (main checkout)
+FlexibleFMM at FlexibleFMM, 12 threads
+uniform   laplace BB12  ppl  200  8 lev |    259.3 ms
+uniform   laplace BB12  ppl  800  7 lev |   1013.1 ms
+uniform   stokes  BB10  ppl  200  8 lev |    349.4 ms
+uniform   stokes  BB10  ppl  800  7 lev |   1340.9 ms
+clustered laplace BB12  ppl  200 11 lev |    479.5 ms
+clustered laplace BB12  ppl  800 10 lev |   1798.8 ms
+clustered stokes  BB10  ppl  200 11 lev |    598.6 ms
+clustered stokes  BB10  ppl  800 10 lev |   2361.9 ms
+== round 1 B (log inlined)
+FlexibleFMM at wt, 12 threads
+uniform   laplace BB12  ppl  200  8 lev |    166.7 ms
+uniform   laplace BB12  ppl  800  7 lev |    690.9 ms
+(signal 4 in libmalloc's free list, in a GC sweep while building the third case: the intermittent crash)
+== round 2 A (main checkout)
+FlexibleFMM at FlexibleFMM, 12 threads
+uniform   laplace BB12  ppl  200  8 lev |    222.6 ms
+uniform   laplace BB12  ppl  800  7 lev |    963.7 ms
+uniform   stokes  BB10  ppl  200  8 lev |    333.6 ms
+uniform   stokes  BB10  ppl  800  7 lev |   1269.3 ms
+clustered laplace BB12  ppl  200 11 lev |    455.0 ms
+clustered laplace BB12  ppl  800 10 lev |   1858.9 ms
+clustered stokes  BB10  ppl  200 11 lev |    603.9 ms
+clustered stokes  BB10  ppl  800 10 lev |   2456.9 ms
+== round 2 B (log inlined)
+FlexibleFMM at wt, 12 threads
+uniform   laplace BB12  ppl  200  8 lev |    166.1 ms
+uniform   laplace BB12  ppl  800  7 lev |    678.1 ms
+uniform   stokes  BB10  ppl  200  8 lev |    245.6 ms
+uniform   stokes  BB10  ppl  800  7 lev |   1002.8 ms
+clustered laplace BB12  ppl  200 11 lev |    318.0 ms
+clustered laplace BB12  ppl  800 10 lev |   1272.2 ms
+clustered stokes  BB10  ppl  200 11 lev |    490.4 ms
+clustered stokes  BB10  ppl  800 10 lev |   1884.7 ms
+== exit

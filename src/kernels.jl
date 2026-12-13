@@ -50,6 +50,16 @@ end
     return a * (d * transpose(d)) + b * one(SMatrix{D,D,typeof(b)})
 end
 
+# The kernels' elementary functions, inlined at the call. Base leaves `log(::Float64)`, `exp` (`@noinline`) and `sincos`
+# calls in the near field's loops; without them the host's near field runs 1.2–1.4 times faster in 2D (`log`), 1.2–1.3
+# in 3D Helmholtz (`sincos`) and 1.0–1.1 in 3D Yukawa (`exp`; M3 Max, bench/method_comparison/logs/
+# mac_log2d_host_m3max.log and mac_math_m3max.log). The call site's `@inline` is generic: Float32 and Dual
+# inline their own methods, device backends their overrides. On POCL, Julia's own code replaces OpenCL's builtins
+# (src/device.jl).
+@inline _klog(x) = @inline(log(x))
+@inline _kexp(x) = @inline(exp(x))
+@inline _ksincos(x) = @inline(sincos(x))
+
 """
     Laplace2D(T=Float64)
 
@@ -60,7 +70,7 @@ struct Laplace2D{T<:AbstractFloat} <: AbstractKernel
 end
 Laplace2D(::Type{T}=Float64) where {T<:AbstractFloat} = Laplace2D{T}(-1 / (4 * T(π)))
 floattype(::Laplace2D{T}) where {T} = T
-@inline (K::Laplace2D)(s::SVector{2}, t::SVector{2}) = K.c * log(_sqnorm(t - s))
+@inline (K::Laplace2D)(s::SVector{2}, t::SVector{2}) = K.c * _klog(_sqnorm(t - s))
 @inline function gradient_t(K::Laplace2D, s::SVector{2}, t::SVector{2})
     d = t - s
     return (2 * K.c / _sqnorm(d)) * d
@@ -211,7 +221,10 @@ end
 Helmholtz3D(k::Real) = (T = typeof(float(k)); Helmholtz3D{T}(T(k), 1 / (4 * T(π))))
 floattype(::Helmholtz3D{T}) where {T} = T
 @inline scale(K::Helmholtz3D) = K.c
-@inline radial_value(K::Helmholtz3D, r) = cis(K.k * r) / r
+@inline function radial_value(K::Helmholtz3D, r)
+    s, c = _ksincos(K.k * r)        # cis(k r)
+    return Complex(c, s) / r
+end
 @inline function radial_derivatives(K::Helmholtz3D, r)
     k = K.k
     ir = 1 / r
@@ -232,7 +245,7 @@ end
 Yukawa3D(k::Real) = (T = typeof(float(k)); Yukawa3D{T}(T(k), 1 / (4 * T(π))))
 floattype(::Yukawa3D{T}) where {T} = T
 @inline scale(K::Yukawa3D) = K.c
-@inline radial_value(K::Yukawa3D, r) = exp(-K.k * r) / r
+@inline radial_value(K::Yukawa3D, r) = _kexp(-K.k * r) / r
 @inline function radial_derivatives(K::Yukawa3D, r)
     k = K.k
     ir = 1 / r
@@ -310,7 +323,7 @@ floattype(::Stokeslet2D{T}) where {T} = T
 @inline function (K::Stokeslet2D)(s::SVector{2}, t::SVector{2})
     d = t - s
     r2 = _sqnorm(d)
-    a = -K.c * log(r2) / 2
+    a = -K.c * _klog(r2) / 2
     b = K.c / r2
     return SMatrix{2,2}(a + b * d[1] * d[1], b * d[2] * d[1], b * d[1] * d[2], a + b * d[2] * d[2])
 end

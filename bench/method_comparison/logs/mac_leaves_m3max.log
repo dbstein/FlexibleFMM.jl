@@ -1,0 +1,9 @@
+# mac_leaves.jl on an M3 Max, 12 threads, Float64, KernelAbstractions 0.9, at 416c375: the self evaluation (L2P and
+# near field) of one plan's locals: the device path's own on this backend (fallback); a kernel by leaves, the items
+# dealt round-robin (dealt 32×4); the host's loops in a kernel by leaves, the items heaviest first as `_eval_items`
+# orders them (sorted) and dealt round-robin; the host's evaluate_at_sources.
+12 threads, KernelAbstractions 0.9.45
+uniform   laplace BB6  ppl  800 | fallback   559.7 | dealt 32×4   349.5 | host loops: sorted   380.3 dealt   356.9 | host   350.2 ms | host loops dealt/host 1.02 | vs fallback 4e-16 3e-15 3e-15
+uniform   stokes  BB6  ppl  800 | fallback  1408.0 | dealt 32×4  1463.4 | host loops: sorted  1161.8 dealt  1052.6 | host   930.4 ms | host loops dealt/host 1.13 | vs fallback 0e+00 2e-15 2e-15
+clustered laplace BB6  ppl  800 | fallback   867.6 | dealt 32×4   529.7 | host loops: sorted  1411.6 dealt   520.3 | host   474.4 ms | host loops dealt/host 1.10 | vs fallback 7e-16 5e-15 5e-15
+clustered stokes  BB6  ppl  800 | fallback  2019.7 | dealt 32×4  2214.5 | host loops: sorted  3699.0 dealt  1494.1 | host  1322.5 ms | host loops dealt/host 1.13 | vs fallback 0e+00 5e-15 5e-15

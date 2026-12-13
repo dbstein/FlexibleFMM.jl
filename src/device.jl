@@ -8,6 +8,52 @@
 
 using KernelAbstractions: KernelAbstractions, @kernel, @index, @Const, @localmem, @synchronize, @groupsize, CPU, get_backend, synchronize
 
+# KernelAbstractions 0.10's POCL backend (the CPU through OpenCL) compiles `Base.log`, `exp` and `sincos` to OpenCL's
+# builtins (SPIRVIntrinsics' device overrides). Julia's own code, compiled by POCL, runs the near field 2.0–2.2 times
+# faster in 2D Laplace (`log`; Stokes 1.3–1.5), 1.6–2.7 in 3D Helmholtz (`sincos`) and 1.0–1.3 in 3D Yukawa (`exp`;
+# M3 Max, bench/method_comparison/logs/mac_math_m3max.log). POCL's own method table comes first, so overlays there
+# give the kernels' `_klog`, `_kexp` and `_ksincos` (src/kernels.jl) Julia's code on POCL only; OpenCL.jl's devices
+# keep the builtins.
+@static if isdefined(KernelAbstractions, :POCL) && isdefined(KernelAbstractions.POCL, :method_table)
+    Base.Experimental.@overlay KernelAbstractions.POCL.method_table _klog(x::Union{Float32,Float64}) = Base.Math._log(x, Val(:ℯ), :log)
+    Base.Experimental.@overlay KernelAbstractions.POCL.method_table _kexp(x::Union{Float32,Float64}) = Base.Math.exp_impl(x, Val(:ℯ))
+    Base.Experimental.@overlay KernelAbstractions.POCL.method_table _ksincos(x::Float64) = _sincos_medium(x)
+end
+
+# Base's `sincos(::Float64)` (Julia 1.12, base/special/trig.jl), its argument reduction (`rem_pio2_kernel`,
+# special/rem_pio2.jl) copied up to its last branch: for |x| ≥ 2²⁰·π/2 Base reduces by Payne–Hanek, whose UInt128
+# arithmetic POCL does not compile, and this takes `sin` and `cos` there (on POCL the builtins). Equal to `sincos` on
+# the host, bit for bit (test/test_device.jl).
+function _sincos_medium(x::Float64)
+    M = Base.Math
+    if abs(x) < pi / 4
+        x == 0 && return (x, 1.0)
+        return M.sincos_kernel(x)
+    end
+    isnan(x) && return (x, x)
+    xhp = M.poshighword(x)
+    xhp < 0x413921fb || return (sin(x), cos(x))           # |x| ≥ 2²⁰·π/2, or infinite
+    n, y = _rem_pio2_medium(x, xhp)
+    si, co = M.sincos_kernel(y)
+    n &= 3
+    return n == 0 ? (si, co) : n == 1 ? (co, -si) : n == 2 ? (-si, -co) : (-co, si)
+end
+# Base's `rem_pio2_kernel(::Float64)` for |x| < 2²⁰·π/2 (`xhp` the high word of |x|): Cody–Waite with two constants,
+# the precise scheme near multiples of π/2 and past 9π/4
+@inline function _rem_pio2_medium(x::Float64, xhp)
+    M = Base.Math
+    if xhp <= 0x400f6a7a                                   # |x| ≲ 5π/4
+        (xhp & 0xfffff) == 0x921fb && return M.cody_waite_ext_pio2(x, xhp)
+        q = xhp <= 0x4002d97c ? 1 : 2                      # |x| ≲ 3π/4
+        return x > 0 ? M.cody_waite_2c_pio2(x, Float64(q), q) : M.cody_waite_2c_pio2(x, -Float64(q), -q)
+    elseif xhp <= 0x401c463b                               # |x| ≲ 9π/4
+        xhp == (xhp <= 0x4015fdbc ? 0x4012d97c : 0x401921fb) && return M.cody_waite_ext_pio2(x, xhp)
+        q = xhp <= 0x4015fdbc ? 3 : 4                      # |x| ≲ 7π/4
+        return x > 0 ? M.cody_waite_2c_pio2(x, Float64(q), q) : M.cody_waite_2c_pio2(x, -Float64(q), -q)
+    end
+    return M.cody_waite_ext_pio2(x, xhp)
+end
+
 """
     DeviceEvaluator(fmm, to=identity; fast=false)
 

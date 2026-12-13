@@ -75,3 +75,16 @@ end
     dev = DeviceEvaluator(f)
     @test eltype(dev.colleagues) == Int32 && eltype(dev.gplo) == Int32 && eltype(dev.gpoint_node[1]) == Int32 && eltype(dev.gperm[1]) == Int32
 end
+
+# POCL's `_ksincos` (src/device.jl): Base's `sincos` bit for bit across its reduction's branches (multiples of π/4 and
+# π/2, Cody–Waite's ranges, `sin` and `cos` from 2²⁰·π/2), signed zeros, NaN and ±Inf
+@testset "Base's sincos without Payne–Hanek" begin
+    r = MersenneTwister(45)
+    xs = vcat(randn(r, 10^5) .* 30, rand(r, 10^5) .* 17, randn(r, 10^4) .* 1e5, randn(r, 10^4) .* 1e8, (-200:200) .* (π / 4),
+              [nextfloat(π / 4), prevfloat(π / 4), 0.0, -0.0, 1e-300, 2.0^20 * π / 2 * (1 - 1e-6), 2.0^20 * π / 2,
+               2.0^20 * π / 2 * (1 + 1e-6), 1e300, NaN])
+    @test all(x -> isequal(FlexibleFMM._sincos_medium(x), sincos(x)), xs)
+    @test all(x -> isequal(FlexibleFMM._sincos_medium(-x), sincos(-x)), xs)
+    @test_throws DomainError FlexibleFMM._sincos_medium(Inf)
+    @test_throws DomainError FlexibleFMM._sincos_medium(-Inf)
+end

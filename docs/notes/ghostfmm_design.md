@@ -68,7 +68,7 @@ kernels and the translation operators to one set per level.
 | the device plan, near field, S2M and evaluation kernels (shared-memory tiles, four targets per work-item) | `src/device_passes.jl` | strip the cube and harmonic branches |
 | the black box on a device: compressed translations (sibling groups as one GEMM, the rest in strided-batched GEMMs, no atomics), M2M/L2L by tensor products as in DMK | `src/device_bbfmm.jl` | the core of GhostFMM |
 | the black box's operators and their compression (Gram by parity sectors, deflated Gram below `1e-8`, QR as the fallback), the symmetry classes, the operator cache | `src/operators/bbfmm.jl`, `symmetry.jl`, `cache.jl` | |
-| Chebyshev tools, kernels, density types | `src/chebyshev.jl`, `src/kernels.jl`, `src/sources.jl` | Yukawa 2D's `besselk` does not compile for GPUs |
+| Chebyshev tools, kernels, density types | `src/chebyshev.jl`, `src/kernels.jl`, `src/sources.jl` | the 2D Bessel functions call C: not in GPU or POCL kernels |
 | the box code: tables, quadrature, refinement, the device box code, parent-pair translations, the planner and its calibration | `src/volume/` | written for the cube method in 3D; see "The box code" below |
 | the CUDA and Metal extensions (cuBLAS without per-call uploads, memory queries) | `ext/` | |
 | benchmarks and their problems | `bench/bench.jl`, `bench/common.jl`, `bench/volume/bench.jl`, `bench/method_comparison/` | |
@@ -226,10 +226,9 @@ translates.
 
 From FlexibleFMM's measurements, in rough order of importance:
 
-1. **The CPU through KernelAbstractions** runs at 0.7–1.4 times the threaded host's
-   time on many-core Linux nodes (KernelAbstractions 0.10, whose CPU backend is POCL),
-   after the fixes below in both paths. The Mac, which Metal.jl holds on
-   KernelAbstractions 0.9 without local-memory tiles, is not yet measured. Setup:
+1. **The CPU through KernelAbstractions** (KernelAbstractions 0.10, whose CPU backend is
+   POCL) runs at 0.7–1.4 times the threaded host's time on many-core Linux nodes, after
+   the fixes below in both paths, and at 0.9–1.3 times on the Mac in 3D. Linux setup:
    FlexibleFMM's black box, Float64, 10⁶ points, all cores, memory interleaved over
    the two sockets, `OPENBLAS_THREAD_TIMEOUT=4`; the best of 24 and 96 BLAS threads on
    the Genoa node (2× EPYC 9474F, 96 cores), 16 on the Icelake node (2× Xeon Platinum
@@ -283,16 +282,98 @@ From FlexibleFMM's measurements, in rough order of importance:
      put the S2M at 53 ms and the tensor M2M and L2L at 30–45 ms on the Genoa node; best
      of three passes they are 2, 0.1 and 0.6–0.9 ms. The single passes paid first-call
      costs, and those parts were never the gap.
-   - **For GhostFMM:** small batched GEMMs over Julia threads and large ones to BLAS,
-     each batch's sums over its touched targets, the groups' budget from the CPU's
-     memory, the thread schedule measured per machine, `OPENBLAS_THREAD_TIMEOUT=4` on
-     many-core nodes, and a look at the near-field kernel's code under POCL.
-   - **Conclusion:** no separate host path. On many cores KernelAbstractions on the CPU
-     is within 0.7–1.4 times the host, and the host needed fixes of its own to get
-     there. The Mac's KernelAbstractions 0.9 numbers could still change this.
+   - **POCL wants larger leaves:** its best was at 400–800 points per leaf, against
+     200–400 on the host.
+
+   The Mac, OpenBLAS on both paths (the box code on Accelerate, as bench/volume runs
+   it), with KernelAbstractions 0.9's CPU backend (no local-memory tiles) for comparison:
+
+   | case | host | KA 0.9 | KA 0.10 (POCL) | POCL/host |
+   |---|---|---|---|---|
+   | 3D Laplace p6, uniform / clustered | 498 / 716 ms | 805 / 960 ms | 618 / 875 ms | 1.24 / 1.22 |
+   | 3D Laplace p8, uniform / clustered | 632 / 1421 ms | 1005 / 1765 ms | 704 / 1381 ms | 1.11 / 0.97 |
+   | 3D Stokes p6, uniform / clustered | 1547 / 2932 ms | 2029 / 3406 ms | 1954 / 3260 ms | 1.26 / 1.11 |
+   | 3D Stokes p8, uniform / clustered | 2506 / 6580 ms | 3168 / 8715 ms | 3253 / 6079 ms | 1.30 / 0.92 |
+   | 2D Laplace p12, uniform / clustered | 216 / 233 ms | 386 / 403 ms | 529 / 590 ms | 2.45 / 2.53 |
+   | box code, `paper` to `many`, fixed plans | 0.025–2.21 s | 0.027–2.69 s | 0.029–2.73 s | 1.03–1.39 |
+
+   - **Metal.jl no longer holds the Mac on KernelAbstractions 0.9:** Metal.jl 1.12.1
+     and later require 0.10, so Metal and POCL share one environment. Under Metal.jl
+     1.13, FlexibleFMM's device passes ran 2–27% faster than under 1.11 with 0.9, with
+     the same errors, and their plans built 1.2–4.4 times faster.
+   - **Where the gap is** (the Mac, stages timed on the same points):
+     - *The near field:* POCL's self evaluation costs 1.2–1.6 times the host's at 800
+       points per leaf, and 2.3–5.4 times at 200. A workgroup takes 128 targets of one
+       leaf, and in small leaves most of them idle. Both paths did best at 400–800
+       points per leaf here, but POCL lost more below that. The host's inner loop, run
+       in a KernelAbstractions 0.9 kernel, came to 1.02–1.13 times the host's. That
+       loop is `@simd` with reassociation, and takes four targets per source where the
+       value is real. The device kernels' plain `acc +=` does not vectorize on a CPU.
+     - *The order of the work:* KernelAbstractions 0.9 cuts a launch into equal
+       contiguous chunks, one per thread. `_eval_items` puts the heaviest leaves first,
+       so they all land on the first threads. The host-loop kernel ran 2.5–2.7 times
+       slower on clustered points with the items in that order than dealt round-robin
+       (1.1 times on uniform points).
+     - *Elementary functions:* SPIRVIntrinsics replaces `Base.log`, `exp` and `sincos`
+       (so `cis`) with OpenCL's builtins. Julia's own code, compiled by POCL, runs the
+       near field faster: 2.0–2.2 times in 2D Laplace (`log`; Stokes 1.3–1.5), 1.6–2.7
+       times in 3D Helmholtz (`sincos`, k = 10) and 1.0–1.3 times in 3D Yukawa (`exp`).
+       FlexibleFMM's kernels now take Julia's code on POCL: `_klog`, `_kexp` and
+       `_ksincos`, overlaid in POCL's method table. Its `sincos` stops short of
+       Payne–Hanek (|x| ≥ 2²⁰·π/2), whose UInt128 arithmetic POCL does not compile. The
+       host's loops called `log`, `exp` and `sincos` too (Base's `exp` is `@noinline`).
+       Inlined, the host's near field runs 1.2–1.4 times faster in 2D, 1.2–1.3 in 3D
+       Helmholtz and 1.0–1.1 in 3D Yukawa. After both changes, POCL's near field takes
+       1.2–1.3 times the host's at 800 points per leaf in 2D, 1.0–1.25 in Helmholtz and
+       0.9–1.0 in Yukawa. At 200 points per leaf it takes 1.7–4.5 times. The host's 2D
+       is fastest at 100–200 points per leaf, so the 2D row's ratio stays near 2.5.
+       The Linux 2D measurements (`logs/pocl_grid_ccblin013.log`) predate both. The
+       near field's kernel calls four other builtins: `fma` (`_sqnorm`, `_dot`),
+       `sqrt` (the radial kernels), `fabs` and the integer `abs`. `fma` and `sqrt` run at the host's speed and match it bit
+       for bit: in the 3D Laplace interaction, 1.00–1.12 times the host loop, through
+       the builtins, `Base.sqrt_llvm` or `muladd` alike. OpenCL's double `rsqrt` is
+       1/√x bit for bit, and no faster. No other builtin slows POCL
+       (`mac_pocl_builtins.jl`, `mac_sqrt.jl`).
+     - *`sqrt`'s domain check, to measure on x86:* the radial kernels (`Yukawa3D`,
+       `Helmholtz3D`) take `Base.sqrt`, which throws on a negative argument. Laplace
+       and Stokes avoid the check with `_sqrt` (`Base.sqrt_llvm`), because on x86 its
+       throw kept LLVM from vectorizing the near field's loop over the sources. On the
+       M3 Max, LLVM removes the check from the radial kernels' loops: it proves
+       `_sqnorm`'s `fma(d₃, d₃, fma(d₂, d₂, d₁²))` non-negative, and Yukawa's loop
+       vectorizes its `sqrt`. If the throw survives on x86 (`code_llvm` of
+       `_direct_range` for `Yukawa3D`), `AbstractRadialKernel` should take `_sqrt` too,
+       a one-line change. GhostFMM's kernels should avoid the check either way.
+     - *The expansions* cost 0.80–1.43 times the host's on POCL, less on clustered points,
+       where POCL gets the tensor M2M and L2L. Both paths are bound by GEMMs. The device
+       path's group GEMM reaches 350–490 GFlop/s with OpenBLAS (3D Laplace). With
+       Accelerate (`use_accelerate()`) it reaches 740–790 GFlop/s, and the GEMM runs
+       1.6–2.3 times faster; the host's down pass runs 1.8–3.0 times faster. The
+       KernelAbstractions 0.9 expansions are then 1.15–1.56 times the host's. The rest
+       is the lists' sums, an S2M that recomputes each source's Chebyshev values for
+       each row, and the dense M2M and L2L.
+   - **bench.jl favours the host:** it adds each stage's best of three, against the device
+     path's best whole matvec. The device path's stages vary by ±20% from call to call,
+     and its evaluation runs 30–60% slower right after the expansions than on its own.
+     This holds for the Linux table as well.
+   - **For GhostFMM:** on the CPU, small batched GEMMs over Julia threads and large
+     ones to BLAS, the host's inner loop for the near field, workgroups sized to the
+     leaves, work dealt round-robin where a backend chunks statically, Julia's `log`,
+     `exp` and `sincos` in place of OpenCL's builtins, each batch's list sum over just
+     the targets it touches, the groups' budget from the CPU's memory, the thread
+     schedule measured per machine, and `OPENBLAS_THREAD_TIMEOUT=4` on many-core nodes.
+     On GPUs, with groups,
+     the list sum is at most 3.5% of a matvec (A6000, Float32, 10⁶ clustered points).
+     It matters wherever the groups don't fit: Float64 at high orders (the A6000 at
+     Stokes p10), and Metal, which also reports no memory.
+   - **Conclusion:** no separate host path. KernelAbstractions on the CPU costs 0.7–1.4
+     times the host on many-core Linux nodes after fixes to both paths (1.1–1.9 on 16
+     cores before them), and 0.9–1.3 times on the Mac in 3D. Each gap measured on the
+     Mac has a cause GhostFMM's kernels can avoid. FlexibleFMM now uses Julia's
+     elementary functions; of the other remedies, only the near field's loop has been
+     tried (on KernelAbstractions 0.9).
 
    Scripts and logs are in `bench/method_comparison/` (`pocl_*`, `ka_cpu_*`,
-   `threads_*`).
+   `threads_*`; the Mac's `mac_*`).
 2. **Stresslets and pressure** fit the black box with one extra scalar Laplace
    expansion each, about +25% on the far field per expansion
    (`docs/notes/method_comparison.md`).
@@ -307,20 +388,27 @@ From FlexibleFMM's measurements, in rough order of importance:
 6. **No planner for the particle FMM:** the user chooses `p` and points per leaf.
    A tolerance-driven choice, like the box code's, is missing.
 7. **Backend gaps:**
-   - Metal has no complex GEMM, so no Helmholtz there.
-   - Yukawa 2D's `besselk` does not compile in GPU kernels.
+   - Metal has no complex GEMM, so no Helmholtz there. The failure kills the process:
+     FlexibleFMM's Metal `_batched_mul!` hands every element type to MPS, whose matrix
+     product fails an assertion on ComplexF32 (`MPSMatrixMultiplication.mm`: "Input data
+     type must be one of MPSDataTypeFloat32, …"; the 3D Helmholtz black box, bench.jl
+     `device=metal`, the Mac at fbd432e). A method for real types only would leave
+     complex matrices to the generic loop of `mul!`, or an error could be raised first.
+   - The 2D Bessel functions call C libraries: Yukawa 2D's `besselk` (openspecfun),
+     Helmholtz 2D's `besselj0`, `bessely0` and so on (libm). No GPU or POCL kernel can
+     call C, so with the CPU through KernelAbstractions alone these two kernels have no
+     CPU path until they are evaluated in Julia (Bessels.jl, for example).
    - AMD and Intel GPUs have never been run.
 
 ## Milestones
 
-0. **FlexibleFMM as the reference:** the Metal check (the Mac agent), the merge of
-   `boxcode-cuda` to `main`, and a tagged release for GhostFMM's tests. On hold
-   (2026-12-12): FlexibleFMM is not frozen, and its work goes on on branches.
+0. **Freeze FlexibleFMM:** the Metal check (the Mac agent), the merge of
+   `boxcode-cuda` to `main`, and a tagged release for GhostFMM's tests.
 1. **Measure the CPU through KernelAbstractions** against FlexibleFMM's host black
-   box (open problem 1). This decides whether GhostFMM needs a host path. Done on
-   Linux (POCL: 0.7–1.4 times the host's time on 64 and 96 cores after fixes to both
-   paths, 1.1–1.9 on 16 cores before them, so no host path); the Mac's
-   KernelAbstractions 0.9 is pending.
+   box (open problem 1). This decides whether GhostFMM needs a host path. Done: POCL
+   costs 0.7–1.4 times the host's time on 64 and 96 cores after fixes to both paths
+   (1.1–1.9 on 16 cores before them) and 0.9–1.3 times on the Mac in 3D, so no host
+   path.
 2. **The particle FMM core** on KernelAbstractions:
    - the ghost-cell tree, the black box operators and their compression, the passes
      with their transposed mode, the near field;
