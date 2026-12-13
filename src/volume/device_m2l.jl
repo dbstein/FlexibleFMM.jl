@@ -54,6 +54,13 @@ function _block_m2l_applies(m, L::Int, merge_levels::Bool)
            partial_local_length(m) == multipole_length(m)
 end
 _block_m2l_bytes(m, ::Val{D}, ::Type{TO}) where {D,TO} = length(_parent_classes(Val(D))[1]) * ((1 << D) * multipole_length(m))^2 * sizeof(TO)
+# The most bytes their operators may take on a backend: 512 MiB, and on the CPU in Float64 an eighth of the memory
+# (`_device_memory`). In Float32 the cap holds everywhere: the Stokeslet at p = 8 (607 MB) by parent pairs tripled the
+# far field's rounding on an RTX A6000 (`DeviceBoxCode`). On 16 cores of a Cascade Lake workstation, in Float64, its
+# operators (1.2 GB) took the box code's passes from 483 ms with the plan's lists to 278 ("flow", the box code bench's
+# Stokeslet at tol 1e-5), the same to 3e-14.
+_block_m2l_cap(backend, ::Type{TO}) where {TO} = backend isa CPU && real(TO) === Float64 ? max(1 << 29, _device_memory(backend) ÷ 8) : 1 << 29
+_block_m2l_fits(m, ::Val{D}, ::Type{TO}, to) where {D,TO} = _block_m2l_bytes(m, Val(D), TO) <= _block_m2l_cap(get_backend(to(zeros(TO, 1))), TO)
 
 # the classes of the colleague offsets (the slots but the box's own): their canonical offsets, and per slot its class
 function _parent_classes(::Val{D}) where {D}

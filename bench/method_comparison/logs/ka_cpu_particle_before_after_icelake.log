@@ -1,0 +1,16 @@
+== before (47db8a1) laplace
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree   195.2 | plan   639.8 | first   309.1 | matvec   249.7 ms (  4005 kpts/s) | with tree   444.9 ms | vs direct 1.4e-05
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    86.5 | plan   218.4 | first   528.3 | matvec   286.8 ms (  3487 kpts/s) | with tree   373.3 ms | vs direct 3.1e-06
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   218.4 | plan   362.9 | first   468.3 | matvec   428.3 ms (  2335 kpts/s) | with tree   646.7 ms | vs direct 2.0e-05
+== before (47db8a1) stokes
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree   167.1 | plan   529.5 | first   533.9 | matvec   535.5 ms (  1867 kpts/s) | with tree   702.7 ms | vs direct 3.2e-05
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    62.7 | plan   431.1 | first   621.0 | matvec   499.6 ms (  2002 kpts/s) | with tree   562.3 ms | vs direct 8.1e-06
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   160.7 | plan   829.9 | first  1044.8 | matvec   986.4 ms (  1014 kpts/s) | with tree  1147.2 ms | vs direct 5.1e-05
+== now laplace
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree   195.6 | plan   433.6 | first   359.2 | matvec   246.4 ms (  4059 kpts/s) | with tree   442.0 ms | vs direct 1.4e-05
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree   121.6 | plan   269.0 | first   372.1 | matvec   278.4 ms (  3592 kpts/s) | with tree   399.9 ms | vs direct 3.1e-06
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   181.2 | plan   374.8 | first   414.1 | matvec   404.7 ms (  2471 kpts/s) | with tree   586.0 ms | vs direct 2.0e-05
+== now stokes
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree   168.6 | plan   536.3 | first   551.7 | matvec   531.6 ms (  1881 kpts/s) | with tree   700.2 ms | vs direct 3.2e-05
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree   125.0 | plan   381.2 | first   559.8 | matvec   472.8 ms (  2115 kpts/s) | with tree   597.8 ms | vs direct 8.1e-06
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   163.1 | plan   828.5 | first   928.5 | matvec   941.0 ms (  1063 kpts/s) | with tree  1104.2 ms | vs direct 5.1e-05

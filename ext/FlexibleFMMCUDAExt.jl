@@ -33,8 +33,7 @@ end
 
 # The batched products as one strided-batched GEMM, in place of a GEMM per slice: 3.3
 # times faster at the near field's shapes (27 slices of 335 × 334 by 334 × 512, 18 against
-# 5.5 TFLOP/s on an RTX A6000), and one launch. cuBLAS sums each product's inner dimension
-# in blocks, so the slices are kept for the reason they are on Metal only.
+# 5.5 TFLOP/s on an RTX A6000), and one launch.
 function FlexibleFMM._batched_mul!(Y::CuArray{T,3}, A::CuArray{T,3}, X::CuArray{T,3}) where {T<:_BlasFloat}
     (isempty(Y) || size(A, 2) == 0) && return invoke(FlexibleFMM._batched_mul!, Tuple{AbstractArray{<:Any,3},AbstractArray{<:Any,3},AbstractArray{<:Any,3}}, Y, A, X)
     α, β = _units(T)
@@ -58,6 +57,13 @@ FlexibleFMM._gemm_reads_output(::CuArray) = false
 # with refined colleagues are then GEMMs of a few waves of tiles, not one. On an RTX A6000, 8% off an application of
 # 1.2·10⁷ values (2048 leaves a chunk against 512) and 3% off one of 3·10⁶ (8192 against 2048).
 FlexibleFMM._near_values(::Type{<:CuArray}) = 1 << 24
+
+# The near field's slots in one GEMM (`_near_concatenated`), not a strided-batched one with the scatter summing the
+# slots: cuBLAS sums the inner dimension in blocks, so the longer sum keeps Float32's error (it was the same or
+# smaller against the host's Float64). On an RTX A6000, the planned cases' applications: "paper 1e-3" 0.410 → 0.348
+# ms, "two 1e-5" 2.12 → 1.95, "many 1e-5" 22.1 → 21.8, "flow 1e-5" 19.1 both
+# (`bench/method_comparison/cuda_near_cat.jl`, `logs/cuda_near_cat_a6000.log`).
+FlexibleFMM._near_concatenated(::CUDABackend) = true
 
 # The particle plans' translations in GEMMs of up to 16384 pairs, four times the default: at 4096 a GEMM of the cube
 # method at p = 8 (296 × 296 by 296 × 4096) is about one tile per SM of an RTX PRO 6000 Blackwell (188 SMs) and runs

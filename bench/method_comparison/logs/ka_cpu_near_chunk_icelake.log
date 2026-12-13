@@ -1,0 +1,15 @@
+two    tol 1e-05 | near chunk   512 | application    70.28 ms | one:   118.26 ms,    0.38 MB allocated, GC   0.00 ms
+many   tol 1e-05 | near chunk   512 | application   466.09 ms | one:   460.67 ms,    3.56 MB allocated, GC   0.00 ms
+flow   tol 1e-05 | near chunk   512 | application   236.81 ms | one:   296.47 ms,    0.68 MB allocated, GC   0.00 ms
+two    tol 1e-05 | near chunk  1024 | application    58.70 ms | one:   105.81 ms,    0.35 MB allocated, GC   0.00 ms
+many   tol 1e-05 | near chunk  1024 | application   377.46 ms | one:   370.25 ms,    2.22 MB allocated, GC   0.00 ms
+flow   tol 1e-05 | near chunk  1024 | application   220.68 ms | one:   266.45 ms,    0.65 MB allocated, GC   0.00 ms
+two    tol 1e-05 | near chunk  2048 | application    62.44 ms | one:   107.97 ms,    0.35 MB allocated, GC   0.00 ms
+many   tol 1e-05 | near chunk  2048 | application   306.91 ms | one:   325.87 ms,    1.53 MB allocated, GC   0.00 ms
+flow   tol 1e-05 | near chunk  2048 | application   209.52 ms | one:   286.84 ms,    0.65 MB allocated, GC   0.00 ms
+two    tol 1e-05 | near chunk  4096 | application    56.85 ms | one:   106.11 ms,    0.35 MB allocated, GC   0.00 ms
+many   tol 1e-05 | near chunk  4096 | application   276.81 ms | one:   337.74 ms,    1.13 MB allocated, GC   0.00 ms
+flow   tol 1e-05 | near chunk  4096 | application   203.20 ms | one:   279.12 ms,    0.65 MB allocated, GC   0.00 ms
+two    tol 1e-05 | near chunk  8192 | application    62.20 ms | one:   105.99 ms,    0.35 MB allocated, GC   0.00 ms
+many   tol 1e-05 | near chunk  8192 | application   256.07 ms | one:   253.34 ms,    0.96 MB allocated, GC   0.00 ms
+flow   tol 1e-05 | near chunk  8192 | application   207.76 ms | one:   291.29 ms,    0.65 MB allocated, GC   0.00 ms

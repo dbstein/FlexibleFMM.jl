@@ -36,7 +36,9 @@
 # 2.5e-5 of the potential against the host's 1.3e-6). A batch keeps each sum to q^D
 # and adds the 3^D partial products in the scatter. `_batched_mul!` is a loop of
 # GEMMs; a backend with a batched GEMM supplies its own (Metal: the package
-# extension).
+# extension). A backend whose GEMM sums its inner dimension in blocks, as BLAS does on
+# the CPU, takes one GEMM over the stacked slots instead (`_near_concatenated`), which
+# writes and reads a column's products once rather than once per slot.
 #
 # A kernel of C components (the Stokeslet): the columns hold C·q^D values, component
 # major, the stacks end in one row of ω per component, and the permutations of the
@@ -107,7 +109,8 @@ struct DeviceBoxCode{PL,M,B,VI,MI,V,BL}
     α::V; β::V                            # per leaf: w^p and C·log(w)
     near_chunk::Int
     X::Dict{Tuple{Int,Int},B}             # per (slots, chunk length): gathered densities, nq × length × slots
-    Y::Dict{Tuple{Int,Int},B}             # per (slots, chunk length): products, (nq + ncomp) × length × slots
+    Y::Dict{Tuple{Int,Int},B}             # per (slots, chunk length): products, (nq + ncomp) × length × slots (or 1,
+                                          # `_near_concatenated`)
     Xc::Dict{Int,M}                       # per chunk length: the coarse pairs' gathered densities, nq × length
     Yc::Dict{Int,M}                       # per chunk length: their products, 2^D·(nq + ncomp) × length
     nv::Int                               # values per leaf: its nodes, for each component (the densities and potentials)
@@ -126,12 +129,12 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     tree = f.tree
     TO = eltype
     R = _device_real(TO, floattype(f.method.kernel))
-    # the translations by parent pairs where they apply and their operators take at most 512 MB (`BlockM2L`). The
-    # Stokeslet's at p = 8 in Float32 take 607 MB, so they are off: with the cap raised they ran 1.4 times as fast as
-    # the plan's own translations (an RTX A6000, a uniform tree of level 5) but tripled the far field's rounding, 9e-6
-    # to 2.8e-5 of max|u|
+    # the translations by parent pairs where they apply and their operators fit (`BlockM2L`, `_block_m2l_cap`: 512 MB
+    # but on the CPU in Float64). The Stokeslet's at p = 8 in Float32 take 607 MB, so they are off: with the cap raised
+    # they ran 1.4 times as fast as the plan's own translations (an RTX A6000, a uniform tree of level 5) but tripled
+    # the far field's rounding, 9e-6 to 2.8e-5 of max|u|
     blocks = !compress && block_m2l && _block_m2l_applies(f.method, nlevels(tree), merge_levels) &&
-             _block_m2l_bytes(f.method, Val(D), TO) <= 1 << 29
+             _block_m2l_fits(f.method, Val(D), TO, to)
     # where they do not apply, the class products, as calibrated (`plan_boxcode`'s wisdom). `compress`: the particle
     # FMM's compressed translations (sibling groups and lists by offset) for every pair instead. On the bench's plans
     # (an RTX A6000, Float32) they ran 0.72 to 1.08 times as fast as the parent pairs; the translations are 17 to 41%
@@ -212,8 +215,9 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     for ch in chunks, k in eachindex(ch)
         push!(lens, (nc, _fine_len(pair_chunk, ch, k)))
     end
+    cat = _near_concatenated(get_backend(plan.multipoles))      # the products of one slice (`_near_products!`)
     for (ns, len) in lens
-        get!(() -> mk3(nq + nk, len, ns), Y, (ns, len))
+        get!(() -> mk3(nq + nk, len, cat ? 1 : ns), Y, (ns, len))
         get!(() -> mk3(nq, len, ns), X, (ns, len))
     end
     Xc = Dict{Int,M}(); Yc = Dict{Int,M}()
@@ -244,6 +248,12 @@ _leaf_rows(bc::BoxCode) = bc.degree === nothing ? bc.ncomp * length(bc.xhat) : s
 # values, 4·10⁶ but where a backend says otherwise
 _near_chunk(::Val{D}, rows::Int, to=identity) where {D} = clamp(nextpow(2, _near_values(to) ÷ (3^D * rows)), 256, 1 << 15)
 _near_values(to) = 1 << 22
+# On the CPU (the mover `identity`) 3.4·10⁷ values (268 MB in Float64): there a chunk's GEMM reads the slots' tables
+# (`_near_concatenated`) whole, 352 MB for the Stokeslet at q = 10, degree 12, so fewer chunks read them fewer times.
+# On 16 cores of a Cascade Lake workstation "flow" went from 175 to 111 ms (512 leaves a chunk to 1024, its chunk
+# now) and "many" from 267 to 239 (512 to 1024; 4096 now, the same). Twice this (8192 and 2048 leaves) took 4 to 8%
+# off both on 64- and 96-core nodes but added 14% to "many" on the workstation (`ka_cpu_app.jl`, NEAR).
+_near_values(::typeof(identity)) = 1 << 25
 
 # The near lists of the leaves (`leaves`, by column) through the slot classes `sc`: a leaf colleague in
 # the stack, a refined one as a pair of its slot's class, and that pair reversed (the leaf's density to
@@ -393,6 +403,25 @@ function _batched_mul_threaded!(Y, A, X)
     return Y
 end
 
+# Whether the near field's slots (the colleagues' stack, a refined colleague's children) go into one product per
+# chunk: the densities of a column's slots gathered one after another (`cat` of the gathers), the tables side by
+# side, a GEMM summing over the slots, and products of one slice for the scatter. Else a product per slot
+# (`_batched_mul!`) and the scatter sums the slots. One product writes a column's products once, where the slots
+# write them once per slot, and the scatter reads them so: on the CPU the colleagues' stack (gather, products and
+# scatter) took 1.1 to 1.4 times less (16 cores of a Cascade Lake workstation, Float64, 512 leaves a chunk: "many"
+# 371 → 267 ms, "flow" 196 → 175), and 1.5 to 1.8 with the CPU's longer chunks (`_near_values`: 239 and 111); CUDA
+# takes it too (its extension). Metal's GEMM sums its inner dimension a term at a time, 3^D·nq terms in a row at one
+# product, so there the slots stay (`_batched_mul!`).
+_near_concatenated(backend) = false
+_near_concatenated(::CPU) = true
+# the products of a chunk of the near field: per slot (Y of the slots' size), or of the slots concatenated (Y of one)
+function _near_products!(Y, A, X, cat::Bool)
+    cat || return _batched_mul!(Y, A, X)
+    r, len = size(Y, 1), size(Y, 2)
+    _gemm!(reshape(Y, r, len), reshape(A, r, :), reshape(X, :, len))
+    return Y
+end
+
 # The near field's kernels run a workgroup per column, its work-items striding down the
 # column's rows, so that no work-item divides: the GPUs have no integer division, and a
 # 64-bit one is a long sequence (the tuple index of a 3-D range, which divides to split
@@ -402,16 +431,18 @@ end
 
 # X[j, c, k] = F[j, src[k, a+c−1]]: the densities of the sources of entry a+c−1, by
 # slot k; zero for a missing source and for the padding columns c > n. A workgroup per
-# column (c, k) of X.
-@kernel function _stack_gather!(X, @Const(F), @Const(src), a::Int32, n::Int32)
-    g = @index(Group, Linear) % Int32 - Int32(1)          # c − 1 + (k − 1)·len
+# column (c, k) of X. `cat` (`_near_concatenated`): the slots of a column one after
+# another instead, X[j + (k − 1)·nq + (c − 1)·nq·slots], the rows of one product, the
+# workgroups in that order (consecutive ones write consecutive blocks).
+@kernel function _stack_gather!(X, @Const(F), @Const(src), a::Int32, n::Int32, cat::Bool)
+    g = @index(Group, Linear) % Int32 - Int32(1)          # c − 1 + (k − 1)·len; cat: k − 1 + (c − 1)·slots
     l = @index(Local, Linear)
     gs = @groupsize()[1]
     @inbounds begin
         nq = size(X, 1)
-        len = size(X, 2) % Int32
-        c = g % len + Int32(1)
-        k = g ÷ len + Int32(1)
+        len = (cat ? size(src, 1) : size(X, 2)) % Int32
+        c = cat ? g ÷ len + Int32(1) : g % len + Int32(1)
+        k = cat ? g % len + Int32(1) : g ÷ len + Int32(1)
         s = c <= n ? Int(src[k, a+c-Int32(1)]) : 0
         o = Int(g) * nq
         j = l
@@ -424,16 +455,16 @@ end
 # X[i, c, j] = sgn[i, perm[p]]·F[nodes[i, perm[p]], src[j, p]] for the pair p = a+c−1: the
 # densities of the refined colleague's children, in the order and through the signed
 # permutation of the pair; zero for the padding columns c > n. A workgroup per column
-# (c, j) of X.
-@kernel function _pair_gather!(X, @Const(F), @Const(src), @Const(perm), @Const(nodes), @Const(sgn), a::Int32, n::Int32)
-    g = @index(Group, Linear) % Int32 - Int32(1)          # c − 1 + (j − 1)·len
+# (c, j) of X. `cat`: the children of a column one after another, as `_stack_gather!`.
+@kernel function _pair_gather!(X, @Const(F), @Const(src), @Const(perm), @Const(nodes), @Const(sgn), a::Int32, n::Int32, cat::Bool)
+    g = @index(Group, Linear) % Int32 - Int32(1)          # c − 1 + (j − 1)·len; cat: j − 1 + (c − 1)·children
     l = @index(Local, Linear)
     gs = @groupsize()[1]
     @inbounds begin
         nq = size(X, 1)
-        len = size(X, 2) % Int32
-        c = g % len + Int32(1)
-        j = g ÷ len + Int32(1)
+        len = (cat ? size(src, 1) : size(X, 2)) % Int32
+        c = cat ? g ÷ len + Int32(1) : g % len + Int32(1)
+        j = cat ? g % len + Int32(1) : g ÷ len + Int32(1)
         o = Int(g) * nq
         i = l
         if c <= n
@@ -632,7 +663,7 @@ end
 function _device_volume_far!(u, dbc::DeviceBoxCode, backend)
     plan = dbc.plan
     nq = dbc.nq
-    fill!(u, zero(eltype(u)))                # the leaves of levels 1 and 2 have no far field
+    _zero!(u)                                # the leaves of levels 1 and 2 have no far field
     for l in 3:plan.nlevels
         cols = dbc.level_columns[l]
         isempty(cols) && continue
@@ -648,12 +679,13 @@ function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
     gv = min(nq, 256)                            # the work-items of a workgroup: along a column of X
     gu = min(Int(nn), 256)                       # along a component's rows of u
     nrb = _split_rows(backend) ? cld(Int(nn), gu) : 1     # workgroups along them (`_split_rows`)
+    cat = _near_concatenated(backend)
     for a in 1:ch:dbc.nleaves
         n = min(ch, dbc.nleaves - a + 1)
         len = _near_len(ch, dbc.nleaves - a + 1)
         X, Y = dbc.X[(ncol, len)], dbc.Y[(ncol, len)]
-        _stack_gather!(backend, gv)(X, dbc.F, dbc.same_src, Int32(a), Int32(n); ndrange=gv * size(X, 2) * size(X, 3))
-        _batched_mul!(Y, dbc.same, X)
+        _stack_gather!(backend, gv)(X, dbc.F, dbc.same_src, Int32(a), Int32(n), cat; ndrange=gv * size(X, 2) * size(X, 3))
+        _near_products!(Y, dbc.same, X, cat)
         _near_scatter_range!(backend, gu)(u, Y, dbc.α, dbc.β, Int32(a), nn, dbc.co, Int32(nrb); ndrange=gu * nrb * n)
     end
     pch = max(ch, ncol)
@@ -662,9 +694,9 @@ function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
         for (k, (ta, ntg, pa, np)) in enumerate(chunks)
             len = _fine_len(pch, chunks, k)
             X, Y = dbc.X[(size(src, 1), len)], dbc.Y[(size(src, 1), len)]
-            _pair_gather!(backend, gv)(X, dbc.F, src, perm, dbc.nodes, dbc.sgn, Int32(pa), Int32(np);
+            _pair_gather!(backend, gv)(X, dbc.F, src, perm, dbc.nodes, dbc.sgn, Int32(pa), Int32(np), cat;
                                        ndrange=gv * size(X, 2) * size(X, 3))
-            _batched_mul!(Y, dbc.fine[cl], X)
+            _near_products!(Y, dbc.fine[cl], X, cat)
             _pair_scatter!(backend, gu)(u, Y, dbc.fine_tgt[cl], dbc.fine_first[cl], perm, dbc.invnodes, dbc.invsgn, dbc.α,
                                         dbc.β, Int32(ta), Int32(pa), nn, dbc.co, Int32(nrb); ndrange=gu * nrb * ntg)
         end

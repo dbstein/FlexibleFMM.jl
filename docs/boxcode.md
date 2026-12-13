@@ -724,7 +724,7 @@ stage of it is a gather, a GEMM and a scatter:
 | densities | the leaves' into their nodes' columns |
 | upward | per level, multipoles = S2M · densities of the childless nodes, then the device plan's own M2M, translations and L2L |
 | far | per level, L2T · the leaves' partial locals |
-| near, same level | the leaves of all levels through the tables `[T̂ₖ; ω]`, `(q^D + 1) × q^D`, one per colleague slot `k`, in chunks of leaves: the colleagues' densities gathered, a slot to a slice (zero where a colleague is missing or refined), one batched GEMM of the `3^D` products, and their sum added to the leaf's column times its `w²`, the last row times `C·log w` |
+| near, same level | the leaves of all levels through the tables `[T̂ₖ; ω]`, `(q^D + 1) × q^D`, one per colleague slot `k`, in chunks of leaves: the colleagues' densities gathered, a slot to a slice (zero where a colleague is missing or refined), one batched GEMM of the `3^D` products (one GEMM over the slots stacked on the CPU and CUDA, below), and their sum added to the leaf's column times its `w²`, the last row times `C·log w` |
 | near, refined colleagues | per class of colleague slots (an edge and a corner in 2D; a face, an edge and a corner in 3D), the pairs (leaf, refined colleague) through `[T̂ₖⱼ; ω/2^D]` of the class's slot `k`, one per child `j`: the children's densities gathered through the pair's permutation, one batched GEMM, and a kernel over the targets' entries that sums the children's products and the target's pairs through the inverse permutations |
 | near, coarse sources | per class of colleague slots, the same pairs reversed and grouped by refined colleague: the leaf's density gathered through the pair's permutation, one GEMM with the stacked tables `[T̂ⱼ; 2^D·ω]` of the `2^D` children, `2^D·(q^D + 1) × q^D`, and a kernel over the children's entries that sums their parent's pairs through the inverse permutations |
 
@@ -740,7 +740,7 @@ values (1.6·10⁷ on CUDA, On CUDA below). In 3D the tables are `27·q⁶`, `3�
 the classes at build time (79 MB together at order 8 in Float32, 0.9 GB at order
 12).
 
-The products are batched, one per slot or child, rather than one GEMM over the
+On Metal the products are batched, one per slot or child, rather than one GEMM over the
 slots stacked side by side (`[T̂₁ … T̂₉; ω … ω]`, the first version): Metal's GEMM
 sums its inner dimension in Float32 one term after the other, and the stack's is
 `3^D·q^D`, 46,656 at order 12 in 3D. On positive data its error grows with that
@@ -749,9 +749,18 @@ at `6e-7` and the same product as 27 sums of a slot each is at `6e-7`; on signed
 random data it hides (`3e-7` at every size), which is how a first look missed it
 (`bench/gpu/metal_gemm_sums.jl`). The batch is one MPS call
 (`ext/FlexibleFMMMetalExt.jl`) and as fast as the stacked GEMM at these shapes; the
-sum of the slices is in the scatter. On CUDA it is one strided-batched cuBLAS call
-(`ext/FlexibleFMMCUDAExt.jl`), whose sums are blocked; other backends take a GEMM
-per slice.
+sum of the slices is in the scatter. The CPU and CUDA, whose GEMMs sum in blocks,
+take the stacked GEMM (`_near_concatenated`): a column's slots are gathered one after
+another, the tables sit side by side, and one GEMM writes a column's products once,
+where the batch writes them once per slot and the scatter reads them that often. On
+16 cores of a Cascade Lake workstation in Float64 the same-level stage (gather,
+products, scatter) of "many 1e-5" went from 371 to 267 ms and of "flow 1e-5" from 196
+to 175, and chunks of 2^25 gathered values on the CPU (`_near_values`; 1024 leaves for
+"flow", 4096 for "many", against 512) took them to 239 and 111. On an RTX A6000
+in Float32 an application of "paper 1e-3" took 0.348 ms against 0.410, "two 1e-5"
+1.95 against 2.12, "many 1e-5" 21.8 against 22.1 and "flow 1e-5" the same, with
+errors the same or smaller (`bench/method_comparison/cuda_near_cat.jl`). Other
+backends take a GEMM per slice.
 
 For this `device_passes.jl` changed in three places. The leaf steps of the passes,
 where the data enter and leave, are arguments of `_device_passes!`: the point code's
@@ -914,7 +923,11 @@ of the 60 Gaussians at `tol = 1e-5` (`p = 6`, 1.2·10⁷ values; table below) we
 from 17.0 to 6.6 ms on the A6000, and those of the two Gaussians at `1e-5` (`p = 8`)
 from 2.2 to 1.1 ms. On the CPU backend an application of 3·10⁵ values went from
 0.110 to 0.072 s. The operators are `3·(8n)²` numbers, 18 MB at `p = 6` in Float32;
-above 512 MB the box code keeps the plan's classes. They need a tree without ghosts
+above 512 MB (on the CPU in Float64, an eighth of the memory: `_block_m2l_cap`) the
+box code keeps the plan's classes. On 16 cores of the workstation the higher cap took
+the passes of "flow 1e-5" (Stokes, `p = 8`, 1.2 GB of operators) from 483 to 278 ms,
+the potentials the same to 3e-14. In Float32 the cap stays: there the Stokeslet's
+operators at `p = 8` tripled the far field's rounding on CUDA. They need a tree without ghosts
 whose nodes all have sources, as a box code's: a ghost takes no translations, and a
 sourceless node gives none. They also need partial locals as long as multipoles.
 In Float64 on the CPU backend the potentials are the host's to `1e-13`. In Float32
@@ -981,6 +994,81 @@ the 21 ms of the 60 Gaussians at `1e-5` on the A6000, the near field takes 14, t
 passes 7.7 (6.6 of it the translations), and the coefficient GEMMs 1.0. Wisdom
 calibrated before these changes, including the shipped Metal wisdom, prices the
 passes and the near field as they were: `calibrate_boxcode` again.
+
+### On the CPU backend
+
+KernelAbstractions' CPU backend (POCL under KernelAbstractions 0.10) runs the same
+stages. Once the host box code's products moved to Julia threads ("On many-core x86
+nodes"), the device box code there took 1.5 to 5 times the host's time on the rule's
+plans. Five changes (`src/volume/device_boxcode.jl`, `src/device_passes.jl`,
+`src/volume/device_m2l.jl`) brought that to 1.0 to 2.3:
+
+- **The near field's slots in one GEMM** (`_near_concatenated`, above), in chunks of
+  2^25 gathered values.
+- **Products split over Julia threads.** A product of `Matrix`es above 4·10⁶ flops a
+  thread runs as single-threaded GEMMs on Julia threads, one block of C each
+  (`_gemm!`, `_split_gemm!`; not under Accelerate, as the host's): blocks of columns,
+  at least 8 each, and of rows too where the operator exceeds 64 MB or the columns
+  are too few for the threads. At the box
+  code's shapes 96 such GEMMs on the Genoa node ran 2 to 3.5 times the rate of one
+  OpenBLAS call on 24 threads, and 64 on the Icelake node 1.5 to 2.5 times one on 16
+  (`bench/method_comparison/ka_cpu_gemm_split.jl`). On the Genoa node the planned
+  applications below took 6.8, 33, 219 and 181 ms against 9.3, 57, 400 and 341 with
+  BLAS's threads (`FLEXIBLEFMM_PRODUCTS=blas`).
+- **Parent-pair operators** up to an eighth of the memory in Float64 (above).
+- **Buffers of 2^19 entries or more zeroed over the threads** (`_zero!`): one thread
+  fills 9 GB/s on the Icelake node and 28 on the Genoa node, all of them 107 and 402.
+- **The gathers' work-items in the order of the stacked columns**, so that
+  consecutive ones write consecutive entries.
+
+The rule's plans (`bench/method_comparison/ka_boxcode.sh`, all cores, POCL with 24,
+16 and 16 BLAS threads; logs `ka_boxcode_*.log` before, `ka_boxcode_now_*.log`
+after), the device box code's time over the host's:
+
+| case | Genoa, 96 cores | Icelake, 64 cores | workstation, 16 cores |
+|---|---|---|---|
+| paper 1e-4 | 1.5 → 1.15 | 2.2 → 2.3 | 3.7 → 2.2 |
+| paper 1e-6 | 2.5 → 1.9 | 2.1 → 2.2 | 2.9 → 1.5 |
+| two 1e-4 | 2.1 → 1.3 | 2.1 → 1.7 | 3.3 → 1.6 |
+| two 1e-6 | 3.3 → 2.2 | 2.3 → 1.8 | 2.5 → 0.97 |
+| many 1e-4 | 3.8 → 1.6 | 2.3 → 1.4 | 2.6 → 1.5 |
+| many 1e-6 | 5.0 → 2.1 | 2.8 → 1.5 | 2.2 → 1.14 |
+
+The planned cases of `bench/volume/bench.jl` (`boxcode_stages.jl` and
+`ka_boxcode_stages.jl`), host / device box code, one application:
+
+| case | Genoa | Icelake | workstation |
+|---|---|---|---|
+| paper 1e-3 | 4.9 / 6.9 ms | 6.1 / 16.6 ms | 6.1 / 13.5 ms |
+| two 1e-5 | 25 / 38 ms | 27 / 55 ms | 43 / 62 ms |
+| many 1e-5 | 137 / 216 ms (602 before) | 192 / 269 ms (500) | 507 / 686 ms (1105) |
+| flow 1e-5 | 131 / 216 ms (460) | 168 / 207 ms (382) | 434 / 515 ms (964) |
+
+The potentials are unchanged (the tests, Float64, to `1e-13` of the host's). The
+particle FMM on the CPU backend, which shares `_gemm!` and the parent-pair cap, took
+0.83 to 1.05 of its time on the Genoa node and 0.94 to 0.99 on the Icelake node
+(3D, black box `p = 6`, 10⁶ points, Laplace and Stokes, three distributions).
+
+What is left, on "many 1e-5" on the Genoa node (226 ms; `ka_boxcode_parts.jl`):
+
+- **The translations:** 59 ms of products, 116 GFlop of dense parent pairs, where the
+  host's whole downward pass with FFTs takes 58 ms.
+- **The products in an application run at half to two thirds of their rate alone:**
+  the translations at 2.0 TFlop/s against 3.3 to 4.5 on their own arrays, the coarse
+  pairs at 1.4 against 3.0 to 3.6 (`ka_cpu_gemm_context.jl`). Caches left cold by the
+  gathers and scatters cost 10 to 40% (`ka_cpu_gemm_cold.jl`, where no split into row
+  and column blocks was better on both nodes), and the threads' placement some:
+  pinning Julia's threads (`JULIA_EXCLUSIVE=1`) took 10% off both paths on the Genoa
+  node but added 10 to 25% to the device box code on the Icelake node, and POCL's
+  (`POCL_AFFINITY=1`) changed little.
+- **A launch with work costs** about 0.1 ms on the Genoa node and 0.2 to 0.4 on the
+  Icelake node, where a small application's 45 or so launches are most of "paper".
+- **The near field's gathers and scatters:** 24 ms, against 58 for the host's whole
+  near field.
+
+Tried and left: the compressed translations (`compress=true`), whose passes took
+1.2 to 2.7 times as long here; translation chunks of 4 and 16 times the pairs (the
+same or slower on both nodes); near chunks twice as long (above).
 
 ## Decided against
 

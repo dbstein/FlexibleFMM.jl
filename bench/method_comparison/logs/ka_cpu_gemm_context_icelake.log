@@ -1,0 +1,25 @@
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+many   tol 1e-05
+    coarse 1  2680 ×   334 ×  4096 (A    6.8 MB)  1×64 | alone   2151 | after its launch   2303 | after a pause   2083 | fresh arrays   2178 GF/s
+    coarse 1  2680 ×   334 ×  2560 (A    6.8 MB)  1×64 | alone   2038 | after its launch   2058 | after a pause   1545 | fresh arrays   1974 GF/s
+    coarse 2  2680 ×   334 ×  4096 (A    6.8 MB)  1×64 | alone   2166 | after its launch   2234 | after a pause   2053 | fresh arrays   2177 GF/s
+    coarse 2  2680 ×   334 ×  3840 (A    6.8 MB)  1×64 | alone   2269 | after its launch   1769 | after a pause   2172 | fresh arrays   2161 GF/s
+    coarse 3  2680 ×   334 ×  2560 (A    6.8 MB)  1×64 | alone   1990 | after its launch   2113 | after a pause   1886 | fresh arrays   1878 GF/s
+    M2L 1     1216 ×  1216 ×  4096 (A   11.3 MB)  1×64 | alone   2591 | after its launch   2478 | after a pause   2550 | fresh arrays   2361 GF/s
+    M2L 1     1216 ×  1216 ×  4096 (A   11.3 MB)  1×64 | alone   2527 | after its launch   2544 | after a pause   2283 | fresh arrays   2428 GF/s
+    M2L 1     1216 ×  1216 ×  2304 (A   11.3 MB)  1×64 | alone   2194 | after its launch   2419 | after a pause   1943 | fresh arrays   2210 GF/s
+    M2L 2     1216 ×  1216 ×  4096 (A   11.3 MB)  1×64 | alone   2585 | after its launch   2300 | after a pause   2595 | fresh arrays   2341 GF/s
+    M2L 2     1216 ×  1216 ×  4096 (A   11.3 MB)  1×64 | alone   2641 | after its launch   2535 | after a pause   2369 | fresh arrays   2463 GF/s
+    M2L 2     1216 ×  1216 ×  4096 (A   11.3 MB)  1×64 | alone   2424 | after its launch   2436 | after a pause   2238 | fresh arrays   2511 GF/s
+    M2L 2     1216 ×  1216 ×  4096 (A   11.3 MB)  1×64 | alone   2614 | after its launch   2553 | after a pause   2568 | fresh arrays   2565 GF/s
+    M2L 2     1216 ×  1216 ×  1536 (A   11.3 MB)  1×64 | alone   1955 | after its launch   2021 | after a pause   1452 | fresh arrays   1853 GF/s
+    M2L 3     1216 ×  1216 ×  4096 (A   11.3 MB)  1×64 | alone   2551 | after its launch   2528 | after a pause   2363 | fresh arrays   1739 GF/s
+    M2L 3     1216 ×  1216 ×  4096 (A   11.3 MB)  1×64 | alone   2669 | after its launch   2662 | after a pause   2499 | fresh arrays   2537 GF/s
+    M2L 3     1216 ×  1216 ×  2560 (A   11.3 MB)  1×64 | alone   2154 | after its launch   2247 | after a pause   2240 | fresh arrays   2121 GF/s
+flow   tol 1e-05
+    coarse 1 10224 ×  1275 ×   288 (A   99.5 MB)  8×8  | alone   1627 | after its launch   1725 | after a pause   1696 | fresh arrays   1801 GF/s
+    coarse 2 10224 ×  1275 ×   352 (A   99.5 MB)  8×8  | alone   1903 | after its launch   1342 | after a pause   1945 | fresh arrays   1895 GF/s
+    coarse 3 10224 ×  1275 ×   112 (A   99.5 MB)  8×8  | alone    953 | after its launch    717 | after a pause    598 | fresh arrays    863 GF/s
+    M2L 1     7112 ×  7112 ×   384 (A  385.9 MB)  8×8  | alone   2344 | after its launch   2337 | after a pause   2215 | fresh arrays   2292 GF/s
+    M2L 2     7112 ×  7112 ×   768 (A  385.9 MB)  8×8  | alone   2889 | after its launch   2919 | after a pause   2903 | fresh arrays   2874 GF/s
+    M2L 3     7112 ×  7112 ×   576 (A  385.9 MB)  8×8  | alone   2750 | after its launch   2768 | after a pause   2636 | fresh arrays   2639 GF/s

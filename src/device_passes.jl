@@ -364,7 +364,7 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     VI = typeof(to(Int32[]))
     m2l_d = to(R.(m2l_scale))
     blocks = class_lists && block_m2l && merged && !bbc && _block_m2l_applies(m, L, merge_levels) &&
-             _block_m2l_bytes(m, Val(D), TO) <= 1 << 29
+             _block_m2l_fits(m, Val(D), TO, to)
     t_lists = @elapsed begin
         far_index_d = to(Int32.(far_index_table(Val(D))))
         class_d = to(Int32.(sc.class))
@@ -802,6 +802,61 @@ end
 _gemm!(C, A, B) = mul!(C, A, B)
 # C += A·B (β = 1)
 _gemm_add!(C, A, B) = mul!(C, A, B, true, true)
+# On the CPU backend a large product goes over Julia threads, BLAS on one thread, each task one BLAS call on a block
+# of C (`_split_gemm!`), as the host box code's products do (`_host_by_threads`, the same switch): BLAS's threads
+# serve one call poorly on many cores. At the box code's shapes (24 MB to 405 MB operators, 128 to 8000 columns)
+# the split ran at 1.5 to 3.5 times the rate of BLAS's threads, 2.0 to 4.0 TFlop/s against 0.7 to 1.3 on 96
+# threads of a Genoa node (BLAS on 24), 1.2 to 3.0 against 0.7 to 1.3 on 64 of an Icelake one (BLAS on 16), but
+# for the few columns of the smallest (257 × 6912 by 6912 × 128: 0.97 against 0.29 there, 0.47 against 0.36 here;
+# bench/method_comparison/ka_cpu_gemm_split.jl). Not inside another threaded loop, below `_SPLIT_FLOPS[]` per
+# thread, nor with Accelerate (the matrix units, which threads would share).
+_gemm!(C::Matrix{T}, A::Matrix{T}, B::Matrix{T}) where {T<:LinearAlgebra.BlasFloat} =
+    _split_gemm_ok(C, A) ? _split_gemm!(C, A, B, false) : mul!(C, A, B)
+_gemm_add!(C::Matrix{T}, A::Matrix{T}, B::Matrix{T}) where {T<:LinearAlgebra.BlasFloat} =
+    _split_gemm_ok(C, A) ? _split_gemm!(C, A, B, true) : mul!(C, A, B, true, true)
+const _SPLIT_FLOPS = Ref(1 << 22)
+# An application's buffer zeroed: `fill!`, a launch on a device; on the CPU one thread fills at 9 to 28 GB/s (64
+# cores of an Icelake node, 96 of a Genoa one) against 107 to 402 over the Julia threads, so a large array goes over
+# them (`bench/method_comparison/ka_cpu_gather.jl`)
+_zero!(A) = fill!(A, zero(eltype(A)))
+function _zero!(A::Array{T}) where {T}
+    n = length(A)
+    nt = Threads.nthreads()
+    (n < 1 << 19 || nt == 1 || ccall(:jl_in_threaded_region, Cint, ()) != 0) && return fill!(A, zero(T))
+    b = cld(n, nt)
+    v = vec(A)
+    @_threads for t in 1:nt
+        fill!(view(v, (t-1)*b+1:min(t * b, n)), zero(T))
+    end
+    return A
+end
+function _split_gemm_ok(C, A)
+    nt = Threads.nthreads()
+    return nt > 1 && 2.0 * size(C, 1) * size(A, 2) * size(C, 2) >= nt * _SPLIT_FLOPS[] &&
+           ccall(:jl_in_threaded_region, Cint, ()) == 0 && _host_by_threads(:auto)
+end
+# The blocks: rb row blocks × cb column blocks, at most a task a thread. By columns, at least 8 a task; by rows too
+# where A exceeds 64 MB (about √threads blocks of at least 256 rows: its blocks then fit the caches better: flow's
+# 10224 × 1275 and 7112 × 7112 operators at 3.4 to 4.0 TFlop/s on Genoa against 2.3 to 2.4 by columns alone), and
+# where the columns are too few for the threads.
+function _split_gemm_blocks(m::Int, k::Int, n::Int, bytesA::Int, nt::Int)
+    rb = bytesA > 64 << 20 ? clamp(m ÷ 256, 1, isqrt(nt)) : 1
+    cb = clamp(n ÷ 8, 1, nt ÷ rb)
+    rb = clamp(nt ÷ cb, rb, max(1, m ÷ 32))
+    return rb, cb
+end
+function _split_gemm!(C, A, B, add::Bool)
+    m, n = size(C)
+    rb, cb = _split_gemm_blocks(m, size(A, 2), n, sizeof(A), Threads.nthreads())
+    mb, nb = cld(m, rb), cld(n, cb)
+    @_threads for t in 1:rb*cb
+        i, j = (t - 1) % rb, (t - 1) ÷ rb               # consecutive tasks share a block of columns
+        r = i*mb+1:min((i + 1) * mb, m)
+        c = j*nb+1:min((j + 1) * nb, n)
+        isempty(r) || isempty(c) || mul!(view(C, r, c), view(A, r, :), view(B, :, c), true, add)
+    end
+    return C
+end
 # Whether the device's GEMM reads its output at β = 0, so that the buffers it writes
 # are zeroed before an application (below). Metal's does; BLAS and cuBLAS do not, and
 # the CUDA extension says so. Unknown backends are taken to. On the CPU backend the
@@ -866,7 +921,7 @@ end
 # from inputs in the tree's order; `empty`: the translations to the targets without
 # points too (the empty leaves' locals are needed only away from the points)
 function _device_build_expansions!(plan::DevicePlan, ds, empty::Bool)
-    fill!(plan.locals, zero(eltype(plan.locals)))
+    _zero!(plan.locals)
     return _device_passes!(plan, (l, backend) -> _device_s2m!(plan, ds, l, backend),
                            (l, backend) -> _device_leaf_locals!(plan, l, backend); empty=empty)
 end
@@ -934,7 +989,7 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
     L = plan.nlevels
     Nm, pml, pll = plan.nm, plan.pml, plan.pll
     Mp = plan.multipoles
-    fill!(Mp, zero(eltype(Mp)))
+    _zero!(Mp)
     _zero_gemm_outputs!(plan)
     # upward
     for l in L:-1:3
@@ -949,7 +1004,7 @@ function _device_passes!(plan::DevicePlan{D}, leaf_multipoles!::LM, leaf_locals!
     sync && synchronize(backend)
     # downward
     Pl = plan.plocals
-    fill!(Pl, zero(eltype(Pl)))
+    _zero!(Pl)
     length(plan.mlog) > 1 && _multipole_log!(backend, 256)(plan.mlog, Mp, plan.dev.level, plan.level_log; ndrange=length(plan.mlog))
     # The translations read the multipoles only, so those of all levels can go first
     # (one list, where the levels share their operators); L2L then adds each level's

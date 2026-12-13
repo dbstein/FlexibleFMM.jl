@@ -1,0 +1,5 @@
+NVIDIA RTX A6000
+paper  tol 1e-03 | slots   0.410 ms (7.2e-07) | concatenated   0.348 ms (7.2e-07) |
+two    tol 1e-05 | slots   2.122 ms (1.8e-06) | concatenated   1.945 ms (1.6e-06) |
+many   tol 1e-05 | slots  22.147 ms (1.8e-06) | concatenated  21.843 ms (1.8e-06) |
+flow   tol 1e-05 | slots  19.112 ms (2.3e-05) | concatenated  19.111 ms (2.2e-05) |

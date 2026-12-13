@@ -1,0 +1,12 @@
+two    tol 1e-05 | near chunk  1024 | application    60.35 ms 
+many   tol 1e-05 | near chunk  1024 | application   644.26 ms 
+flow   tol 1e-05 | near chunk  1024 | application   633.23 ms 
+two    tol 1e-05 | near chunk  2048 | application    60.31 ms 
+many   tol 1e-05 | near chunk  2048 | application   614.72 ms 
+flow   tol 1e-05 | near chunk  2048 | application   614.80 ms 
+two    tol 1e-05 | near chunk  4096 | application    86.49 ms 
+many   tol 1e-05 | near chunk  4096 | application   657.25 ms 
+flow   tol 1e-05 | near chunk  4096 | application   557.25 ms 
+two    tol 1e-05 | near chunk  8192 | application    62.83 ms 
+many   tol 1e-05 | near chunk  8192 | application   752.28 ms 
+flow   tol 1e-05 | near chunk  8192 | application   620.99 ms 

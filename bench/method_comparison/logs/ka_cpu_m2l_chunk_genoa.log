@@ -1,0 +1,15 @@
+CHUNK=
+paper  tol 1e-03 | application     6.95 ms | one:    46.09 ms,    0.05 MB allocated, GC   0.00 ms
+two    tol 1e-05 | application    34.83 ms | one:    36.81 ms,    0.51 MB allocated, GC   0.00 ms
+many   tol 1e-05 | application   198.85 ms | one:   213.71 ms,    1.44 MB allocated, GC   0.00 ms
+flow   tol 1e-05 | application   204.16 ms | one:   269.54 ms,    0.97 MB allocated, GC   0.00 ms
+CHUNK=131072
+paper  tol 1e-03 | application     8.64 ms | one:    52.13 ms,    0.05 MB allocated, GC   0.00 ms
+two    tol 1e-05 | application    36.97 ms | one:    40.51 ms,    0.51 MB allocated, GC   0.00 ms
+many   tol 1e-05 | application   221.96 ms | one:   234.92 ms,    1.14 MB allocated, GC   0.00 ms
+flow   tol 1e-05 | application   216.03 ms | one:   255.85 ms,    0.97 MB allocated, GC   0.00 ms
+CHUNK=524288
+paper  tol 1e-03 | application     6.78 ms | one:    59.04 ms,    0.05 MB allocated, GC   0.00 ms
+two    tol 1e-05 | application    32.37 ms | one:    36.43 ms,    0.51 MB allocated, GC   0.00 ms
+many   tol 1e-05 | application   213.59 ms | one:   206.82 ms,    1.10 MB allocated, GC   0.00 ms
+flow   tol 1e-05 | application   217.76 ms | one:   224.58 ms,    0.97 MB allocated, GC   0.00 ms

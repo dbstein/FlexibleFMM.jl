@@ -1,0 +1,31 @@
+host worker7046, cores 96, numactl --interleave=all
+== A: host
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 96 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 96 cores
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.74 first  0.3280 run   0.0193 s |   12.64 M/s  0.132 /core | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   1.17 first  0.0513 run   0.0275 s |   16.85 M/s  0.176 /core | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.59 first  0.0451 run   0.0298 s |   16.36 M/s  0.170 /core | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   1.18 first  0.1369 run   0.0625 s |   22.93 M/s  0.239 /core | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   1.23 first  0.3770 run   0.1315 s |   35.68 M/s  0.372 /core | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   3.05 first  0.8573 run   0.4003 s |   40.54 M/s  0.422 /core | off  0.82 tol·scale
+== A: KernelAbstractions, BLAS threads 24
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 24 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 96 cores
+paper     tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  6 leaves     1128 N     243648 | plan   0.00 build   0.81 first  0.4520 run   0.0221 s |   11.01 M/s | off  0.53 tol·scale
+paper     tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  5 leaves      904 N     462848 | plan   0.00 build   1.27 first  1.8495 run   0.0518 s |    8.93 M/s | off  0.26 tol·scale
+two       tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  7 leaves     2255 N     487080 | plan   0.00 build   0.60 first  0.0596 run   0.0390 s |   12.48 M/s | off  0.84 tol·scale
+two       tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  7 leaves     2801 N    1434112 | plan   0.00 build   2.11 first  0.1867 run   0.1356 s |   10.58 M/s | off  0.45 tol·scale
+many      tol 1e-04 rule      | q  6 n  - p6    rt 1.0e-03 | L  9 leaves    21715 N    4690440 | plan   0.00 build   1.55 first  0.2365 run   0.2046 s |   22.92 M/s | off  0.90 tol·scale
+many      tol 1e-06 rule      | q  8 n  - p8    rt 1.0e-05 | L  9 leaves    31697 N   16228864 | plan   0.00 build   4.21 first  0.9137 run   0.8444 s |   19.22 M/s | off  0.82 tol·scale
+== B: host stages
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 96 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | q  8 n 10 p 6 | leaves    120 nq  256 piece   696 pairs    4064 classes  22 | all     4.87 ms = dens   0.18 up   0.26 down    2.65 far   0.43 near     0.83 values   0.16 (sum     4.50) | near gemm     2.81 ms  189.3 GF/s
+two    tol 1e-05 | q 10 n 12 p 6 | leaves   1016 nq  425 piece  3400 pairs   33980 classes  22 | all    25.12 ms = dens   0.82 up   2.62 down   11.40 far   0.63 near     7.30 values   0.69 (sum    23.47) | near gemm    17.85 ms  687.8 GF/s
+many   tol 1e-05 | q  9 n 11 p 6 | leaves  15800 nq  334 piece  3139 pairs  592992 classes  22 | all   136.54 ms = dens   2.20 up  10.76 down   58.27 far   2.45 near    58.13 values   2.69 (sum   134.51) | near gemm   223.47 ms  592.0 GF/s
+flow   tol 1e-05 | q 10 n 12 p 8 | leaves    890 nq 1275 piece  1644 pairs   28546 classes  22 | all   131.31 ms = dens   1.92 up  11.16 down   42.62 far   9.68 near    60.86 values   1.45 (sum   127.69) | near gemm    96.64 ms  960.3 GF/s
+== B: KernelAbstractions stages, BLAS threads 24
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 24 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | leaves    120 nq  256 | all     6.89 ms = zero   0.00 dens   0.17 passes    2.15 far   0.05 near     3.77 values   0.15 | products     2.20 ms, split over threads     3.76 ms | GFlop    0.7 (host    0.5)
+two    tol 1e-05 | leaves   1016 nq  425 | all    37.68 ms = zero   0.00 dens   0.85 passes   14.50 far   0.33 near    17.90 values   0.57 | products    14.21 ms, split over threads    14.12 ms | GFlop   15.7 (host   12.3)
+many   tol 1e-05 | leaves  15800 nq  334 | all   215.51 ms = zero   0.00 dens   2.97 passes   84.97 far   0.77 near   102.26 values   2.65 | products    49.72 ms, split over threads    61.09 ms | GFlop  157.3 (host  132.3)
+flow   tol 1e-05 | leaves    890 nq 1275 | all   216.13 ms = zero   0.00 dens   1.24 passes   98.15 far   0.35 near    87.47 values   1.14 | products    74.18 ms, split over threads   107.91 ms | GFlop  118.1 (host   92.8)

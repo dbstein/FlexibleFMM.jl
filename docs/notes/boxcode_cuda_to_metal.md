@@ -598,3 +598,36 @@ per-core rates halve from what they were. The rates per second are unchanged.
 - the same with OpenBLAS (`FLEXIBLEFMM_PRODUCTS=threads` and `=blas`), to see whether
   products by threads help or hurt on 12 cores;
 - `test/test_boxcode.jl`, which checks the two paths against each other.
+
+## 12. The device box code on the CPU backend (`ka-cpu-perf`), and what reaches Metal
+
+On the Linux nodes the device box code through KernelAbstractions' CPU backend (POCL)
+went from 1.5–5 to 1.0–2.3 times the host's time on the rule's plans
+(`docs/boxcode.md`, "On the CPU backend"). What changed, and where it applies:
+
+- **The near field's slots in one GEMM** (`_near_concatenated`,
+  `src/volume/device_boxcode.jl`): a column's colleague (or child) slots gathered one
+  after another and one GEMM over them, in place of a batch of one GEMM per slot. On
+  for `CPU` (both KernelAbstractions 0.9's backend on the Mac and 0.10's POCL) and
+  for CUDA (`ext/FlexibleFMMCUDAExt.jl`: 0–15% faster on an RTX A6000, the same
+  errors). **Off on Metal**, for the reason in section 3: Metal's GEMM sums the
+  inner dimension a term at a time in Float32, and the stack's is `3^D·nq`.
+- **The CPU's near chunks are 2^25 gathered values** (`_near_values(::typeof(identity))`),
+  8 times the default. Metal keeps 2^22.
+- **Products of `Matrix`es split over Julia threads** with BLAS on one (`_gemm!`,
+  `_split_gemm!` in `src/device_passes.jl`). **Off under Accelerate** (the host's
+  switch, `_host_by_threads`), and only for `Matrix`, so neither Metal nor the Mac's
+  CPU backend with Accelerate sees it.
+- **The parent-pair cap** is an eighth of the memory on the CPU in Float64
+  (`_block_m2l_cap`, `src/volume/device_m2l.jl`); 512 MB elsewhere, Metal included.
+- **Threaded zeroing** of the CPU's buffers (`_zero!`); a `fill!` on other arrays.
+
+**What to check on the Mac:**
+- the device box code on the CPU backend (KernelAbstractions 0.9) against the host,
+  with Accelerate: `julia --project=. -t auto bench/volume/bench.jl problem=paper,two,many tol=1e-4,1e-6 plan=rule device=ka_cpu`
+  and the same with `device=cpu`. The concatenated layout and the longer chunks
+  apply there; report the times next to the `ka_boxcode_now_*.log` ratios;
+- `test/test_device_boxcode.jl` on the CPU backend (it covers the concatenated
+  gathers, with chunks cut short);
+- Metal's box code bench is unchanged by this section; a run that moves more than the
+  usual noise points at something here, so say which stage.

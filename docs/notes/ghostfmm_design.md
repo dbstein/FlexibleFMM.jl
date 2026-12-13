@@ -285,54 +285,55 @@ From FlexibleFMM's measurements, in rough order of importance:
    - **POCL wants larger leaves:** its best was at 400–800 points per leaf, against
      200–400 on the host.
 
-   **The box code has since fallen behind.** The host box code's products moved to Julia
-   threads and its FFT translations to three thread regions a level (`docs/boxcode.md`,
-   "On many-core x86 nodes"). The device box code on POCL did not change, so the table's
-   box code row is out of date. The rule's plans (`ka_boxcode.sh`,
-   `logs/ka_boxcode_*.log`), all cores, POCL at its better BLAS thread count (24 or 96
-   on the Genoa node, 16 or 64 on the Icelake node):
+   **The box code fell behind, then caught up part of the way.** The host box code's
+   products moved to Julia threads and its FFT translations to three thread regions a
+   level (`docs/boxcode.md`, "On many-core x86 nodes"), which left the device box code
+   on POCL at 1.5–5 times the host's time. Its own changes since (`docs/boxcode.md`, "On
+   the CPU backend"): the near field's slots in one GEMM, products of `Matrix`es split
+   over Julia threads with BLAS on one, parent-pair operators up to an eighth of the
+   memory in Float64, and threaded zeroing. The rule's plans (`ka_boxcode.sh`; logs
+   `logs/ka_boxcode_*.log` before, `logs/ka_boxcode_now_*.log` after), all cores, the
+   device box code's time over the host's:
 
-   | case | Genoa: host / KA | ratio | Icelake: host / KA | ratio |
-   |---|---|---|---|---|
-   | paper 1e-4 | 19 / 30 ms | 1.5 | 17 / 37 ms | 2.2 |
-   | paper 1e-6 | 27 / 66 ms | 2.5 | 33 / 70 ms | 2.1 |
-   | two 1e-4 | 29 / 61 ms | 2.1 | 30 / 62 ms | 2.1 |
-   | two 1e-6 | 62 / 205 ms | 3.3 | 87 / 198 ms | 2.3 |
-   | many 1e-4 | 133 / 513 ms | 3.8 | 184 / 422 ms | 2.3 |
-   | many 1e-6 | 407 / 2040 ms | 5.0 | 717 / 2031 ms | 2.8 |
+   | case | Genoa, 96 cores | Icelake, 64 cores | ccblin013, 16 cores |
+   |---|---|---|---|
+   | paper 1e-4 | 1.5 → 1.15 | 2.2 → 2.3 | 3.7 → 2.2 |
+   | paper 1e-6 | 2.5 → 1.9 | 2.1 → 2.2 | 2.9 → 1.5 |
+   | two 1e-4 | 2.1 → 1.3 | 2.1 → 1.7 | 3.3 → 1.6 |
+   | two 1e-6 | 3.3 → 2.2 | 2.3 → 1.8 | 2.5 → 0.97 |
+   | many 1e-4 | 3.8 → 1.6 | 2.3 → 1.4 | 2.6 → 1.5 |
+   | many 1e-6 | 5.0 → 2.1 | 2.8 → 1.5 | 2.2 → 1.14 |
 
-   On 16 cores of ccblin013 the ratio is 2.2–3.7 (`logs/ka_boxcode_ccblin013.log`). The
-   stages of the planned cases (`ka_boxcode_stages.jl` against `boxcode_stages.jl`), host
-   / KA, in ms; KA's passes include its S2M and L2T:
+   The stages of the planned cases (`ka_boxcode_stages.jl` against
+   `boxcode_stages.jl`), host / KA, in ms; KA's passes include its S2M and L2T:
 
    | stage | Genoa, many 1e-5 | Genoa, flow 1e-5 | Icelake, many 1e-5 | Icelake, flow 1e-5 |
    |---|---|---|---|---|
-   | an application | 131 / 602 | 131 / 460 | 197 / 500 | 169 / 382 |
-   | the up and down passes | 72 / 164 | 55 / 272 | 96 / 153 | 83 / 235 |
-   | the near field | 54 / 368 | 61 / 156 | 80 / 315 | 63 / 125 |
-   | of which KA's products | 207 | 109 | 206 | 110 |
+   | an application | 137 / 216 (602 before) | 131 / 216 (460) | 192 / 269 (500) | 168 / 207 (382) |
+   | the up and down passes | 69 / 85 | 54 / 98 | 97 / 112 | 83 / 126 |
+   | the near field | 58 / 102 | 61 / 87 | 79 / 138 | 62 / 87 |
 
+   What is left (Genoa, `many 1e-5`, `logs/ka_boxcode_parts_now_genoa.log`):
    - **Translations:** the device box code translates between colleague parents by dense
-     GEMMs, the host's cube method by FFTs, which a CPU runs faster: the device's passes
-     take 1.6–2.3 times the host's on Laplace (`q = 9`, `p = 6`) and 2.8–5.0 times on
-     Stokes (`q = 10`, `p = 8`). GhostFMM's black box has no FFT translations, so its box
-     code would compare differently.
-   - **The near field's products** do 1.2–1.3 times the host's arithmetic: every leaf's
-     27 same-level slots are multiplied, a missing colleague's as zero columns. Split
-     over Julia threads with BLAS on one, as the host's are, they took 0.46–0.93 times as
-     long on the Genoa node, but 0.63–1.29 on the Icelake node and 0.82–1.06 on ccblin013
-     (`two`, `many` and `flow`; `paper` is too small to split).
-   - **The near field's gathers and scatters** (its time less the products) took 161 ms
-     on `many` on the Genoa node, three times the host's whole near field, and 109 on the
-     Icelake node; on `flow`, with its fewer and larger leaves, 47 and 14.
-   - **The products' outputs were zeroed** before each application, which only Metal's
-     GEMM needs: 3–14% of an application on ccblin013. The CPU backend now skips it, as
-     CUDA's did (`_gemm_reads_output`).
-   - **For GhostFMM:** the particle FMM's conclusion below holds; the box code's does not
-     yet. Through KernelAbstractions alone it needs gathers and scatters that POCL runs as
-     fast as the host's loops (or CPU methods for them), products over the pairs that
-     exist, in column blocks over Julia threads where that is faster, and translations
-     whose cost on a CPU competes with FFTs.
+     GEMMs (116 GFlop, 59 ms), the host's cube method by FFTs (its whole downward pass
+     58 ms). GhostFMM's black box has no FFT translations, so its box code would compare
+     differently.
+   - **Products in an application run at half to two thirds of their rate alone**
+     (`ka_cpu_gemm_context.jl`): caches left cold by the gathers and scatters cost
+     10–40% (`ka_cpu_gemm_cold.jl`), and the threads' placement some. Pinning Julia's
+     threads (`JULIA_EXCLUSIVE=1`) took 10% off both paths on the Genoa node and added
+     10–25% to KA on the Icelake node (`logs/ka_cpu_pinning_*.log`).
+   - **Launches with work** cost about 0.1 ms on the Genoa node and 0.2–0.4 ms on the
+     Icelake node, where they are most of a small application (`paper 1e-3`: 16.6 ms
+     against the host's 6.1).
+   - **The near field's gathers and scatters:** 24 ms, against 58 for the host's whole
+     near field.
+   - **For GhostFMM:** a box code through KernelAbstractions alone is now within
+     1.0–2.3 of a tuned host code on CPUs (1.2–2.0 on the planned cases other than the
+     smallest). To close
+     the rest it needs fewer launches (stages fused across classes and levels), a way
+     to keep a product's operands in cache across the gather, product and scatter, and
+     translations whose cost on a CPU competes with FFTs.
 
    The Mac, OpenBLAS on both paths (the box code on Accelerate, as bench/volume runs
    it), with KernelAbstractions 0.9's CPU backend (no local-memory tiles) for comparison:
@@ -458,8 +459,8 @@ From FlexibleFMM's measurements, in rough order of importance:
    box (open problem 1). This decides whether GhostFMM needs a host path. Done for the
    particle FMM: POCL costs 0.7–1.4 times the host's time on 64 and 96 cores after fixes
    to both paths (1.1–1.9 on 16 cores before them) and 0.9–1.3 times on the Mac in 3D,
-   so no host path. The box code through KernelAbstractions costs 1.5–5 times the host's
-   on Linux since the host's box code was sped up; what it needs is in open problem 1.
+   so no host path. The box code through KernelAbstractions costs 1.0–2.3 times the
+   host's on Linux (1.5–5 before its CPU changes); what is left is in open problem 1.
 2. **The particle FMM core** on KernelAbstractions:
    - the ghost-cell tree, the black box operators and their compression, the passes
      with their transposed mode, the near field;
