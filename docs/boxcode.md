@@ -507,14 +507,74 @@ over `tol` in four of the six cases it runs, and the cause is its tree, not its
 `p`. On the host in Float64, the rule's trees at `1e-3` and `1e-4` give the same
 errors at `p = 6`, 8 and 10 (1.36 to 1.38 for flow at `1e-4`; 1.06 and 1.36 to
 1.40 for flowmany). The refinement constant (`10·tol`) was set on Laplace, and the
-Stokeslet's κ is up to 2.1 times Laplace's. Planning is slow on the
-large problems: 239 s for flowmany at `1e-4`, against a 28 s build. Laplace's
-"many" at `1e-5` took 163 s on the same machine.
+Stokeslet's κ is up to 2.1 times Laplace's. Planning was slow on the
+large problems: 239 s for flowmany at `1e-4`, against a 28 s build, and 163 s for
+Laplace's "many" at `1e-5` on the same machine; 73 s and 29 s since 2026-12-14
+("Setup: the plan and the build", below).
 
 The Stokeslet's 3×3 blocks could be applied with fewer products, by their symmetry
 or as four Laplace far fields. Measured on an RTX A6000 at the planner's plans, the
 first would gain at most 1.13×, and the second at most 1.4× at `tol ≈ 1e-3` with a
 loss at `1e-4`, so neither is built: `docs/notes/stokes_operator_split.md`.
+
+### Setup: the plan and the build
+
+Measured on the A6000's host (ccblin013, a 16-core Cascade Lake, 2026-12-14), the plan
+and the build of the bench's cases (`bench/volume/bench.jl device=cuda
+precision=float32 plan=estimate`, in seconds; "before" from the runs of 2026-12-09 and
+2026-12-10 on the same machine, flow's build from `BoxCode` alone before the change):
+
+| problem | `tol` | plan, before | plan, now | build, before | build, now |
+|---|---|---|---|---|---|
+| two | `1e-3` | 3.5 | 1.3 | 0.7 | 0.7 |
+| two | `1e-5` | 11.2 | 3.5 | 3.3 | 3.4 |
+| many | `1e-3` | 44.6 | 6.8 | 1.1 | 1.1 |
+| many | `1e-5` | 163 | 29 | 4.6 | 3.3 |
+| flow | `1e-3` | | 3.0 | 19 | 13 |
+| flowmany | `1e-4` | 239 | 73 | 28 | 21 |
+
+The plans are the same, to the bit: the candidates and their predicted errors and
+times (`bench/method_comparison/plan_ref.jl` compares them). What changed:
+
+- **The refinement's estimates on every thread.** A box's `∫|f|` (over its children's
+  samples) and its error estimate δ were computed on one thread, `∫|f|` anew for every
+  rung and both passes. Now `∫|f|` is kept per box for the order (it depends on the
+  samples alone, like them), and both are computed for a level's boxes on all threads
+  before its decisions. On "many" at `1e-5` (16 threads) they had taken about 70 of the
+  plan's 131 s.
+- **Balanced threads.** The sampling of `f` costs most near its features (a Gaussian
+  within its cutoff): a contiguous share a thread left threads idle. The sampling and
+  the estimates now take work in turn (`_balanced`).
+- **The planner's trees without interaction lists.** The planner counts its trees
+  (colleagues, parents, leaves); the lists took about 10 s of "many" at `1e-5`
+  (`Tree(refine, …; lists=false)`).
+- **The tensor product** (`_mode_apply!`) vectorized: the loop within runs over
+  contiguous entries, 1.4 to 4.9 times faster, the same bits.
+
+What a plan now takes is mostly `f` itself: on "many" at `1e-5`, the sampling at the
+nodes of every order it examines (eight, 6 to 13) is about 11 s of 29 on 16 threads,
+the estimates about 4 and the trees about 6. Fewer orders or rungs would change the
+plans.
+
+**The Stokeslet's tables** took most of its build: 14 s of 19 at order 9 (842 MB) and
+21 s of 32 at order 10 (1.6 GB), 16 threads. Their quadrature's subdivision is of the
+geometry alone, so in three dimensions the nine blocks now share it: the kernel is
+evaluated once a point for all of them, where each block had its own quadrature
+(`KernelEntry`, which evaluated the whole 3 × 3 kernel for one entry). The tables are
+the same to the bit, and take 7.6 s at order 9 and 12 s at order 10. The contractions
+remain nine a point; of what is left the self table's singular part is the most (its
+moments added a point at a time).
+
+**The session keeps the tables** a box code holds while one holds them: a box code of
+the kernel, order and basis built while another is alive takes them without the build
+(`near_tables`, by kernel, order and nodes; `_boxcode`, those of its basis, with a
+degree on its coefficients). The reference is weak: dropped with the last box code
+that holds them, so a session does not keep gigabytes of tables it no longer uses. A
+Stokeslet box code of order 10 then builds in about 5 s instead of 32. With its order's
+tables at hand, what a Stokeslet build takes is the cube's level operators (2 s at
+order 10, `p = 8`), the S2M of each level (1.8 s) and, with a degree, the tables on its
+coefficients (2.8 s, kept with them). `calibrate_boxcode` builds its tables anew
+(`near_tables(…; cache=false)`), as it times them.
 
 ## Checks
 

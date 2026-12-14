@@ -59,6 +59,10 @@ end
     @test nnodes(tu) == 1 + 4 + 16 + 64 && count(tu.ghost) == 0
     t1 = Tree((l, cells) -> Int[], P2(0, 0), 2.0)
     @test nnodes(t1) == 1 && t1.leaf[1]
+    # the same tree without its interaction lists (the planner's, only counted)
+    tn = Tree((l, cells) -> l < 4 ? collect(eachindex(cells)) : Int[], P2(0, 0), 1.0; lists=false)
+    @test isempty(tn.ilists) && !isempty(tu.ilists)
+    @test tn.cell == tu.cell && tn.leaf == tu.leaf && tn.parent == tu.parent && tn.colleagues == tu.colleagues
     @test_throws ArgumentError Tree((l, cells) -> [2, 1], P2(0, 0), 1.0)
     @test_throws ArgumentError Tree((l, cells) -> collect(eachindex(cells)), P2(0, 0), 1.0; max_levels=5)
     @test_throws ArgumentError Tree((l, cells) -> Int[], P2(0, 0), 0.0)
@@ -959,4 +963,25 @@ end
     ts = findall(!=(0), nt.class)
     @test all(expand_table(ct, t) ≈ AC * expand_table(nt, t) * VC for t in ts)
     @test ct.permuted == nt.permuted && size(ct.nodes) == (C * size(A, 1), size(nt.nodes, 2))
+end
+
+@testset "a box code takes the tables of its kernel, order and basis from another alive" begin
+    f(x, y, z) = exp(-40 * ((x - 0.4)^2 + (y - 0.55)^2 + (z - 0.5)^2))
+    box = (P3(0, 0, 0), 1.0)
+    build(n, tol) = BoxCode(CubeKernelIndependent{3}(Laplace3D(); p=4), f; bbox=box, tol=tol, order=5, degree=n)
+    b1 = build(6, 1e-3)
+    b2 = build(6, 1e-2)
+    b3 = build(nothing, 1e-2)
+    @test b2.tables.reps === b1.tables.reps          # the same basis: the same tables
+    @test b3.tables.reps !== b1.tables.reps          # another basis: its own
+    # a box code built without any held is the same
+    empty!(FlexibleFMM._TABLES)
+    b4 = build(6, 1e-2)
+    @test b4.tables.reps !== b2.tables.reps && b4.tables.reps == b2.tables.reps && b4.scale == b2.scale
+    @test volume_potential(b4) == volume_potential(b2)
+    # released with the last box code that holds them
+    held() = (b = build(7, 1e-2); WeakRef(b.tables.reps))
+    w = held()
+    GC.gc(); GC.gc()
+    @test w.value === nothing
 end

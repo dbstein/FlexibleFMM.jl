@@ -231,16 +231,39 @@ end
 
 # `Y = A·X` along dimension `d` of the q^D tensor `X` (coordinate 1 fastest): the tensor
 # operators of the rule (values → coefficients, values → a child's values) cost
-# D·q^(D+1) this way instead of q^(2D)
+# D·q^(D+1) this way instead of q^(2D). Each entry sums over k in order, without fused
+# multiply-adds; the loop within runs over contiguous entries (a column of A along the first
+# dimension), so it vectorizes: 1.4–4.9 times the speed of a sum over k innermost, the same
+# bits.
 function _mode_apply!(Y::AbstractVector, A::AbstractMatrix, X::AbstractVector, q::Int, d::Int)
     s = q^(d - 1)
     block = s * q
-    @inbounds for b in 0:block:length(X)-block, i in 1:q, j in 1:s
-        acc = zero(eltype(Y))
-        for k in 1:q
-            acc += A[i, k] * X[b+(k-1)*s+j]
+    if s == 1
+        @inbounds for b in 0:q:length(X)-q
+            for i in 1:q
+                Y[b+i] = zero(eltype(Y))
+            end
+            for k in 1:q
+                x = X[b+k]
+                @simd for i in 1:q
+                    Y[b+i] += A[i, k] * x
+                end
+            end
         end
-        Y[b+(i-1)*s+j] = acc
+    else
+        @inbounds for b in 0:block:length(X)-block, i in 1:q
+            yo = b + (i - 1) * s
+            for j in 1:s
+                Y[yo+j] = zero(eltype(Y))
+            end
+            for k in 1:q
+                a = A[i, k]
+                xo = b + (k - 1) * s
+                @simd for j in 1:s
+                    Y[yo+j] += a * X[xo+j]
+                end
+            end
+        end
     end
     return Y
 end
@@ -301,14 +324,16 @@ mutable struct DensityRule{D,T,Tf,Fn}
     unresolved::Int
     const inS::Vector{Bool}               # the coefficients kept (all, for the tensor basis)
     const H::Vector{Matrix{T}}            # 1D: coefficients → values at the nodes of the lower and upper half
+    const absint::Dict{Tuple{Int,SVector{D,Int}},T}  # Σ over a box's children of ω·|f| at their nodes (∫_B|f| ∝ it)
 end
 
-# `samples` and `err` may be another rule's: `samples` of the same order and nodes, `err` also of the same basis (`_ladder`)
+# `samples` and `absint` may be another rule's of the same order and nodes, `err` also of the same basis (`_ladder`)
 function DensityRule(f::Fn, ::Type{Tf}, origin::SVector{D,T}, W0::T, q::Int, a::Int, tol::Float64,
                      min_level::Int, max_level::Int, threaded::Bool, ncomp::Int=1;
                      degree::Union{Nothing,Int}=nothing, nodes::Symbol=:legendre,
                      samples::Dict{Tuple{Int,SVector{D,Int}},Vector{Tf}}=Dict{Tuple{Int,SVector{D,Int}},Vector{Tf}}(),
-                     err::Dict{Tuple{Int,SVector{D,Int}},T}=Dict{Tuple{Int,SVector{D,Int}},T}()) where {Fn,Tf,D,T}
+                     err::Dict{Tuple{Int,SVector{D,Int}},T}=Dict{Tuple{Int,SVector{D,Int}},T}(),
+                     absint::Dict{Tuple{Int,SVector{D,Int}},T}=Dict{Tuple{Int,SVector{D,Int}},T}()) where {Fn,Tf,D,T}
     VI = leaf_vandermonde_inverse(q, T; nodes=nodes)
     x = leaf_points(q, T; nodes=nodes)
     H = [chebyshev_vandermonde(x ./ 2 .+ (b - T(0.5)), q) for b in 0:1]
@@ -324,7 +349,7 @@ function DensityRule(f::Fn, ::Type{Tf}, origin::SVector{D,T}, W0::T, q::Int, a::
     return DensityRule{D,T,Tf,Fn}(f, origin, W0, q, ncomp, a, tol, min_level, max_level, threaded,
                                   leaf_tensor_nodes(Val(D), q, T; nodes=nodes), VI, A, tail, basis_integrals(Val(D), q, T; nodes=nodes),
                                   samples, err, Tuple{Int,SVector{D,Int},T}[], false, zero(T), zero(T),
-                                  zero(T), 0, inS, H)
+                                  zero(T), 0, inS, H, absint)
 end
 # m of the first pass's accepted boxes (see above)
 function _potential_mass(r::DensityRule{D,T}) where {D,T}
@@ -352,9 +377,7 @@ function _ensure_samples!(r::DensityRule{D,T,Tf}, l::Int, cells::Vector{SVector{
     end
     vals = Vector{Vector{Tf}}(undef, length(missing_keys))
     if r.threaded && length(missing_keys) > 1
-        @_threads for ch in _chunks(length(missing_keys), 4 * Threads.nthreads())
-            _sample_boxes!(vals, r, missing_keys, ch)
-        end
+        _balanced(i -> _sample_boxes!(vals, r, missing_keys, i:i), length(missing_keys))   # uneven: f's features
     else
         _sample_boxes!(vals, r, missing_keys, eachindex(missing_keys))
     end
@@ -374,50 +397,20 @@ end
 
 function (r::DensityRule{D,T,Tf})(l::Int, cells::Vector{SVector{D,Int}}) where {D,T,Tf}
     n = length(cells)
-    nq = length(r.xhat)
-    offs = child_offsets(Val(D))
     wD = level_width(r.W0, l)^D
     wa = level_width(r.W0, l)^r.a
     _ensure_samples!(r, l, cells)
+    _ensure_estimates!(r, l, cells)
     m = Vector{T}(undef, n)                  # ∫_B |f| of each box, on its children's nodes
     for c in 1:n
-        s = zero(T)
-        for δ in offs
-            s += _abs_mean(r.ω, r.samples[(l + 1, 2 * cells[c] + δ)], r.ncomp)
-        end
-        m[c] = s * wD / (1 << D)
+        m[c] = r.absint[(l, cells[c])] * wD / (1 << D)
     end
     mass = r.fixed ? r.mass : max(r.peak, wa * maximum(m), r.W0^r.a * (r.accepted + sum(m)))
     which = Int[]
-    out = Vector{Tf}(undef, nq)
-    tmp = Vector{Tf}(undef, nq)
     for c in 1:n
         split = l < r.min_level
         if !split
-            δ = get!(r.err, (l, cells[c])) do
-                e = zero(T)
-                for a in 0:nq:(r.ncomp-1)*nq
-                    V = view(r.samples[(l, cells[c])], a+1:a+nq)
-                    _tensor_apply!(out, ntuple(_ -> r.VI, Val(D)), V, tmp, r.q)
-                    @inbounds for j in 1:nq
-                        r.tail[j] && (e = max(e, abs(out[j])))
-                    end
-                    full = all(r.inS)
-                    cS = full ? out : out .* r.inS       # the projection onto S, as coefficients
-                    for δk in offs
-                        Vc = r.samples[(l + 1, 2 * cells[c] + δk)]
-                        if full
-                            _tensor_apply!(out, ntuple(d -> r.A[δk[d]+1], Val(D)), V, tmp, r.q)
-                        else
-                            _tensor_apply!(out, ntuple(d -> r.H[δk[d]+1], Val(D)), cS, tmp, r.q)
-                        end
-                        @inbounds for j in 1:nq
-                            e = max(e, abs(out[j] - Vc[a+j]))
-                        end
-                    end
-                end
-                e
-            end
+            δ = r.err[(l, cells[c])]
             split = !(δ * wD * wa <= r.tol * mass)       # a NaN in f splits, down to max_level
             if split && l >= r.max_level
                 r.unresolved += 1
@@ -434,6 +427,75 @@ function (r::DensityRule{D,T,Tf})(l::Int, cells::Vector{SVector{D,Int}}) where {
     end
     r.fixed || (r.mass = mass)
     return which
+end
+# Of the listed boxes of level l, where not yet known: Σ over the children of ω·|f| (`absint`, of the samples alone,
+# so shared by every basis and rung of the order) and, from min_level, δ (`err`, of the basis). Threaded with
+# `threaded`: they read the samples and write their own entries of a vector, entered in the caches after.
+function _ensure_estimates!(r::DensityRule{D,T,Tf}, l::Int, cells::Vector{SVector{D,Int}}) where {D,T,Tf}
+    needm = [c for c in cells if !haskey(r.absint, (l, c))]
+    neede = l < r.min_level ? SVector{D,Int}[] : [c for c in cells if !haskey(r.err, (l, c))]
+    nm, ne = length(needm), length(neede)
+    nm + ne == 0 && return nothing
+    ms = Vector{T}(undef, nm)
+    es = Vector{T}(undef, ne)
+    nq = length(r.xhat)
+    nb = r.threaded ? Threads.nthreads() : 1
+    outs = [Vector{Tf}(undef, nq) for _ in 1:nb]
+    tmps = [Vector{Tf}(undef, nq) for _ in 1:nb]
+    function work(i, t)
+        if i <= nm
+            ms[i] = _box_absint(r, l, needm[i])
+        else
+            es[i-nm] = _box_estimate(r, l, neede[i-nm], outs[t], tmps[t])
+        end
+    end
+    if r.threaded && nm + ne > 1
+        _balanced_task(work, nm + ne)
+    else
+        foreach(i -> work(i, 1), 1:nm+ne)
+    end
+    for i in 1:nm
+        r.absint[(l, needm[i])] = ms[i]
+    end
+    for i in 1:ne
+        r.err[(l, neede[i])] = es[i]
+    end
+    return nothing
+end
+function _box_absint(r::DensityRule{D,T}, l::Int, cell::SVector{D,Int}) where {D,T}
+    s = zero(T)
+    for δ in child_offsets(Val(D))
+        s += _abs_mean(r.ω, r.samples[(l + 1, 2 * cell + δ)], r.ncomp)
+    end
+    return s
+end
+# δ of a box: the largest of its last two shells of coefficients (with a degree, those of S's last two and outside S)
+# and of the misfit of its interpolant (with a degree, of the projection onto S) at its children's nodes
+function _box_estimate(r::DensityRule{D,T,Tf}, l::Int, cell::SVector{D,Int}, out::Vector{Tf}, tmp::Vector{Tf}) where {D,T,Tf}
+    nq = length(r.xhat)
+    offs = child_offsets(Val(D))
+    e = zero(T)
+    for a in 0:nq:(r.ncomp-1)*nq
+        V = view(r.samples[(l, cell)], a+1:a+nq)
+        _tensor_apply!(out, ntuple(_ -> r.VI, Val(D)), V, tmp, r.q)
+        @inbounds for j in 1:nq
+            r.tail[j] && (e = max(e, abs(out[j])))
+        end
+        full = all(r.inS)
+        cS = full ? out : out .* r.inS       # the projection onto S, as coefficients
+        for δk in offs
+            Vc = r.samples[(l + 1, 2 * cell + δk)]
+            if full
+                _tensor_apply!(out, ntuple(d -> r.A[δk[d]+1], Val(D)), V, tmp, r.q)
+            else
+                _tensor_apply!(out, ntuple(d -> r.H[δk[d]+1], Val(D)), cS, tmp, r.q)
+            end
+            @inbounds for j in 1:nq
+                e = max(e, abs(out[j] - Vc[a+j]))
+            end
+        end
+    end
+    return e
 end
 @inline function _abs_mean(ω::AbstractVector, v::AbstractVector, C::Int=1)
     s = zero(eltype(ω))
@@ -458,7 +520,9 @@ end
 # largest δ·w^(D+a)/m over the leaves the second pass accepted: where below its tolerance the tree lands (the children
 # of restriction splits, finer than it asked and not examined, are left out). `nothing` once the first pass would
 # examine more than `max_boxes` boxes (the planner's bound on a tree it would not take), before it samples them.
-function _refine(rule::DensityRule{D,T}; max_boxes::Int=typemax(Int)) where {D,T}
+# `lists = false` leaves the tree's interaction lists out (`Tree(refine, …)`): the planner counts its trees' work,
+# it does not run them.
+function _refine(rule::DensityRule{D,T}; max_boxes::Int=typemax(Int), lists::Bool=true) where {D,T}
     cells = [zero(SVector{D,Int})]
     l = 1
     examined = 0
@@ -474,7 +538,7 @@ function _refine(rule::DensityRule{D,T}; max_boxes::Int=typemax(Int)) where {D,T
     rule.fixed = true
     rule.unresolved = 0
     kept = Dict{Tuple{Int,SVector{D,Int}},T}()
-    tree = Tree(rule.origin, rule.W0; max_levels=rule.max_level, ghosts=false) do l, cells
+    tree = Tree(rule.origin, rule.W0; max_levels=rule.max_level, ghosts=false, lists=lists) do l, cells
         which = rule(l, cells)
         w = level_width(rule.W0, l)^(D + rule.a)
         j = 1
@@ -503,12 +567,13 @@ end
 function _ladder(f, ::Type{Tf}, origin::SVector{D,T}, W0::T, q::Int, a::Int, tols, degrees; min_level::Int=3,
                  max_level::Int=20, threaded::Bool=false, ncomp::Int=1, nodes::Symbol=:legendre) where {Tf,D,T}
     samples = Dict{Tuple{Int,SVector{D,Int}},Vector{Tf}}()
+    absint = Dict{Tuple{Int,SVector{D,Int}},T}()
     rungs = @NamedTuple{degree::Union{Nothing,Int}, refine_tol::Float64, tree::Tree{D,T}, η::T, mass::T, unresolved::Int}[]
     for n in degrees
         err = Dict{Tuple{Int,SVector{D,Int}},T}()
         for t in sort!(collect(Float64, tols))
             rule = DensityRule(f, Tf, origin, W0, q, a, t, min_level, max_level, threaded, ncomp;
-                               degree=n, nodes=nodes, samples=samples, err=err)
+                               degree=n, nodes=nodes, samples=samples, err=err, absint=absint)
             tree, η = _refine(rule)
             push!(rungs, (; degree=n, refine_tol=t, tree, η, mass=rule.mass, unresolved=rule.unresolved))
         end
@@ -624,16 +689,35 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
     wpow, clog = table_scaling(K, Val(D))
     tables === nothing || (tables.q == q && tables.ncomp == nk && tables.permuted == covariant(K)) ||
         throw(ArgumentError("the tables are not those of this kernel at order $q"))
-    nt = tables === nothing ? near_tables(K, Val(D), q; nodes=nodes) : tables
-    # the potential of the unit density on the unit box (of a component, in its own direction)
-    Ts = nt.reps[nt.class[self_colleague_slot(Val(D))]]
-    ghat = maximum(maximum(abs, sum(view(Ts, a+1:a+nq, a+1:a+nq); dims=2)) for a in 0:nq:(nk-1)*nq)
+    # the tables the box code holds, those of its basis, kept for the session while a box code holds them (`near_tables`:
+    # a box code of the kernel, order and basis built while another is alive takes them), and ghat, the potential of the
+    # unit density on the unit box (of a component, in its own direction), of the order's tables
+    key = (K, D, q, nodes, degree, T)
+    ntT = tables === nothing ? _weak_get(key) : nothing
+    ghat = ntT === nothing ? nothing : lock(() -> get(_GHAT, key, nothing), _TABLES_LOCK)
+    if ntT === nothing || ghat === nothing
+        nt = tables === nothing ? near_tables(K, Val(D), q; nodes=nodes) : tables
+        Ts = nt.reps[nt.class[self_colleague_slot(Val(D))]]
+        ghat = maximum(maximum(abs, sum(view(Ts, a+1:a+nq, a+1:a+nq); dims=2)) for a in 0:nq:(nk-1)*nq)
+        degree === nothing || (nt = coefficient_tables(nt, coefficient_maps(Val(D), q, degree; nodes=nodes)...))
+        # In two dimensions every table in full: the gather and the add are then loops over
+        # whole columns, half the cost of the permuted ones, and with the product of q² × q²
+        # tables they are what the near field takes (by class it was up to 40% slower from
+        # order 4 to 16); the 73 tables of order 16 are 38 MB, 153 MB for two components. In
+        # three the 22 classes: 443 tables do not fit, and the product is all there is.
+        D == 2 && (nt = expand_tables(nt))
+        ntT = NearTables{T}(nt)
+        if tables === nothing
+            _weak_put!(key, ntT)
+            lock(() -> (_GHAT[key] = ghat), _TABLES_LOCK)
+        end
+    end
+    nt = ntT
     ω = basis_integrals(Val(D), q, T; nodes=nodes)
     A = V = Matrix{T}(undef, 0, 0)
     if degree !== nothing
         # every operator on the coefficients of total degree ≤ degree (the file header)
         A1, V1 = coefficient_maps(Val(D), q, degree; nodes=nodes)
-        nt = coefficient_tables(nt, A1, V1)
         Ik = Matrix(1.0I, nk, nk)
         A64, V64 = kron(Ik, A1), kron(Ik, V1)
         S2M = [isempty(M) ? M : Matrix{O}(M * V64) for M in S2M]
@@ -641,12 +725,6 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
         ω = T.(transpose(V1) * Float64.(ω))
         A, V = Matrix{T}(A64), Matrix{T}(V64)
     end
-    # In two dimensions every table in full: the gather and the add are then loops over
-    # whole columns, half the cost of the permuted ones, and with the product of q² × q²
-    # tables they are what the near field takes (by class it was up to 40% slower from
-    # order 4 to 16); the 73 tables of order 16 are 38 MB, 153 MB for two components. In
-    # three the 22 classes: 443 tables do not fit, and the product is all there is.
-    D == 2 && (nt = expand_tables(nt))
     # A leaf's sources nearby (2:1 balance on colleagues): its colleagues, the children of
     # the refined ones, and the leaves among its parent's colleagues, each of which has the
     # parent as a refined colleague (the second kind reversed; a leaf further away is a
@@ -684,7 +762,7 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
     w = [width(tree, tree.level[i]) for i in leaves]
     return BoxCode{D,T,Tf,O,typeof(fmm)}(q, nk, tol, T(ghat * mass), unresolved, fmm, nodes, xhat,
                                          leaf_vandermonde_inverse(q, T; nodes=nodes), leaves, leaf_column, level_columns,
-                                         density, S2M, L2T, NearTables{T}(nt), ω,
+                                         density, S2M, L2T, nt, ω,
                                          wpow, T(clog), w .^ wpow, T(clog) .* log.(w), near, degree, A, V)
 end
 function _push_pair!(lists::Vector{NearList}, nt::NearTables, t::Int, tgt::Int, src::Int)

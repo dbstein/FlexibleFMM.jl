@@ -702,14 +702,15 @@ function plan_boxcode(K, f; bbox, tol::Real, device=nothing, eltype::Type=Float6
         # the rungs of every basis on one sampling of f, each basis's on its estimates δ (as `_ladder`): each tree is
         # the one BoxCode builds at that refine_tol
         samples = Dict{Tuple{Int,SVector{3,Int}},Vector{Tf}}()
+        absint = Dict{Tuple{Int,SVector{3,Int}},Float64}()
         errs = Dict(b => Dict{Tuple{Int,SVector{3,Int}},Float64}() for b in bs)
         rungs = Tuple{Union{Nothing,Int},Float64,DensityRule,Tree{3,Float64},Float64}[]
         t = @elapsed begin
             # S at this order, of the loosest tree of the first basis without a floor: its m is at most a tighter
             # tree's, so the floors it places are if anything high (each rung's own S below)
             r0 = DensityRule(f, Tf, origin, W, q, a, 10 * tol / _kappa(q, bs[1], aggressive, K), min_level, max_level,
-                             threaded, C; degree=bs[1], samples=samples, err=errs[bs[1]])
-            if _refine(r0; max_boxes=cap[bs[1]]) !== nothing
+                             threaded, C; degree=bs[1], samples=samples, err=errs[bs[1]], absint=absint)
+            if _refine(r0; max_boxes=cap[bs[1]], lists=false) !== nothing
                 uS = umax / (em.ghat6 * r0.mass)
                 floors = [(_far(p, K) + _rho(T, q, p, K)) * uS for p in ps]
                 if first_order
@@ -725,8 +726,8 @@ function plan_boxcode(K, f; bbox, tol::Real, device=nothing, eltype::Type=Float6
                     ts, open = _rungs(tol, _kappa(q, b, aggressive, K), floors)
                     for rt in reverse(ts)
                         rule = DensityRule(f, Tf, origin, W, q, a, rt, min_level, max_level, threaded, C; degree=b,
-                                           samples=samples, err=errs[b])
-                        r = _refine(rule; max_boxes=cap[b])
+                                           samples=samples, err=errs[b], absint=absint)
+                        r = _refine(rule; max_boxes=cap[b], lists=false)
                         (r === nothing || rule.unresolved > 0) && break
                         push!(rungs, (b, rt, rule, r...))
                         uSr = umax / (em.ghat6 * rule.mass)

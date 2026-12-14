@@ -22,7 +22,7 @@ The package has two solvers on one tree and one set of translation passes:
 | `KernelIndependent` (circles) | 2D | any 2D kernel | all of the kernel's | all | yes |
 | `SquareKernelIndependent` | 2D | any 2D kernel | all | all | yes |
 | `CubeKernelIndependent{3}` | 3D | any 3D kernel | all | all | yes |
-| `BlackBox` (Chebyshev) | 2D, 3D | any smooth translation-invariant kernel | no stresslets | no pressure | yes |
+| `BlackBox` (Chebyshev) | 2D, 3D | any smooth translation-invariant kernel | all (stresslets with `stresslets=true`) | all (pressure with `pressure=true`) | yes |
 | `SphericalHarmonics` | 3D | `Laplace3D`, `Yukawa3D` | charges, dipoles | potential, gradient | Laplace only |
 | `StokesHarmonics` | 3D | `Stokeslet3D` | stokeslets, stresslets, doublets (no rotlets) | velocity, gradient, pressure | yes |
 
@@ -30,6 +30,12 @@ The package has two solvers on one tree and one set of translation passes:
   stokeslet (an `SVector`), `Stresslet`, `Doublet` and `Rotlet`. Tuples of them,
   groups of points with different density types, and target-only groups work too.
 - **Outputs:** `Potential()`, `Gradient()`, and `Pressure()` for the Stokes kernels.
+- **The black box's Stokes extensions:** `stresslets=true` and `pressure=true` make it
+  interpolate the Stokeslet extended by a point source's column and the pressure's
+  row. Both together cost up to 1.1 times a plain matvec on a GPU and 1.3–1.5 times on
+  a CPU. They are on by default in `StokesFMMPlan(...; method=:bb)`, and `StokesFMMKernel`
+  turns on what it needs. On a device they work with the compressed translations only
+  (`docs/bbfmm.md`).
 - **Translations:** the square and cube methods translate by FFT on the host
   (`spectral_m2l.jl`). The black box compresses its translations (shared bases, a
   hundredth of the interpolation error) on the host and on devices; on a device,
@@ -109,6 +115,11 @@ The package has two solvers on one tree and one set of translation passes:
     Stokeslet's is scaled from it). Other machines run `calibrate_boxcode`: 23
     minutes for Laplace and 41 for the Stokeslet on an A6000.
   - In Float32 it refuses tolerances below about 1e-5 of the potential's scale.
+  - Planning takes 1 to 7 s on small and mid problems and 29 to 73 s on the largest
+    bench cases (16 cores), about 4 times faster since 2026-12-14; most of it is
+    sampling `f`. A session keeps the near tables a box code holds, so a second box
+    code of the kernel, order and basis skips their build (`docs/boxcode.md`, "Setup:
+    the plan and the build").
 - **The default rule** (`BoxCode(kernel, f; tol)` without a plan): all four box code
   kernels, 2D and 3D. The order and the method's parameter from fitted tables
   (`KernelIndependent`, `SquareKernelIndependent`, `BlackBox`,
@@ -155,9 +166,7 @@ The package has two solvers on one tree and one set of translation passes:
 
 - **Broken:** `Yukawa2D` on GPUs.
 - **Missing:** the Yukawa harmonic method on GPUs; complex expansions on Metal;
-  rotlets with `StokesHarmonics`; stresslets and pressure with the black box (both
-  fit, with a Laplace expansion beside the Stokeslet's for each:
-  `docs/notes/method_comparison.md`).
+  rotlets with `StokesHarmonics`.
 - **Not run:** the black box on Metal (`docs/notes/boxcode_cuda_to_metal.md`,
   section 9).
 - **The box code:** no gradients or pressure, no Helmholtz or Yukawa, the harmonic

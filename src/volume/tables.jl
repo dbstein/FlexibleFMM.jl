@@ -56,7 +56,9 @@
 #   T[(a-1)n + i, (b-1)n + j] = ∫_S K_ab(y, x_i) ℓ_j(y) dy,   n = q^D,
 # component major, each block the table of the scalar kernel K_ab (`KernelEntry`):
 # its entries have the scaling law of the kernel, the logarithm on the diagonal
-# ones. With K(g·s, g·t) = g·K(s, t)·gᵀ the permutation acts on the components too,
+# ones. In three dimensions the blocks share their quadrature, whose subdivision is of
+# the geometry alone: the kernel is evaluated once a point for all C² of them (for the
+# Stokeslet at order 8, 2.6 times the speed of a quadrature per block). With K(g·s, g·t) = g·K(s, t)·gᵀ the permutation acts on the components too,
 # with the signs of g: Π_g takes (g.perm[a], i) to (a, π_g(i)) with the sign
 # g.sign[a], and T_{g·c}[Π(I), Π(J)] = s(I)·s(J)·T_c[I, J].
 
@@ -244,9 +246,35 @@ end
     return nothing
 end
 
+# the same for every entry e of a kernel at once, M[e] with the weight wgt[e]: the Chebyshev polynomials at y once
+@inline function _moment_add!(Ms::Vector{Array{Float64,3}}, wgt::NTuple{NE,Float64}, y::SVector{3,Float64},
+                              c::SVector{3,Float64}, s::Float64, t1::Vector{Float64}, t2::Vector{Float64},
+                              t3::Vector{Float64}) where {NE}
+    _cheb_fill!(t1, (y[1] - c[1]) * s)
+    _cheb_fill!(t2, (y[2] - c[2]) * s)
+    _cheb_fill!(t3, (y[3] - c[3]) * s)
+    q = length(t1)
+    for e in 1:NE
+        M = Ms[e]
+        @inbounds for k in 1:q
+            wk = wgt[e] * t3[k]
+            for b in 1:q
+                wb = wk * t2[b]
+                @simd for a in 1:q
+                    M[a, b, k] += wb * t1[a]
+                end
+            end
+        end
+    end
+    return nothing
+end
+# a kernel's value as its entries, column major (a scalar kernel's as one)
+@inline _kentries(v::Number) = (Float64(v),)
+@inline _kentries(v::SMatrix) = map(Float64, Tuple(v))
+
 # the buffers of one task building rows of a three-dimensional table
 struct TableWork3
-    Kw::Array{Float64,3}                          # kernel × weights on a box's rule
+    Kw::Vector{Array{Float64,3}}                  # kernel × weights on a box's rule, per entry of the kernel
     A1::Matrix{Float64}                           # q × n²
     A2::Array{Float64,3}                          # q × q × n
     V::NTuple{3,Matrix{Float64}}                  # n × q: the Chebyshev polynomials at the rule's points, per direction
@@ -254,16 +282,24 @@ struct TableWork3
     t::NTuple{3,Vector{Float64}}
     stack::Vector{Tuple{SVector{3,Float64},SVector{3,Float64}}}     # boxes (corner, sides) to take
 end
-TableWork3(q::Int, n::Int) = TableWork3(Array{Float64,3}(undef, n, n, n), Matrix{Float64}(undef, q, n * n),
+TableWork3(q::Int, n::Int, ne::Int=1) = TableWork3([Array{Float64,3}(undef, n, n, n) for _ in 1:ne], Matrix{Float64}(undef, q, n * n),
                                         Array{Float64,3}(undef, q, q, n), ntuple(_ -> Matrix{Float64}(undef, n, q), 3),
                                         ntuple(_ -> Vector{Float64}(undef, n), 3), ntuple(_ -> Vector{Float64}(undef, q), 3),
                                         Tuple{SVector{3,Float64},SVector{3,Float64}}[])
 
 # the Chebyshev moments on S (centre c, width ws) of K(·, x) over the boxes of
-# `wk.stack`, none of which holds x, added to M (see the file header)
+# `wk.stack`, none of which holds x, added to M (see the file header); with a vector of
+# arrays, those of every entry of the kernel (column major) at once
 function _moments_boxes!(M::Array{Float64,3}, K, x::SVector{3,Float64}, c::SVector{3,Float64}, ws::Float64, r::TableRules,
                          wk::TableWork3)
+    _moments_boxes!([M], K, x, c, ws, r, wk)
+    return M
+end
+function _moments_boxes!(Ms::Vector{Array{Float64,3}}, K, x::SVector{3,Float64}, c::SVector{3,Float64}, ws::Float64,
+                         r::TableRules, wk::TableWork3)
     q = r.q
+    ne = length(Ms)
+    length(wk.Kw) >= ne || throw(ArgumentError("the buffers are of $(length(wk.Kw)) entries, the kernel's $ne"))
     gx, gw = r.glo
     n = length(gx)
     s = 2 / ws
@@ -289,15 +325,20 @@ function _moments_boxes!(M::Array{Float64,3}, K, x::SVector{3,Float64}, c::SVect
             @inbounds for g3 in 1:n, g2 in 1:n
                 w23 = gw[g2] * gw[g3] * vol
                 for g1 in 1:n
-                    wk.Kw[g1, g2, g3] = Float64(K(SVector(y1[g1], y2[g2], y3[g3]), x)) * gw[g1] * w23
+                    kv = _kentries(K(SVector(y1[g1], y2[g2], y3[g3]), x))
+                    for e in 1:ne
+                        wk.Kw[e][g1, g2, g3] = kv[e] * gw[g1] * w23
+                    end
                 end
             end
-            mul!(wk.A1, transpose(wk.V[1]), reshape(wk.Kw, n, n * n))
-            A1 = reshape(wk.A1, q, n, n)
-            for g3 in 1:n
-                mul!(view(wk.A2, :, :, g3), view(A1, :, :, g3), wk.V[2])
+            for e in 1:ne
+                mul!(wk.A1, transpose(wk.V[1]), reshape(wk.Kw[e], n, n * n))
+                A1 = reshape(wk.A1, q, n, n)
+                for g3 in 1:n
+                    mul!(view(wk.A2, :, :, g3), view(A1, :, :, g3), wk.V[2])
+                end
+                mul!(reshape(Ms[e], q * q, q), reshape(wk.A2, q * q, n), wk.V[3], 1.0, 1.0)
             end
-            mul!(reshape(M, q * q, q), reshape(wk.A2, q * q, n), wk.V[3], 1.0, 1.0)
         else
             h = SVector{3,Float64}(ntuple(d -> sd[d] >= big / 2 ? sd[d] / 2 : sd[d], 3))
             for k3 in 0:(h[3] < sd[3]), k2 in 0:(h[2] < sd[2]), k1 in 0:(h[1] < sd[1])
@@ -305,12 +346,18 @@ function _moments_boxes!(M::Array{Float64,3}, K, x::SVector{3,Float64}, c::SVect
             end
         end
     end
-    return M
+    return Ms
 end
 
-# the moments of K(·, x) on S for x strictly inside S (see the file header), added to M
+# the moments of K(·, x) on S for x strictly inside S (see the file header), added to M; with a vector of arrays, those
+# of every entry of the kernel at once
 function _moments_inside!(M::Array{Float64,3}, K, x::SVector{3,Float64}, c::SVector{3,Float64}, ws::Float64, r::TableRules,
                           wk::TableWork3)
+    _moments_inside!([M], K, x, c, ws, r, wk)
+    return M
+end
+function _moments_inside!(Ms::Vector{Array{Float64,3}}, K, x::SVector{3,Float64}, c::SVector{3,Float64}, ws::Float64,
+                          r::TableRules, wk::TableWork3)
     lo = c .- ws / 2
     hi = c .+ ws / 2
     ρ = min(minimum(x - lo), minimum(hi - x))
@@ -324,10 +371,10 @@ function _moments_inside!(M::Array{Float64,3}, K, x::SVector{3,Float64}, c::SVec
         for iw in eachindex(gv), iv in eachindex(gv)
             v, w = gv[iv], gv[iw]
             d = ρ * (ax == 1 ? SVector(s1, s2 * v, s3 * w) : ax == 2 ? SVector(s1 * v, s2, s3 * w) : SVector(s1 * v, s2 * w, s3))
-            jac = ρ^3 * wv[iv] * wv[iw] * Float64(K(d, z))          # K(x + u·d, x) = K(d, 0)/u
+            jac = map(k -> ρ^3 * wv[iv] * wv[iw] * k, _kentries(K(d, z)))      # K(x + u·d, x) = K(d, 0)/u
             for iu in eachindex(gu)
                 u = gu[iu]
-                _moment_add!(M, jac * wu[iu] * u, x + u * d, c, s, t1, t2, t3)
+                _moment_add!(Ms, map(j -> j * wu[iu] * u, jac), x + u * d, c, s, t1, t2, t3)
             end
         end
     end
@@ -340,7 +387,7 @@ function _moments_inside!(M::Array{Float64,3}, K, x::SVector{3,Float64}, c::SVec
         all(b - a .> 8 * eps(ws)) || continue                       # C touches the nearest face of S
         push!(wk.stack, (a, b - a))
     end
-    return _moments_boxes!(M, K, x, c, ws, r, wk)
+    return _moments_boxes!(Ms, K, x, c, ws, r, wk)
 end
 
 # one entry of a matrix-valued kernel, as a scalar kernel
@@ -381,15 +428,25 @@ function near_table(K, clog::Float64, r::TableRules, c::SVector{D,Float64}, ws::
             seen[(stab[i, g]-1)%n+1] = true              # the node of a row is the same for every component
         end
     end
-    B = Matrix{Float64}(undef, n, n)
-    for b in 1:C, a in 1:C
-        Kab = C == 1 ? K : KernelEntry(K, a, b)
-        cab = a == b ? clog : 0.0
+    if D == 3                                            # every block on one quadrature (see the file header)
+        Bs = [Matrix{Float64}(undef, n, n) for _ in 1:C*C]
         @_threads for ch in _chunks(length(rows), 4 * Threads.nthreads())
-            _table_rows!(B, Kab, cab, r, c, ws, xs, view(rows, ch))
+            _table_rows!(Bs, K, r, c, ws, xs, view(rows, ch))
         end
-        for i in rows
-            T[(a-1)*n+i, (b-1)*n+1:b*n] = view(B, i, :)
+        for b in 1:C, a in 1:C, i in rows
+            T[(a-1)*n+i, (b-1)*n+1:b*n] = view(Bs[a+(b-1)*C], i, :)
+        end
+    else
+        B = Matrix{Float64}(undef, n, n)
+        for b in 1:C, a in 1:C
+            Kab = C == 1 ? K : KernelEntry(K, a, b)
+            cab = a == b ? clog : 0.0
+            @_threads for ch in _chunks(length(rows), 4 * Threads.nthreads())
+                _table_rows!(B, Kab, cab, r, c, ws, xs, view(rows, ch))
+            end
+            for i in rows
+                T[(a-1)*n+i, (b-1)*n+1:b*n] = view(B, i, :)
+            end
         end
     end
     for i in rows, g in axes(stab, 2)
@@ -420,24 +477,32 @@ function _table_rows!(T, K, clog, r::TableRules, c::SVector{2,Float64}, ws, xs, 
     return nothing
 end
 function _table_rows!(T, K, clog, r::TableRules, c::SVector{3,Float64}, ws, xs, rows)
+    _table_rows!([T], K, r, c, ws, xs, rows)
+    return nothing
+end
+# the rows of the tables Ts[e] of every entry e of the kernel (column major), on one quadrature
+function _table_rows!(Ts::Vector{Matrix{Float64}}, K, r::TableRules, c::SVector{3,Float64}, ws, xs, rows)
     q = r.q
-    wk = TableWork3(q, length(r.glo[1]))
-    M = Array{Float64,3}(undef, q, q, q)
+    ne = length(Ts)
+    wk = TableWork3(q, length(r.glo[1]), ne)
+    Ms = [Array{Float64,3}(undef, q, q, q) for _ in 1:ne]
     VIt = Matrix(transpose(r.VI))
     out = Vector{Float64}(undef, q^3)
     tmp = similar(out)
     for i in rows
-        fill!(M, 0.0)
+        foreach(M -> fill!(M, 0.0), Ms)
         if all(abs.(xs[i] .- c) .< ws / 2)
-            _moments_inside!(M, K, xs[i], c, ws, r, wk)
+            _moments_inside!(Ms, K, xs[i], c, ws, r, wk)
         else
             empty!(wk.stack)
             push!(wk.stack, (c .- ws / 2, SVector(ws, ws, ws)))
-            _moments_boxes!(M, K, xs[i], c, ws, r, wk)
+            _moments_boxes!(Ms, K, xs[i], c, ws, r, wk)
         end
         # T[i, j₁ + (j₂-1)q + (j₃-1)q²] = Σ_abc M[a, b, c]·VI[a, j₁]·VI[b, j₂]·VI[c, j₃]
-        _tensor_apply!(out, (VIt, VIt, VIt), vec(M), tmp, q)
-        T[i, :] .= out
+        for e in 1:ne
+            _tensor_apply!(out, (VIt, VIt, VIt), vec(Ms[e]), tmp, q)
+            Ts[e][i, :] .= out
+        end
     end
     return nothing
 end
@@ -532,7 +597,7 @@ function table_scaling(K, ::Val{D}) where {D}
 end
 
 """
-    near_tables(K, Val(D), q; nodes=:legendre) -> NearTables
+    near_tables(K, Val(D), q; nodes=:legendre, cache=true) -> NearTables
 
 The tables of the unit target box for a scalar or `D × D` kernel with a scaling
 law: in two dimensions `log_scaling`, in three `homogeneity(K) == -1`. With the
@@ -541,8 +606,48 @@ are built in 2D and 4 + 9 + 9 of the 27 + 208 + 208 in 3D: a coarse source is at
 `-2` times the position of the fine source of the reversed pair, so the classes and
 the stabilisers are those of the fine sources. `nodes`: the leaves' nodes
 (`leaf_points`).
+
+The tables of a kernel, dimension, order and nodes are kept for the session while
+anything holds them (a weak reference; a box code holds those of its basis, kept so by
+`_boxcode`): a second box code of the kernel, order and basis, built while the first is
+alive, takes them without the build (the Stokeslet's at order 10: 1.6 GB, 12 s on 16
+cores). `cache = false` builds them anew (`calibrate_boxcode` times the build).
 """
-function near_tables(K, ::Val{D}, q::Int; nodes::Symbol=:legendre) where {D}
+function near_tables(K, ::Val{D}, q::Int; nodes::Symbol=:legendre, cache::Bool=true) where {D}
+    cache || return _near_tables(K, Val(D), q; nodes=nodes)
+    key = (K, D, q, nodes)
+    nt = _weak_get(key)
+    nt === nothing || return nt::NearTables{Float64}
+    nt = _near_tables(K, Val(D), q; nodes=nodes)
+    _weak_put!(key, nt)
+    return nt
+end
+# the session's tables (`near_tables`, `_boxcode`), by key: their matrices (`reps`) held weakly, the rest (the
+# permutations, a few MB at most) with them. A `NearTables` is an immutable struct, stored inline where it is held (a
+# box code's field): a weak reference to one is to a copy of its own, collected at the next collection whoever holds
+# the matrices, so the reference is to its vector of matrices, which the holders share
+const _TABLES = Dict{Any,Tuple{WeakRef,NearTables}}()
+const _TABLES_LOCK = ReentrantLock()
+const _GHAT = Dict{Any,Float64}()                 # `_boxcode`'s ghat, by the key of its tables
+function _weak_get(key)
+    lock(_TABLES_LOCK) do
+        e = get(_TABLES, key, nothing)
+        e === nothing && return nothing
+        reps, s = e[1].value, e[2]
+        reps === nothing && return nothing
+        return typeof(s)(s.q, s.ncomp, reps, s.fine, s.coarse, s.class, s.perm, s.nodes, s.sgn, s.invnodes, s.invsgn,
+                         s.permuted)
+    end
+end
+function _weak_put!(key, nt::NearTables)
+    lock(_TABLES_LOCK) do
+        filter!(kv -> kv.second[1].value !== nothing, _TABLES)       # the entries collected since
+        _TABLES[key] = (WeakRef(nt.reps), typeof(nt)(nt.q, nt.ncomp, empty(nt.reps), nt.fine, nt.coarse, nt.class, nt.perm,
+                                                     nt.nodes, nt.sgn, nt.invnodes, nt.invsgn, nt.permuted))
+    end
+    return nt
+end
+function _near_tables(K, ::Val{D}, q::Int; nodes::Symbol=:legendre) where {D}
     _, clog = table_scaling(K, Val(D))
     r = TableRules(q, Val(D); nodes=nodes)
     G = hyperoctahedral_group(Val(D))

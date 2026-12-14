@@ -571,3 +571,30 @@ end
     @test_throws DimensionMismatch near_table(Laplace3D(), 0.0, r3, P3(1, 0, 0), 1.0, reshape(collect(1:27), :, 1))
     @test_throws ArgumentError expand_table(near_tables(Laplace2D(), Val(2), 4), 9 + 5)
 end
+
+@testset "3D tables of a matrix kernel on one quadrature; the session's tables" begin
+    # every block of a 3D Stokeslet table, its blocks on one quadrature, is the table of its entry on a quadrature of its
+    # own (`KernelEntry`), to the bit
+    K = Stokeslet3D()
+    q = 4; n = q^3
+    r = TableRules(q, Val(3))
+    xs = vec([SVector{3,Float64}(ntuple(d -> r.x[I[d]] / 2, 3)) for I in CartesianIndices((q, q, q))])
+    B = Matrix{Float64}(undef, n, n)
+    for (c, ws) in ((SVector(0.0, 0.0, 0.0), 1.0), (SVector(1.0, 0.5, 0.0), 1.0), (SVector(0.75, 0.25, -0.25), 0.5),
+                    (SVector(1.5, 0.5, 1.5), 2.0))
+        T = near_table(K, 0.0, r, c, ws)
+        for a in 1:3, b in 1:3
+            FlexibleFMM._table_rows!(B, FlexibleFMM.KernelEntry(K, a, b), 0.0, r, c, ws, xs, 1:n)
+            @test T[(a-1)*n+1:a*n, (b-1)*n+1:b*n] == B
+        end
+    end
+    # the session's tables: the same while held, anew with cache = false, released when none holds them
+    a = near_tables(Laplace3D(), Val(3), 5)
+    @test near_tables(Laplace3D(), Val(3), 5).reps === a.reps
+    b = near_tables(Laplace3D(), Val(3), 5; cache=false)
+    @test b.reps !== a.reps && b.reps == a.reps
+    held() = WeakRef(near_tables(Laplace3D(), Val(3), 3).reps)
+    w = held()
+    GC.gc(); GC.gc()
+    @test w.value === nothing && FlexibleFMM._weak_get((Laplace3D(), 3, 3, :legendre)) === nothing
+end

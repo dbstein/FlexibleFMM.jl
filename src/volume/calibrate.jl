@@ -146,7 +146,7 @@ function calibrate_boxcode(; kernel=Laplace3D(), device=nothing, eltype::Type=Fl
         rd > 1 && (qs = qs[sortperm(rand(length(qs)))])
         for q in qs
             GC.gc()
-            tt = @elapsed (tables = near_tables(K, Val(3), q))
+            tt = @elapsed (tables = near_tables(K, Val(3), q; cache=false))
             keepmin!(tables_time, q, tt)
             mine = filter(c -> c[1][1] == q, cases)
             rd > 1 && (mine = mine[sortperm(rand(length(mine)))])

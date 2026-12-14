@@ -384,15 +384,17 @@ function build_levels(pts::Vector{SVector{D,T}}, perm::Vector{Int}, origin::SVec
 end
 
 """
-    flatten(levels, perm, origin, W0; all_sources=false) -> Tree
+    flatten(levels, perm, origin, W0; all_sources=false, lists=true) -> Tree
 
 Convert the per-level builders to global indices, derive `point_node`, the sibling
 group tables and the interaction lists. With `all_sources` every node counts as
 having sources, whatever its point range: the tree of a box code, whose boxes carry
-densities instead of points.
+densities instead of points. `lists = false` leaves the interaction lists out (an
+empty `ilists`, so an FMM on the tree fails instead of missing its far field): a
+tree only counted, as the box code planner's.
 """
 function flatten(levels::Vector{LevelBuilder{D}}, perm::Vector{Int}, origin::SVector{D,T}, W0::T;
-                 all_sources::Bool=false) where {D,T}
+                 all_sources::Bool=false, lists::Bool=true) where {D,T}
     L = length(levels)
     counts = nnodes.(levels)
     all(>(0), counts) || error("empty level")
@@ -431,8 +433,8 @@ function flatten(levels::Vector{LevelBuilder{D}}, perm::Vector{Int}, origin::SVe
         group_parent[l] = gp
     end
     far_index = far_index_table(Val(D))
-    ilists = build_interaction_lists(Val(D), level_range, cell, parent, child_first,
-                                     colleagues, ghost, has_source, far_index)
+    ilists = lists ? build_interaction_lists(Val(D), level_range, cell, parent, child_first,
+                                             colleagues, ghost, has_source, far_index) : InteractionList[]
     return Tree{D,T}(origin, W0, level_range, cell, level, parent, child_first, points,
                      leaf, ghost, xlist, has_source, colleagues, group_parent, ilists,
                      perm, point_node, far_index, [length(perm)], [points], [perm], [point_node])
@@ -499,7 +501,7 @@ end
 Tree(points::AbstractMatrix{T}; kwargs...) where {T} = Tree(as_svectors(Val(size(points, 1)), points); kwargs...)
 
 """
-    Tree(refine, origin, W0; max_levels=30, ghosts=true)
+    Tree(refine, origin, W0; max_levels=30, ghosts=true, lists=true)
 
 The ghost-cell tree of the box `(origin, W0)` without points, refined by a rule
 instead of a point count: `refine(l, cells)` is called once per level with the
@@ -509,8 +511,10 @@ restriction and ghosts follow as for points, so the result may hold leaves the r
 never saw (the children of restriction splits). Every node counts as having
 sources. `ghosts = false` leaves the ghosts (and the `xlist` flags) out: the tree of
 a box code (`docs/boxcode.md`), whose leaves next to finer ones reach those directly.
+`lists = false` leaves the interaction lists out (`flatten`): a tree only counted.
 """
-function Tree(refine::F, origin::SVector{D,T}, W0::T; max_levels::Integer=30, ghosts::Bool=true) where {F,D,T<:AbstractFloat}
+function Tree(refine::F, origin::SVector{D,T}, W0::T; max_levels::Integer=30, ghosts::Bool=true,
+              lists::Bool=true) where {F,D,T<:AbstractFloat}
     W0 > 0 || throw(ArgumentError("box width must be positive"))
     pts = SVector{D,T}[]                             # no points: every range is empty
     perm = Int[]
@@ -536,7 +540,7 @@ function Tree(refine::F, origin::SVector{D,T}, W0::T; max_levels::Integer=30, gh
     end
     level_restrict!(levels, pts, perm, spts, sperm, origin, W0)
     ghosts && add_ghosts!(levels, pts, perm, spts, sperm, origin, W0)
-    return flatten(levels, perm, origin, W0; all_sources=true)
+    return flatten(levels, perm, origin, W0; all_sources=true, lists=lists)
 end
 
 """

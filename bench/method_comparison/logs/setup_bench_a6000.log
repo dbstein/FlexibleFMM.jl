@@ -1,0 +1,23 @@
+# bench/volume/bench.jl device=cuda precision=float32 wisdom=cuda_f32_wisdom.toml problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate
+# ccblin013 (RTX A6000), 2026-12-14, after the setup changes (docs/boxcode.md, "Setup: the plan and the build")
+  1 dependency successfully precompiled in 14 seconds. 98 already precompiled.
+  28 dependencies successfully precompiled in 168 seconds. 97 already precompiled.
+  1 dependency successfully precompiled in 6 seconds. 105 already precompiled.
+  1 dependency successfully precompiled in 6 seconds. 101 already precompiled.
+  1 dependency successfully precompiled in 1 seconds. 9 already precompiled.
+  4 dependencies successfully precompiled in 12 seconds. 147 already precompiled.
+CPU cascadelake (32 hardware threads, code for native), Julia threads 32, GC threads 32, BLAS threads 16 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, cuda in Float32, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 16 cores
+wisdom imported from cuda_f32_wisdom.toml
+wisdom of Laplace3D for ("CUDABackend", 0, "Float32", ""): this session's BoxWisdom(CUDABackend, Float32, Intel(R) Xeon(R) Gold 6244 CPU @ 3.60GHz, 2026-12-10: 17 bases, p 4 6 8)
+wisdom of Stokeslet3D for ("CUDABackend", 0, "Float32", ""): this session's BoxWisdom(Stokeslet3D, CUDABackend, Float32, Intel(R) Xeon(R) Gold 6244 CPU @ 3.60GHz, 2026-12-10: 12 bases, p 4 6 8)
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.2e-02 | L  4 leaves      120 N      61440 | plan   1.39 build   1.96 first  1.8736 run   0.0003 s |  179.95 M/s | off  0.27 tol·scale | pred run   0.0004 off  0.85
+paper     tol 1e-05 estimate  | refused: plan_boxcode: tol = 1.0e-5 is below the far field's and the arithmetic's error, 1.21e-5 of S at best (max|u|/S = 3.53)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.0e-03 | L  6 leaves      883 N     302869 | plan   1.33 build   0.70 first  2.0530 run   0.0005 s |  566.21 M/s | off  0.31 tol·scale | pred run   0.0006 off  0.98
+two       tol 1e-05 estimate  | q 10 n 12 p8    rt 2.9e-05 | L  6 leaves      967 N     967000 | plan   3.45 build   3.43 first  1.3165 run   0.0027 s |  363.12 M/s | off  0.26 tol·scale | pred run   0.0027 off  0.99
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   6.78 build   1.14 first  0.0044 run   0.0037 s |  884.51 M/s | off  0.53 tol·scale | pred run   0.0039 off  1.00
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 3.8e-05 | L  9 leaves    16815 N   12258135 | plan  29.32 build   3.33 first  0.5756 run   0.0198 s |  619.78 M/s | off  0.28 tol·scale | pred run   0.0228 off  1.00
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.3e-03 | L  5 leaves      484 N    1058508 | plan   3.04 build  13.26 first  1.3229 run   0.0038 s |  276.67 M/s | off  0.48 tol·scale | pred run   0.0041 off  0.89
+flow      tol 1e-05 estimate  | refused: plan_boxcode: tol = 1.0e-5 is below the far field's and the arithmetic's error, 3.49e-5 of S at best (max|u|/S = 0.933)
+# problem=flowmany tol=1e-4 plan=estimate, the same machine and code:
+flowmany  tol 1e-04 estimate  | q  8 n 10 p6    rt 2.8e-04 | L  9 leaves    17305 N   26580480 | plan  73.27 build  21.20 first  1.9665 run   0.1086 s |  244.82 M/s | off  0.35 tol·scale | pred run   0.1167 off  1.00
