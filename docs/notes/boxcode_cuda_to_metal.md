@@ -654,3 +654,35 @@ in 3D"). Nothing in it is CUDA-specific; Metal has never run it.
   and its 64-buffer queue (section 3) are the same for both methods, so the
   translations decide: the black box's sibling groups are fewer and larger GEMMs than
   the cube's parent pairs, which may favour it on Metal.
+
+## 14. The black box's stresslets and pressure (`ka-cpu-perf`)
+
+`BlackBox(K; p, stresslets=true, pressure=true)` takes stresslet densities and gives the
+pressure, for `Stokeslet2D` and `Stokeslet3D`, on the host and on a device
+(`docs/bbfmm.md`, "Stresslets and pressure"). Its far field interpolates an extended
+Stokeslet with one more column (a point source, for the stresslets' flux) or one more row
+(the pressure), so a multipole has D+1 components with `stresslets` and a local D+1 with
+`pressure`. `StokesFMMPlan(…; method=:bb)` turns both on by default.
+
+**What changed in the device code** (`src/device_bbfmm.jl`):
+- `DeviceChebyshev{P,nc,X}` carries the extension in `X` (bit 1 the column, bit 2 the
+  row); `_cheb_nin`/`_cheb_nout` give the multipole and local component counts.
+- The S2M kernel writes `nc + (X & 1)` components; the near field and the leaf
+  evaluations are unchanged.
+- The tensor M2M and L2L kernels take `Val(nk)`, the kernel's own component count: the
+  extra component is halved per level (its scale is the box width), so they fold
+  `α/2` into it where the others take `α`.
+- On a device the extensions need the compressed translations (`tol ≠ 0`, the default)
+  and the class lists; otherwise `device_passes` throws an `ArgumentError`.
+
+On the A6000 in Float32 the extensions cost 1–11% of a matvec at p = 4–6 (the
+translations' ranks grow by about 18% at both); stresslets cost more in the near field
+(31.6 against 23.0 ms at p = 6, 10⁶ uniform points). CUDA in Float64 matches the host to
+1e-13 in 3D. Nothing in it is CUDA-specific; Metal has never run it.
+
+**What to check on the Mac:**
+- `test/test_device_passes.jl`'s three new black box rows (3D with both, 3D with
+  stresslets only, 2D with both) and the pressure block after them, on the CPU backend
+  and on Metal;
+- `bench/method_comparison/bb_stokes_ext.jl` with `MtlArray` in place of `cu`/`CuArray`
+  (its `mover`), for Metal's cost of the extensions.

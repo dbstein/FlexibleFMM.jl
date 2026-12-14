@@ -227,8 +227,12 @@ group, which a computed one is not.
 
 ## Stresslets and pressure in the black box
 
-Neither is implemented (`supports_density(::BlackBox, ::Type{<:Stresslet}) =
-false`, `supports_output(::BlackBox, ::Pressure) = false`). Both fit, at a cost.
+Both are implemented (2026-12-14), but not as this section first proposed. The black
+box interpolates the Stokeslet extended by the source's column and the pressure's row
+(`docs/bbfmm.md`, "Stresslets and pressure"). Compressed as one kernel, the extended
+translations' ranks grow 18% for both extensions, not the 4/3 per side feared below.
+A matvec costs up to 1.1 times the plain one on the A6000 and 1.3–1.5 times on 16
+host cores. The analysis that led there:
 
 The black box takes a singularity that is a differential operator in the source
 applied to the kernel: its moments are that operator applied to the Chebyshev
@@ -250,14 +254,17 @@ With the package's conventions (`d = t − s`, `c = 1/8π`; checked against
   second derivatives, which the black box gives poorly, as the doublet's 0.11 M2L
   error at `p = 6` shows).
 
-So a Stokes black box with stresslets and pressure would carry up to two Laplace
-expansions beside the Stokeslet's, decoupled from it in the translations. On the
-A6000 a Laplace black box costs a quarter of a Stokeslet one at the same order
-(9.4 against 35.6 ms), so each extra expansion would add about a quarter to the
-far field. The source and evaluation kernels would need the new rows. A kernel of
-four components (velocity and pressure out, stokeslet and source in) would do the
-same in the existing code path, but compressed as one it would not keep the blocks
-apart, and its translation ranks would grow.
+So a Stokes black box with stresslets and pressure could carry up to two Laplace
+expansions beside the Stokeslet's, decoupled from it in the translations, each
+adding about a quarter to the far field (a Laplace black box costs a quarter of a
+Stokeslet one at the same order on the A6000). The alternative, taken, is a kernel
+of four components: velocity and pressure out, stokeslet and source in. It runs in
+the existing code path, and needs no derivative of an interpolant at evaluation. The
+source's velocity and the stokeslet's pressure are the same vector, `2c·d/r^D`.
+Scaled by the box width, its blocks scale alike. The pressure is a value of the
+fourth component, not a Laplace dipole's gradient. Doublets, through the source's
+column as `−½ (g·∇_s)` of a point source, lose the spurious pressure that ½∇²
+leaves.
 
 ## How it was measured
 

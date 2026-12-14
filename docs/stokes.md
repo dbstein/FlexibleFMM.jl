@@ -112,10 +112,13 @@ accuracy, level on uniform data (`docs/harmonics.md`).
 The black-box method interpolates the stokeslet, so a singularity must be a
 differential operator in the source applied to the stokeslet: stokeslets (values of
 the basis), rotlets (basis gradient) and doublets (half the basis Laplacian) are
-handled through `accumulate_moments!`. The stresslet's pressure term is not of that
-form with vector moments; supporting it needs an extra dyad-valued moment block per
-node, which is not implemented, so stresslets and the pressure output error with
-the black-box method.
+handled through `accumulate_moments!`. A stresslet is such an operator plus a point
+source of fluid, which no derivative of the stokeslet gives, and the pressure is not
+determined by the velocity's interpolant. With `stresslets=true` and `pressure=true`
+(the defaults of `StokesFMMPlan(...; method=:bb)`) the black box interpolates the
+stokeslet extended by the source's column and the pressure's row
+(`docs/bbfmm.md`, "Stresslets and pressure"); without them, stresslets and the
+pressure output are refused.
 
 In single precision (`precision=Float32`) the Stokes kernel-independent method
 reaches about 5e-3 relative accuracy at `nequiv = 40`, coarser than the scalar

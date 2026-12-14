@@ -10,12 +10,17 @@ method for kernels nothing else covers. It runs in 2D and 3D, on the host and on
 BlackBox(Laplace3D(); p=6)                 # the dimension of a built-in kernel
 BlackBox{3}((s, t) -> exp(-norm(t - s)) / norm(t - s); p=6)   # a function of 3D points
 BlackBox(K; p=8, tol=0)                    # exact translations (no compression)
+BlackBox(Stokeslet3D(); p=6, stresslets=true, pressure=true)   # the Stokes extensions
 ```
 
-- **Densities:** charges and `Dipole`s; for the Stokes kernels stokeslets, `Rotlet`s and
-  `Doublet`s, and tuples of them. No stresslets.
-- **Outputs:** `Potential()` and `Gradient()`. No `Pressure()`: the interpolated kernel
-  is the velocity's.
+- **Densities:** charges and `Dipole`s; for the Stokes kernels stokeslets, `Rotlet`s,
+  `Doublet`s and, with `stresslets=true`, `Stresslet`s, and tuples of them.
+- **Outputs:** `Potential()` and `Gradient()`; for the Stokes kernels, with
+  `pressure=true`, `Pressure()`.
+
+The two Stokes extensions are off by default in `BlackBox` (they cost 1.0–1.5 times
+the plain matvec, below) and on by default in `StokesFMMPlan(...; method=:bb)`;
+`StokesFMMKernel` turns on what its densities and output need.
 
 ## The representation
 
@@ -104,6 +109,85 @@ most of a doublet's field). End to end on 6000 uniform points in 3D, `p = 6`:
 Laplace `8e-6`, gradient `1.1e-5`, Yukawa `9e-6`, Helmholtz `1.1e-5`, stokeslets
 `3.2e-5`, rotlets `1.0e-5`, doublets `5.2e-6`; a non-covariant, non-homogeneous kernel
 `7.9e-5`; Laplace at `p = 4, 6, 8`: `4.6e-4, 8.3e-6, 2.5e-7`.
+
+## Stresslets and pressure
+
+The black box takes any singularity that is a differential operator in the source
+applied to the kernel: its moments are that operator applied to the Chebyshev basis
+(`_row_add`). A stresslet is almost of that form. With the package's conventions
+(`d = t − s`; `c = 1/8π` in 3D, `1/4π` in 2D; checked against `source_field` and
+`target_field` to 1e-14):
+
+    stresslet(f, ν) = −(ν_k f_l + f_k ν_l) ∂_{s_k} [stokeslet column l] − (f·ν)·[point source of fluid]
+
+for the velocity and the pressure alike. The point source's velocity, `2c·d/r^D`, has
+flux through a sphere around the source, which no derivative of the Stokeslet has. So
+the stresslets need a kernel column of their own. The pressure needs a row of its
+own, since the Stokeslet's interpolant determines it only through second derivatives.
+The stokeslet's pressure, `2c (d·f)/r^D`, is the same vector as the source's velocity.
+
+`stresslets=true` and `pressure=true` therefore make the black box interpolate the
+Stokeslet extended by that column and that row (`_BBStokes`):
+
+    [ G      w·k ]      k = pressure_kernel(K, s, t) = 2c·d/r^D,  w the box width
+    [ w·kᵀ   0   ]
+
+- **Multipoles** gain a component: the moments of the stresslets' sources of fluid,
+  `−(f·ν)/w`.
+- **Locals** gain a component: the Chebyshev coefficients of `w·p`.
+- **Per unit width,** every block scales like `G`. The 3D levels still share their
+  operators (homogeneous of degree −1); M2M and L2L halve the extra components from
+  width to width.
+- **The stresslet's moments** are `−scale·(f (ν·∇T_n) + ν (f·∇T_n))` in the Stokeslet
+  components and `−(f·ν)(scale/2)·T_n` in the source's.
+- **The pressure** is the extra component's series times `scale/2`.
+- **The symmetry classes and the compression's parity sectors** treat the extra
+  components as scalars.
+- **Doublets** go through the source's column when it is there. A doublet is
+  `−½ (g·∇_s)` of a point source, so its moments take one derivative instead of two,
+  and its exactly zero pressure stays zero up to the compression's error. Through
+  `½∇²_s G`, the pressure would be ½∇²_s of the interpolated pressure row, whose
+  interpolation error does not vanish.
+
+**Ranks and cost.** The compressed translations' ranks grow less than the components
+do. At `p = 4` and `6` the ranks (`ru × rv`) are `158×158` and `282×282` plain,
+`148×167` and `271×291` with the stresslets, `167×148` and `293×271` with the pressure,
+and `186×186` and `333×333` with both: +18% for both, not +33%. A matvec with
+stokeslets (`bench/method_comparison/bb_stokes_ext.jl`,
+`bench/method_comparison/logs/bb_stokes_ext_a6000.log`):
+
+| | plain | stresslets | pressure | both |
+|---|---|---|---|---|
+| A6000, Float32, 10⁶ uniform, 800 a leaf, `p = 4` | 14.4 ms | 13.7 | 14.0 | 14.6 |
+| the same, `p = 6` | 22.6 | 24.0 | 19.8 | 23.0 |
+| 10⁶ clustered, `p = 4` | 22.9 | 23.9 | 23.2 | 25.4 |
+| the same, `p = 6` | 43.7 | 44.6 | 39.6 | 48.4 |
+| host, 16 cores, Float64, 2·10⁵ uniform, `p = 6` | 478 | 476 | 478 | 607 |
+| the same, `p = 8` | 1038 | 1164 | 1189 | 1589 |
+
+On the GPU the near field dominates and the extensions cost up to 11%. On the host the
+translations dominate and both together cost 1.3–1.5 times the plain matvec, one alone
+up to 1.15 times. A pressure evaluation costs about a velocity's or less. Stresslet
+densities cost more than stokeslets in the near field (31.6 against 23.0 ms, uniform
+`p = 6` on the A6000), as with any method.
+
+**Accuracy.** Against direct sums on 4000 uniform points (Float64, relative to the
+largest value), stresslets' velocities are at least as accurate as stokeslets', and
+pressures more accurate than velocities:
+
+| 3D | stokeslets u | stresslets u | stokeslets p | stresslets p | all four p |
+|---|---|---|---|---|---|
+| `p = 6` | 3.9e-5 | 5.0e-6 | 2.7e-6 | 1.2e-7 | 2.9e-7 |
+| `p = 8` | 1.8e-6 | 3.9e-7 | 1.3e-7 | 7.7e-9 | 2.2e-8 |
+
+In 2D at `p = 10` and `14`: stresslets' velocities 2.5e-7 and 1.3e-9, stresslets'
+pressures 2.2e-10 and 1.0e-12. In Float32 on the A6000: velocities 2e-4 (`p = 4`) and
+1e-5 (`p = 6`), pressures 3e-6 to 1e-5. Through the source's column, doublets' velocities
+are 15–100 times more accurate than through `½∇²_s G`, and their spurious pressure
+(over their velocity gradient, the same units) falls from 1.7e-7 to 4e-10 at `p = 6`
+on uniform points and from 6e-6 to 4e-8 on clustered ones. The cube method gives
+2e-8 and 1.6e-6. A device takes the extensions with the compressed translations only
+(the default; `tol = 0` is refused there).
 
 ## On a device
 

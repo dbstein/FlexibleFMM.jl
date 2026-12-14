@@ -1,0 +1,16 @@
+p6 ppl 100 X0 | build  13.2 s | up   50.7 | down  354.9 | self   72.9 | matvec  478.4 ms | pressure self    NaN
+p6 ppl 100 X1 | build   3.2 s | up   62.4 | down  356.6 | self   57.0 | matvec  475.9 ms | pressure self    NaN
+p6 ppl 100 X2 | build   2.9 s | up   52.7 | down  369.8 | self   55.2 | matvec  477.8 ms | pressure self   32.4
+p6 ppl 100 X3 | build   3.3 s | up   62.4 | down  475.4 | self   69.6 | matvec  607.3 ms | pressure self   33.3
+p6 ppl 300 X0 | build   1.2 s | up   49.5 | down  352.2 | self   69.9 | matvec  471.6 ms | pressure self    NaN
+p6 ppl 300 X1 | build   1.6 s | up   58.2 | down  348.5 | self   57.8 | matvec  464.4 ms | pressure self    NaN
+p6 ppl 300 X2 | build   1.5 s | up   47.7 | down  381.4 | self   57.5 | matvec  486.6 ms | pressure self   33.1
+p6 ppl 300 X3 | build   2.0 s | up   50.9 | down  480.9 | self   70.5 | matvec  602.4 ms | pressure self   46.3
+p8 ppl 100 X0 | build   7.0 s | up  105.7 | down  864.4 | self   67.8 | matvec 1037.9 ms | pressure self    NaN
+p8 ppl 100 X1 | build   9.2 s | up  156.7 | down  942.2 | self   64.8 | matvec 1163.7 ms | pressure self    NaN
+p8 ppl 100 X2 | build   9.3 s | up  107.2 | down 1017.0 | self   64.8 | matvec 1189.0 ms | pressure self   35.3
+p8 ppl 100 X3 | build  11.8 s | up  168.2 | down 1351.3 | self   69.4 | matvec 1589.0 ms | pressure self   35.3
+p8 ppl 300 X0 | build   5.9 s | up  103.8 | down  850.9 | self   74.5 | matvec 1029.2 ms | pressure self    NaN
+p8 ppl 300 X1 | build   8.1 s | up  179.9 | down  979.7 | self   67.5 | matvec 1227.1 ms | pressure self    NaN
+p8 ppl 300 X2 | build   8.3 s | up  100.7 | down 1012.0 | self   64.7 | matvec 1177.4 ms | pressure self   37.7
+p8 ppl 300 X3 | build  11.0 s | up  146.4 | down 1259.7 | self   76.9 | matvec 1483.0 ms | pressure self   49.3

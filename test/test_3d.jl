@@ -270,10 +270,33 @@ odd3(s, t) = (d = t - s; exp(-(2d[1]^2 + 0.5d[2]^2 + d[3]^2)) / sqrt(d[1]^2 + 2d
     τt = [(f3[i], Rotlet(rand3(rng)), Doublet(rand3(rng))) for i in 1:N]
     f, es, et = fmm_vs_direct3(ms, pts, τt, targets; output=Gradient())
     @test es < 2e-4 && et < 2e-4
-    # no stresslets, no pressure (the interpolated kernel is the velocity's)
+    # stresslets and pressure take the extended kernel (`stresslets`, `pressure`); without, refused
     fs = FMM(ms, pts; ppl=40, bbox=(P3(0, 0, 0), 1.0))
     @test_throws ArgumentError build_expansions(fs, pts, [Stresslet(rand3(rng), unit3(rng)) for _ in 1:N])
     @test_throws ArgumentError evaluate_at_sources(fs, build_expansions(fs, pts, f3); output=Pressure())
+    @test_throws ArgumentError BlackBox(Laplace3D(); stresslets=true)
+    strs = [Stresslet(rand3(rng), unit3(rng)) for _ in 1:N]
+    dubs = [Doublet(rand3(rng)) for _ in 1:N]
+    τm = [(f3[i], strs[i], Rotlet(rand3(rng)), dubs[i]) for i in 1:N]
+    for (st, pr) in ((true, false), (false, true), (true, true))
+        mx = BlackBox{3}(KS3; p=6, stresslets=st, pressure=pr)
+        @test FlexibleFMM.supports_density(mx, eltype(strs)) == st && FlexibleFMM.supports_output(mx, Pressure()) == pr
+        # measured at most 1.3e-4, 3.0e-5, 3.1e-6, 1.0e-6, 6.5e-6, 6.0e-6, 1.6e-4 (clustered sources)
+        for (dname, τs, out, tol) in (("stresslets", strs, Potential(), 4e-4), ("stresslets", strs, Gradient(), 1e-4),
+                                      ("all four", τm, Potential(), 2e-5), ("all four", τm, Gradient(), 1e-5),
+                                      ("forces", f3, Pressure(), 3e-5), ("stresslets", strs, Pressure(), 3e-5),
+                                      ("all four", τm, Pressure(), 5e-4))
+            (FlexibleFMM.supports_density(mx, eltype(τs)) && FlexibleFMM.supports_output(mx, out)) || continue
+            f, es, et = fmm_vs_direct3(mx, pts, τs, targets; output=out)
+            @test es < tol && et < tol
+        end
+    end
+    # the doublets' pressure, exactly 0: through the extended column, over their velocity gradient
+    # (the same units), 3.6e-8 measured (6.3e-6 by ½∇² of the interpolated kernel, without it)
+    mx = BlackBox{3}(KS3; p=6, stresslets=true, pressure=true)
+    fx = FMM(mx, pts; ppl=40, bbox=(P3(0, 0, 0), 1.0))
+    gref = maximum(opnorm, direct_self(KS3, pts, dubs; output=Gradient()))
+    @test maximum(abs, evaluate_at_sources(fx, build_expansions(fx, pts, dubs); output=Pressure())) < 2e-7 * gref
 end
 
 @testset "tiny trees in 3D" begin
@@ -398,14 +421,24 @@ end
     u1 = StokesFMMKernel(reduce(hcat, srcs); stokeslets=stk, ppl=30)
     @test mrd(u1, direct_self(KS3, srcs, stk)) < 1e-5
     @test_throws ArgumentError StokesFMMPlan(srcs; method=:ki)
-    # the black box (p = 8): stokeslets and doublets; no stresslets
+    # the black box (p = 8): every singularity and the pressure; without the extensions, refused
     pb = StokesFMMPlan(srcs; targets=tg, ppl=30, method=:bb)
     @test pb.fmm.method isa BlackBox{3}
-    τb = stokes_densities(N; weights=w, stokeslets=stk, doublets=dub)
     ub = Vector{P3}(undef, 500)
-    stokes_fmm_eval!(ub, pb; weights=w, stokeslets=stk, doublets=dub)
+    stokes_fmm_eval!(ub, pb; weights=w, stokeslets=stk, stresslets=strs, stressvecs=nu, doublets=dub)
+    @test mrd(ub, direct(KS3, srcs, τ, tg)) < 3e-5
+    pp = Vector{Float64}(undef, 500)
+    stokes_fmm_eval!(pp, pb; weights=w, stokeslets=stk, stresslets=strs, stressvecs=nu, doublets=dub, output=Pressure())
+    @test mrd(pp, direct(KS3, srcs, τ, tg; output=Pressure())) < 3e-5          # 1.0e-5 measured
+    pb0 = StokesFMMPlan(srcs; targets=tg, ppl=30, method=:bb, stresslets=false, pressure=false)
+    τb = stokes_densities(N; weights=w, stokeslets=stk, doublets=dub)
+    stokes_fmm_eval!(ub, pb0; weights=w, stokeslets=stk, doublets=dub)
     @test mrd(ub, direct(KS3, srcs, τb, tg)) < 5e-5                # 1.8e-5 measured: the doublets
-    @test_throws ArgumentError stokes_fmm_eval!(ub, pb; weights=w, stokeslets=stk, stresslets=strs, stressvecs=nu)
+    @test_throws ArgumentError stokes_fmm_eval!(ub, pb0; weights=w, stokeslets=stk, stresslets=strs, stressvecs=nu)
+    @test_throws ArgumentError stokes_fmm_eval!(pp, pb0; weights=w, stokeslets=stk, output=Pressure())
+    # one shot: the extensions the densities and the output need
+    u1 = StokesFMMKernel(reduce(hcat, srcs); targets=tg, stresslets=strs, stressvecs=nu, ppl=30, method=:bb)
+    @test mrd(u1, direct(KS3, srcs, stokes_densities(N; stresslets=strs, stressvecs=nu), tg)) < 3e-5   # 1.0e-5 measured
 end
 
 @testset "3D accuracy table" begin

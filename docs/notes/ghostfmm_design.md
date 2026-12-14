@@ -460,9 +460,15 @@ From FlexibleFMM's measurements, in rough order of importance:
 
    Scripts and logs are in `bench/method_comparison/` (`pocl_*`, `ka_cpu_*`,
    `threads_*`; the Mac's `mac_*`).
-2. **Stresslets and pressure** fit the black box with one extra scalar Laplace
-   expansion each, about +25% on the far field per expansion
-   (`docs/notes/method_comparison.md`).
+2. **Stresslets and pressure** are in FlexibleFMM's black box (2026-12-14), as an
+   extended kernel rather than extra Laplace expansions. The Stokeslet gets the
+   point source's column and the pressure's row, `[G w·k; w·kᵀ 0]`. Both together
+   cost up to 1.1 times a plain matvec on a GPU and 1.3–1.5 times on a CPU
+   (`docs/bbfmm.md`). For GhostFMM the lesson is general: a density outside a kernel's
+   source derivatives, or an output outside its target derivatives, is one more
+   kernel column or row. Such a kernel is rectangular, its blocks scaled to scale
+   alike, its symmetry classes and parity sectors taking the new components as
+   scalars.
 3. **High orders on clustered points:** from `p = 10` to 12 the black box's GEMM time
    quadruples (12 → 50 ms, H100, Float64) for a rank 1.5 times larger. The likely cause
    is projecting `p³` coefficients per box onto the bases. It was not investigated.
@@ -499,8 +505,9 @@ From FlexibleFMM's measurements, in rough order of importance:
 2. **The particle FMM core** on KernelAbstractions:
    - the ghost-cell tree, the black box operators and their compression, the passes
      with their transposed mode, the near field;
-   - charges, dipoles and the Stokes densities without stresslets; potential and
-     gradient, at targets and at sources; batched right-hand sides;
+   - charges, dipoles and the Stokes densities with stresslets (the extended
+     kernel, open problem 2); potential, gradient and pressure, at targets and at
+     sources; batched right-hand sides;
    - built-in and user kernels, 2D and 3D, on CUDA, Metal (Float32) and the CPU;
    - tested against FlexibleFMM and direct sums, and benchmarked against
      `docs/notes/method_comparison.md`.
@@ -508,6 +515,7 @@ From FlexibleFMM's measurements, in rough order of importance:
    positions and kernel parameters; dual inputs split at the API; dot-product tests.
 4. **The box code:** the black box box code on devices (in FlexibleFMM since
    2026-12-13, untuned), its tables for user kernels and a planner.
-5. **Stokes complete:** stresslets and pressure, and the stresslet's adjoint output.
+5. **Stokes complete:** the stresslet's adjoint output (stresslets and pressure come
+   with milestone 2).
 6. **High accuracy:** the GEMMs at `p ≥ 12`, the build, and a planner for the particle
    FMM.

@@ -6,14 +6,17 @@
 
 """
     StokesFMMPlan(sources; targets=nothing, method=nothing, nequiv=60, p=nothing, pc=nothing,
-                  d=0.1, ppl=50, bbox=nothing, precision=Float64, cache=nothing)
+                  d=0.1, ppl=50, bbox=nothing, precision=Float64, cache=nothing,
+                  stresslets=true, pressure=true)
 
 Tree and operators for a fixed geometry (`sources` and, if given, `targets`, both
 vectors of `SVector` or `D × N` matrices). `method` is `:ki` (kernel independent on
 circles, `nequiv` points; 2D), `:square` or `:cube` (synonyms: kernel independent
 on square/cube surfaces, `p` points per edge, `pc = 2p` on the large surface, margin
-`d`, spectral translations; any dimension) or `:bb` (black box, order `p`; stokeslets, doublets and rotlets,
-velocity and its gradient; 2D and 3D). The first two support every singularity and the pressure. The
+`d`, spectral translations; any dimension) or `:bb` (black box, order `p`; 2D and 3D). All three support
+every singularity and the pressure; the black box's stresslets and pressure cost it up to 1.1 times a
+matvec on a GPU and 1.3–1.5 on a CPU, and `stresslets=false` or `pressure=false` leaves them out (then
+refused). The
 defaults are `:ki` in 2D and `:cube` in 3D, with `p = 12` in 2D and `p = 8` in 3D; `:harmonics` is the analytic Stokes method
 in 3D (`p = 16`, `tol > 0` for low-rank translations; no rotlets).
 """
@@ -40,7 +43,7 @@ _values(pts::AbstractVector{<:SVector{D}}) where {D} = [SVector{D}(map(_value, p
 function StokesFMMPlan(sources; targets=nothing, method::Union{Nothing,Symbol}=nothing, nequiv::Integer=60,
                        p::Union{Nothing,Integer}=nothing, pc::Union{Nothing,Integer}=nothing, d::Real=0.1,
                        ppl::Union{Nothing,Integer}=nothing, bbox=nothing, precision::Type{<:AbstractFloat}=Float64,
-                       cache=nothing, tol::Real=0)
+                       cache=nothing, tol::Real=0, stresslets::Bool=true, pressure::Bool=true)
     D = point_dimension(sources)
     method === nothing && (method = D == 2 ? :ki : :cube)
     ppl === nothing && (ppl = D == 2 ? 50 : 200)             # 3D trees fragment on surfaces and fibres (docs/kifmm.md)
@@ -49,7 +52,7 @@ function StokesFMMPlan(sources; targets=nothing, method::Union{Nothing,Symbol}=n
     K = stokeslet_kernel(Val(D), precision)
     m = method === :ki ? KernelIndependent(K; nequiv=nequiv) :
         method === :square || method === :cube ? CubeKernelIndependent{D}(K; p=p, pc=pc, d=d) :
-        method === :bb ? BlackBox(K; p=p) :
+        method === :bb ? BlackBox(K; p=p, stresslets=stresslets, pressure=pressure) :
         method === :harmonics ? StokesHarmonics(K; p=p, tol=tol) :
         throw(ArgumentError("method must be :ki, :square (= :cube), :bb or :harmonics"))
     pts = _values(as_svectors(Val(D), sources))
@@ -164,7 +167,9 @@ function StokesFMMKernel!(velocities::AbstractVector, sources; weights=nothing, 
     srcs = as_svectors(Val(D), sources)
     self = targets === nothing || sources === targets || force_self_eval
     tgts = self ? nothing : as_svectors(Val(D), targets)
-    plan = StokesFMMPlan(srcs; targets=tgts, kwargs...)
+    # the black box's extensions, as the densities and the output need them (unless given)
+    kw = merge((stresslets=stresslets !== nothing, pressure=output isa Pressure), kwargs)
+    plan = StokesFMMPlan(srcs; targets=tgts, kw...)
     return stokes_fmm_eval!(velocities, plan; stokeslets=stokeslets, stresslets=stresslets,
                             stressvecs=stressvecs, doublets=doublets, weights=weights,
                             sources=srcs, targets=tgts, output=output)

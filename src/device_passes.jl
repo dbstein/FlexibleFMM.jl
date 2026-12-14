@@ -189,6 +189,8 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
     t_start = time()
     m isa AbstractKernelIndependent || m isa HarmonicMethod || m isa BlackBox ||
         throw(ArgumentError("the device passes are written for the kernel-independent, harmonic and black-box methods"))
+    m isa BlackBox && _bb_x(m) != 0 && !(_bb_compressed(m) && class_lists) &&
+        throw(ArgumentError("on a device the black box's stresslets and pressure take its compressed translations (tol ≠ 0)"))
     K = m.kernel
     L = nlevels(dt)
     nc = 1 << D

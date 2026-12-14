@@ -64,12 +64,19 @@ odd3d(s, t) = (d = t - s; exp(-sum(abs2, d)) / sqrt(sum(abs2, d) + 0.01d[1]^2))
          n -> [(randn(rng), Dipole(randn(rng, P3))) for _ in 1:n], 3e-4),                 # 9.7e-5 measured: the dipoles
         ("Stokes 3D: forces, rotlets, doublets", BlackBox(Stokeslet3D(); p=4),
          n -> [(randn(rng, P3), Rotlet(randn(rng, P3)), Doublet(randn(rng, P3))) for _ in 1:n], 2e-3),
+        ("Stokes 3D: stresslets and pressure", BlackBox(Stokeslet3D(); p=4, stresslets=true, pressure=true),
+         n -> [(randn(rng, P3), Stresslet(randn(rng, P3), normalize(randn(rng, P3))), Rotlet(randn(rng, P3)),
+                Doublet(randn(rng, P3))) for _ in 1:n], 2e-3),
+        ("Stokes 3D: stresslets only", BlackBox(Stokeslet3D(); p=4, stresslets=true),
+         n -> [Stresslet(randn(rng, P3), normalize(randn(rng, P3))) for _ in 1:n], 2e-3),
         ("Yukawa 3D (operators by level)", BlackBox(Yukawa3D(2.0); p=4), n -> randn(rng, n), 1e-3),
         ("Helmholtz 3D (complex)", BlackBox(Helmholtz3D(2.0); p=4), n -> randn(rng, n), 1e-3),
         ("a kernel of no closed form", BlackBox{3}(odd3d; p=4), n -> randn(rng, n), 2e-3),
         ("Laplace 2D", BlackBox(Laplace2D(); p=8), n -> randn(rng, n), 1e-6),
         ("Stokes 2D", BlackBox(Stokeslet2D(); p=8), n -> [(randn(rng, P2), Rotlet(randn(rng)), Doublet(randn(rng, P2))) for _ in 1:n],
-         1e-6))
+         1e-6),
+        ("Stokes 2D: stresslets and pressure", BlackBox(Stokeslet2D(); p=8, stresslets=true, pressure=true),
+         n -> [(randn(rng, P2), Stresslet(randn(rng, P2), normalize(randn(rng, P2))), Doublet(randn(rng, P2))) for _ in 1:n], 1e-6))
     D = FlexibleFMM.dimension(m)
     N = 4000
     pts = D == 3 ? mixed_points3(rng, N) : mixed_points(rng, N)
@@ -89,6 +96,13 @@ odd3d(s, t) = (d = t - s; exp(-sum(abs2, d)) / sqrt(sum(abs2, d) + 0.01d[1]^2))
     device_matvec!(u, plan, ds; sorted=true)
     @test mrd(u, uh) < 1e-12
     @test mrd(u, direct_self(m.kernel, pts, τ)) < dtol
+    if FlexibleFMM.supports_output(m, Pressure())             # the pressure: the locals' last component
+        ph = evaluate_at_sources(f, st; output=Pressure())
+        pu = similar(ph)
+        device_matvec!(pu, plan, ds; sorted=true, output=Pressure())
+        @test mrd(pu, ph) < 1e-12
+        @test mrd(pu, direct_self(m.kernel, pts, τ; output=Pressure())) < dtol
+    end
     if comp
         # the lists of targets with points and without (the groups depend on the points' fill)
         @test any(!isnothing, b.lists) && any(!isnothing, b.elists)

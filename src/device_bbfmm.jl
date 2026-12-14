@@ -4,16 +4,22 @@
 # Chebyshev series. Its M2M and L2L are dense GEMMs and its translations the class
 # GEMMs of the device plan (`_device_plan`), as the other methods'.
 
-struct DeviceChebyshev{P,nc,V,A}
+# nc: the kernel's components; X: the extended Stokeslet's (`_BBStokes`; bit 1 a multipole component, bit 2 a
+# local one, after the kernel's)
+struct DeviceChebyshev{P,nc,X,V,A}
     scales::V             # 2/w per level
     t1d::A                # P × P × 2: the 1-D factors B_δ of the children's L2L (M2M: their transposes), δ = 0, 1
 end
-DeviceChebyshev{P,nc}(scales::V, t1d::A) where {P,nc,V,A} = DeviceChebyshev{P,nc,V,A}(scales, t1d)
-Adapt.adapt_structure(to, far::DeviceChebyshev{P,nc}) where {P,nc} =
-    DeviceChebyshev{P,nc}(Adapt.adapt(to, far.scales), Adapt.adapt(to, far.t1d))
+DeviceChebyshev{P,nc,X}(scales::V, t1d::A) where {P,nc,X,V,A} = DeviceChebyshev{P,nc,X,V,A}(scales, t1d)
+Adapt.adapt_structure(to, far::DeviceChebyshev{P,nc,X}) where {P,nc,X} =
+    DeviceChebyshev{P,nc,X}(Adapt.adapt(to, far.scales), Adapt.adapt(to, far.t1d))
+# the components of the multipoles and of the locals
+_cheb_nin(::DeviceChebyshev{P,nc,X}) where {P,nc,X} = nc + (X & 1)
+_cheb_nout(::DeviceChebyshev{P,nc,X}) where {P,nc,X} = nc + ((X >> 1) & 1)
 
 _device_far(ops::Vector, m::BlackBox{D,K,P}, L::Int, to, ::Val{D}, R::Type=floattype(m.kernel)) where {D,K,P} =
-    DeviceChebyshev{P,ncomp(m.kernel, Val(D))}(to(R[ops[l].extra.scale for l in 1:L]), to(R.(bb_child_factors(P, floattype(m.kernel)))))
+    DeviceChebyshev{P,ncomp(m.kernel, Val(D)),_bb_x(m)}(to(R[ops[l].extra.scale for l in 1:L]),
+                                                        to(R.(bb_child_factors(P, floattype(m.kernel)))))
 
 # the far field of leaf i at the targets xs, onto accs: its local series (`_bb_local`, as `l2t`)
 @inline function _leaf_far(far::DeviceChebyshev{P,nc}, locals, i, level, centers, xs, accs, K, output, ::Val{D}, ::Val) where {P,nc,D}
@@ -57,8 +63,8 @@ end
 # `accumulate_moments!`): the values along x as vectors, its own degrees of the other
 # axes by the recurrence. The rows of a node are neighbouring work-items, which read
 # the same source at once.
-@kernel function _s2m_cheb_kernel!(M, @Const(nodes), @Const(centers), @Const(level), far::DeviceChebyshev{P,nc}, @Const(gplo),
-                                   @Const(gphi), sources, τ, ::Val{D}) where {P,nc,D}
+@kernel function _s2m_cheb_kernel!(M, @Const(nodes), @Const(centers), @Const(level), far::DeviceChebyshev{P,nk,X}, @Const(gplo),
+                                   @Const(gphi), sources, τ, ::Val{D}) where {P,nk,X,D}
     g = @index(Global, Linear)
     @inbounds begin
         nr = Int32(P^(D - 1))
@@ -70,6 +76,7 @@ end
         node = Int(nodes[q])
         c = centers[node]
         s = far.scales[Int(level[node])]
+        nc = nk + (X & 1)                               # the multipoles' components (a stresslet's source of fluid)
         acc = _row_zeros(eltype(M), Val(P), Val(nc))
         acc = _s2m_cheb_groups(acc, sources, τ, gplo, gphi, node, c, s, k, l, Val(P), Val(D), 1)
         N = P^D
@@ -833,8 +840,9 @@ end
     return nothing
 end
 # Mp[:, parent] = α·M2M of the children (the group's 2^D consecutive nodes from c0 + 2^D·g), component k
-@kernel function _bb_m2m_kernel!(Mp, @Const(T1), @Const(gparent), c0::Int, α, ::Val{P}, ::Val{D}, ::Val{nc}, ::Val{N}, ::Val{S1},
-                                 ::Val{S2}) where {P,D,nc,N,S1,S2}
+# (nc components, those from nk on halved: the extended Stokeslet's, per unit width)
+@kernel function _bb_m2m_kernel!(Mp, @Const(T1), @Const(gparent), c0::Int, α, ::Val{P}, ::Val{D}, ::Val{nc}, ::Val{nk}, ::Val{N},
+                                 ::Val{S1}, ::Val{S2}) where {P,D,nc,nk,N,S1,S2}
     w = @index(Group, Linear) - 1
     l = Int(@index(Local, Linear))                 # a UInt32 on Metal
     gs = @groupsize()[1]
@@ -842,6 +850,7 @@ end
     b2 = @localmem eltype(Mp) (S2,)
     g = w ÷ nc
     k = w - g * nc
+    αk = k < nk ? α : α / 2
     Nm = size(Mp, 1)
     si = (c0 - 1 + (1 << D) * g) * Nm + k * N
     so = (Int(gparent[g+1]) - 1) * Nm + k * N
@@ -851,16 +860,16 @@ end
         @synchronize
         _bb_fold!(b2, 0, N, b1, 0, N, T1, 2, one_, Val(P), Val(N), Val(P), l, gs)
         @synchronize
-        _bb_fold!(Mp, so, N, b2, 0, N, T1, 1, α, Val(P), Val(N), Val(P * P), l, gs)
+        _bb_fold!(Mp, so, N, b2, 0, N, T1, 1, αk, Val(P), Val(N), Val(P * P), l, gs)
     else
         _bb_fold!(b1, 0, N, Mp, si, Nm, T1, 2, one_, Val(P), Val(N), Val(1), l, gs)
         @synchronize
-        _bb_fold!(Mp, so, N, b1, 0, N, T1, 1, α, Val(P), Val(N), Val(P), l, gs)
+        _bb_fold!(Mp, so, N, b1, 0, N, T1, 1, αk, Val(P), Val(N), Val(P), l, gs)
     end
 end
 # Pl[:, children] += α·L2L of the parent (gparent[g]) into the group's 2^D consecutive nodes from c0 + 2^D·g
-@kernel function _bb_l2l_kernel!(Pl, @Const(T1), @Const(gparent), c0::Int, α, ::Val{P}, ::Val{D}, ::Val{nc}, ::Val{N}, ::Val{S1},
-                                 ::Val{S2}) where {P,D,nc,N,S1,S2}
+@kernel function _bb_l2l_kernel!(Pl, @Const(T1), @Const(gparent), c0::Int, α, ::Val{P}, ::Val{D}, ::Val{nc}, ::Val{nk}, ::Val{N},
+                                 ::Val{S1}, ::Val{S2}) where {P,D,nc,nk,N,S1,S2}
     w = @index(Group, Linear) - 1
     l = Int(@index(Local, Linear))                 # a UInt32 on Metal
     gs = @groupsize()[1]
@@ -868,6 +877,7 @@ end
     b2 = @localmem eltype(Pl) (S2,)
     g = w ÷ nc
     k = w - g * nc
+    αk = k < nk ? α : α / 2
     Nl = size(Pl, 1)
     si = (Int(gparent[g+1]) - 1) * Nl + k * N
     so = (c0 - 1 + (1 << D) * g) * Nl + k * N
@@ -877,35 +887,37 @@ end
         @synchronize
         _bb_unfold!(b2, 0, N, b1, 0, N, T1, 2, one_, false, Val(P), Val(N), Val(P), l, gs)
         @synchronize
-        _bb_unfold!(Pl, so, Nl, b2, 0, N, T1, 4, α, true, Val(P), Val(N), Val(P * P), l, gs)
+        _bb_unfold!(Pl, so, Nl, b2, 0, N, T1, 4, αk, true, Val(P), Val(N), Val(P * P), l, gs)
     else
         _bb_unfold!(b1, 0, N, Pl, si, N, T1, 1, one_, false, Val(P), Val(N), Val(1), l, gs)
         @synchronize
-        _bb_unfold!(Pl, so, Nl, b1, 0, N, T1, 2, α, true, Val(P), Val(N), Val(P), l, gs)
+        _bb_unfold!(Pl, so, Nl, b1, 0, N, T1, 2, αk, true, Val(P), Val(N), Val(P), l, gs)
     end
 end
 # whether the group's passes go by the tensor kernels: local memory, and its 6·P³ (3D; 2D: 3·P²) entries in 48 KiB
 _bb_tensor(::DeviceChebyshev{P}, ::Val{D}, ::Type{T}, backend) where {P,D,T} =
     _local_tiles(backend) && (D == 3 ? 6 : 3) * P^D * sizeof(T) <= 48 * 1024
-function _m2m_level!(far::DeviceChebyshev{P,nc}, plan::DevicePlan{D}, l::Int, backend) where {P,nc,D}
+function _m2m_level!(far::DeviceChebyshev{P,nk}, plan::DevicePlan{D}, l::Int, backend) where {P,nk,D}
     Mp = plan.multipoles
     _bb_tensor(far, Val(D), eltype(Mp), backend) || return invoke(_m2m_level!, Tuple{Any,DevicePlan,Int,Any}, far, plan, l, backend)
     ng = plan.nl[l+1] >> D
     ng == 0 && return plan
     N = P^D
     gs = D == 3 ? 128 : 64
+    nc = _cheb_nin(far)
     _bb_m2m_kernel!(backend, gs)(Mp, far.t1d, plan.group_parent[l+1], plan.lo[l+1], eltype(Mp)(plan.m2m_scale[l]), Val(P), Val(D),
-                                 Val(nc), Val(N), Val(2^(D - 1) * N), Val(max(1, 2^(D - 2) * N)); ndrange=gs * ng * nc)
+                                 Val(nc), Val(nk), Val(N), Val(2^(D - 1) * N), Val(max(1, 2^(D - 2) * N)); ndrange=gs * ng * nc)
     return plan
 end
-function _l2l_level!(far::DeviceChebyshev{P,nc}, plan::DevicePlan{D}, l::Int, backend) where {P,nc,D}
+function _l2l_level!(far::DeviceChebyshev{P,nk}, plan::DevicePlan{D}, l::Int, backend) where {P,nk,D}
     Pl = plan.plocals
     _bb_tensor(far, Val(D), eltype(Pl), backend) || return invoke(_l2l_level!, Tuple{Any,DevicePlan,Int,Any}, far, plan, l, backend)
     ng = plan.nl[l] >> D
     ng == 0 && return plan
     N = P^D
     gs = D == 3 ? 128 : 64
+    nc = _cheb_nout(far)
     _bb_l2l_kernel!(backend, gs)(Pl, far.t1d, plan.group_parent[l], plan.lo[l], eltype(Pl)(plan.l2l_scale[l-1]), Val(P), Val(D),
-                                 Val(nc), Val(N), Val(2N), Val(D == 3 ? 4N : 1); ndrange=gs * ng * nc)
+                                 Val(nc), Val(nk), Val(N), Val(2N), Val(D == 3 ? 4N : 1); ndrange=gs * ng * nc)
     return plan
 end

@@ -30,16 +30,30 @@
 # where that is larger: a box code's 0.3·tol (`_boxcode`), which knows its tolerance.
 # The compressed operators of the offsets are not related by signed permutations (the
 # bases mix the coefficients), so they are kept per offset.
+#
+# Stresslets and pressure (the Stokeslets'; `X`, `stresslets`/`pressure`): the far field
+# interpolates the Stokeslet extended by a column and a row (`_BBStokes`), [G w·k; w·kᵀ 0],
+# k the pressure kernel (2c·d/r^D: the velocity of a point source of fluid and the
+# pressure of a stokeslet), w the box width. The multipoles then carry a fourth (2D:
+# third) component, the moments of the stresslets' sources of fluid −(f·ν) per unit
+# width, and the locals the coefficients of w·p: a stresslet is −(ν_k f_l + f_k ν_l)
+# ∂_{s_k} of the stokeslet's columns plus −(f·ν) times the source's (velocity and
+# pressure both), a stokeslet's, doublet's or rotlet's pressure that of its own
+# moments through the row. Per unit width, the blocks scale as G (homogeneous of
+# degree −1 in 3D, the levels sharing their operators), and M2M and L2L halve the
+# extra components.
 
-struct BlackBox{D,K,P,C} <: AbstractMethod
+struct BlackBox{D,K,P,C,X} <: AbstractMethod
     kernel::K
     tol::Float64              # compression: NaN by the interpolation error, 0 none, else the relative cutoff
     floor::Float64            # with tol NaN, the least cutoff (a box code's, from its tolerance; 0 none)
 end
+# X: the Stokeslet's extensions (bit 1: the sources of fluid of stresslets, a multipole component; bit 2: the
+# pressure, a local component)
 
 """
-    BlackBox(kernel; p=8, tol=nothing)
-    BlackBox{D}(kernel; p=8, tol=nothing)
+    BlackBox(kernel; p=8, tol=nothing, stresslets=false, pressure=false)
+    BlackBox{D}(kernel; p=8, tol=nothing, stresslets=false, pressure=false)
 
 The black-box (Chebyshev interpolation) method with `p` points per dimension, in `D`
 dimensions: that of a built-in kernel (3 for `Laplace3D`, `Helmholtz3D`, `Yukawa3D`,
@@ -49,21 +63,29 @@ above `tol` times the largest (`tol=nothing`: a hundredth of the interpolation e
 the method measures at each width, and in a `BoxCode` no less than 0.3 times the box
 code's `tol`; `tol=0`: no compression, the dense operators, one per symmetry class for
 a covariant kernel). Densities: charges, dipoles, and for the
-Stokes kernels stokeslets, rotlets and doublets (no stresslets); outputs: the
-potential and its gradient (no pressure). On a device (`DevicePlan`) the compressed
-translations go by sibling groups and by offset, the passes by tensor products
-(`docs/bbfmm.md`).
+Stokes kernels stokeslets, rotlets, doublets and, with `stresslets=true`, stresslets;
+outputs: the potential and its gradient and, with `pressure=true`, the pressure
+(Stokes). The two extend the interpolated kernel by a column and a row: a matvec
+costs up to 1.1 times the plain one on a GPU and 1.3–1.5 times on a CPU (both; one
+alone up to 1.15), so they are off unless asked for (`StokesFMMPlan(...; method=:bb)`
+asks for both by default; `docs/bbfmm.md`). On
+a device (`DevicePlan`) the compressed translations go by sibling groups and by
+offset, the passes by tensor products (`docs/bbfmm.md`).
 """
-function BlackBox{D}(kernel; p::Integer=8, tol::Union{Nothing,Real}=nothing) where {D}
+function BlackBox{D}(kernel; p::Integer=8, tol::Union{Nothing,Real}=nothing, stresslets::Bool=false,
+                     pressure::Bool=false) where {D}
     D in (2, 3) || throw(ArgumentError("the black-box method is written for 2 and 3 dimensions"))
     p >= 2 || throw(ArgumentError("p must be at least 2"))
     t = tol === nothing ? NaN : Float64(tol)
     (isnan(t) || t >= 0) || throw(ArgumentError("tol must be nonnegative"))
-    return BlackBox{D,typeof(kernel),Int(p),t != 0}(kernel, t, 0.0)
+    X = (stresslets ? 1 : 0) | (pressure ? 2 : 0)
+    X == 0 || kernel isa (D == 2 ? Stokeslet2D : Stokeslet3D) ||
+        throw(ArgumentError("stresslets and pressure are the Stokeslet's (Stokeslet$(D)D)"))
+    return BlackBox{D,typeof(kernel),Int(p),t != 0,X}(kernel, t, 0.0)
 end
 # the method with the default cutoff no finer than `floor` (a box code's, from its tolerance)
-_bb_with_floor(m::BlackBox{D,K,P,C}, floor::Real) where {D,K,P,C} = BlackBox{D,K,P,C}(m.kernel, m.tol, Float64(floor))
-BlackBox(kernel; p::Integer=8, tol::Union{Nothing,Real}=nothing) = BlackBox{_bb_dimension(kernel)}(kernel; p=p, tol=tol)
+_bb_with_floor(m::BlackBox{D,K,P,C,X}, floor::Real) where {D,K,P,C,X} = BlackBox{D,K,P,C,X}(m.kernel, m.tol, Float64(floor))
+BlackBox(kernel; kwargs...) = BlackBox{_bb_dimension(kernel)}(kernel; kwargs...)
 _bb_dimension(K) = 2
 _bb_dimension(::Union{Laplace3D,Helmholtz3D,Yukawa3D,Stokeslet3D}) = 3
 
@@ -79,6 +101,41 @@ function operators_type(m::BlackBox{D}) where {D}
     return LevelOperators{T,R,BBExtras{D,R,T},L}
 end
 expansion_length(m::BlackBox{D,K,P}) where {D,K,P} = ncomp(m.kernel, Val(D)) * P^D
+# the extensions (`X`), the kernel's components and those of the multipoles and locals
+_bb_x(::BlackBox{D,K,P,C,X}) where {D,K,P,C,X} = X
+_bb_nc(m::BlackBox{D}) where {D} = ncomp(m.kernel, Val(D))
+_bb_nin(m::BlackBox) = _bb_nc(m) + (_bb_x(m) & 1)
+_bb_nout(m::BlackBox) = _bb_nc(m) + ((_bb_x(m) >> 1) & 1)
+multipole_length(m::BlackBox{D,K,P}) where {D,K,P} = _bb_nin(m) * P^D
+partial_multipole_length(m::BlackBox) = multipole_length(m)
+local_length(m::BlackBox{D,K,P}) where {D,K,P} = _bb_nout(m) * P^D
+partial_local_length(m::BlackBox) = local_length(m)
+
+"""
+    _BBStokes{X}(kernel, w)
+
+The Stokeslet `kernel` extended for the black box's far field at box width `w`: with
+`X & 1` a column, the velocity of a point source of fluid of strength 1/w, with `X & 2`
+a row, w times the pressure: `[G w·k; w·kᵀ 0]`, `k = pressure_kernel(kernel, s, t)`
+(2c·d/r^D both). Every block then scales as G.
+"""
+struct _BBStokes{X,K,R}
+    kernel::K
+    w::R
+end
+floattype(E::_BBStokes) = floattype(E.kernel)
+@inline function (E::_BBStokes{X})(s::SVector, t::SVector) where {X}
+    G = E.kernel(s, t)
+    k = E.w * pressure_kernel(E.kernel, s, t)
+    X == 1 && return hcat(G, k)
+    X == 2 && return vcat(G, transpose(k))
+    return vcat(hcat(G, k), hcat(transpose(k), SMatrix{1,1}(zero(eltype(G)))))
+end
+# the far field's kernel at width w: the method's, or extended
+_bb_far_kernel(m::BlackBox, w) =
+    _bb_x(m) == 0 ? m.kernel : _BBStokes{_bb_x(m),typeof(m.kernel),floattype(m.kernel)}(m.kernel, floattype(m.kernel)(w))
+# M2M and L2L per component: the extended components (per unit width, `_BBStokes`) halve from width to width
+_bb_component_scales(::Type{R}, nc::Int, n::Int) where {R} = Diagonal(R[b <= nc ? 1 : 1 // 2 for b in 1:n])
 near_kernel(m::BlackBox) = m.kernel
 function operator_eltype(m::BlackBox{D}) where {D}
     R = floattype(m.kernel)
@@ -148,24 +205,26 @@ function tensor_vandermonde(points::AbstractVector{SVector{D,R}}, p::Int) where 
 end
 
 """
-    bb_symmetry_classes(::Val{D}, p, nc) -> SymmetryClasses
+    bb_symmetry_classes(::Val{D}, p, nc, es=0, et=es) -> SymmetryClasses
 
 The classes of the far offsets for the black-box expansions (`nc` components of `p^D`
-Chebyshev coefficients, component major) and per offset the signed permutation of
-the entries for the element `g` taking the class's representative to it: entry
-`(b, n)` of `P_g·x` is `σ_b·s(n)·x[(perm[b], n′)]`, with `n′` the tensor index `n`
-with its axes permuted (`n′[perm[k]] = n[k]`), `s(n) = Π_k sign_k^{n_k}` (the
-reflections, `T_j(-x) = (-1)^j T_j(x)`) and `σ_b` the sign of component `b` (a vector
-kernel; 1 for a scalar one). The same `P_g` acts on multipoles and locals.
+Chebyshev coefficients, component major, then `es` scalar ones in the multipoles and
+`et` in the locals: the extended Stokeslet's, `_BBStokes`) and per offset the signed
+permutation of the entries for the element `g` taking the class's representative to
+it: entry `(b, n)` of `P_g·x` is `σ_b·s(n)·x[(perm_b, n′)]`, with `n′` the tensor
+index `n` with its axes permuted (`n′[perm[k]] = n[k]`), `s(n) = Π_k sign_k^{n_k}`
+(the reflections, `T_j(-x) = (-1)^j T_j(x)`) and, for a component of a vector kernel
+(`nc > 1`, `b ≤ nc`), `perm_b = perm[b]` and `σ_b = sign[b]` (else `b` and 1). The
+same `P_g` acts on multipoles and locals where they have the same components.
 """
-function bb_symmetry_classes(::Val{D}, p::Int, nc::Int) where {D}
+function bb_symmetry_classes(::Val{D}, p::Int, nc::Int, es::Int=0, et::Int=es) where {D}
     offs = far_offsets(Val(D))
     G = hyperoctahedral_group(Val(D))
     cart = CartesianIndices(ntuple(_ -> p, Val(D)))
     lin = LinearIndices(cart)
     N = p^D
     reps = SVector{D,Int}[]
-    class = Int[]; idxs = Vector{Int}[]; sgns = Vector{Int8}[]
+    class = Int[]; idxs = Vector{Int}[]; sgns = Vector{Int8}[]; idxt = Vector{Int}[]; sgnt = Vector{Int8}[]
     for o in offs
         r = canonical_offset(o)
         c = findfirst(==(r), reps)
@@ -173,21 +232,24 @@ function bb_symmetry_classes(::Val{D}, p::Int, nc::Int) where {D}
         push!(class, c)
         g = G[findfirst(R -> R(r) == o, G)]
         ip = sortperm(Vector(g.perm))
-        idx = Vector{Int}(undef, nc * N); sgn = Vector{Int8}(undef, nc * N)
-        for b in 1:nc, J in cart
-            s = 1
-            for k in 1:D
-                g.sign[k] == -1 && isodd(J[k] - 1) && (s = -s)
+        for (ix, sg, n) in ((idxs, sgns, nc + es), (idxt, sgnt, nc + et))
+            idx = Vector{Int}(undef, n * N); sgn = Vector{Int8}(undef, n * N)
+            for b in 1:n, J in cart
+                s = 1
+                for k in 1:D
+                    g.sign[k] == -1 && isodd(J[k] - 1) && (s = -s)
+                end
+                vec = nc > 1 && b <= nc
+                bs = vec ? g.perm[b] : b
+                vec && (s *= g.sign[b])
+                src = (bs - 1) * N + lin[CartesianIndex(ntuple(m -> J[ip[m]], Val(D)))]
+                idx[src] = (b - 1) * N + lin[J]
+                sgn[src] = Int8(s)
             end
-            bs = nc == 1 ? 1 : g.perm[b]
-            nc == 1 || (s *= g.sign[b])
-            src = (bs - 1) * N + lin[CartesianIndex(ntuple(m -> J[ip[m]], Val(D)))]
-            idx[src] = (b - 1) * N + lin[J]
-            sgn[src] = Int8(s)
+            push!(ix, idx); push!(sg, sgn)
         end
-        push!(idxs, idx); push!(sgns, sgn)
     end
-    return SymmetryClasses{D}(reps, class, idxs, sgns)
+    return SymmetryClasses{D}(reps, class, idxs, sgns, idxt, sgnt)
 end
 
 # For a kernel with nc components the interpolation acts per component: with the
@@ -211,26 +273,27 @@ function bb_child_factors(p::Integer, ::Type{T}=Float64) where {T}
 end
 
 function level_operators(m::BlackBox{D,K,P}, w::Real) where {D,K,P}
-    Kf = m.kernel
-    R = floattype(Kf)
+    R = floattype(m.kernel)
     w = R(w)
-    nc = ncomp(Kf, Val(D))
+    Kf = _bb_far_kernel(m, w)
+    nc, ni, no = _bb_nc(m), _bb_nin(m), _bb_nout(m)
     nodes = chebyshev_tensor_nodes(Val(D), P, R)
     VI1 = chebyshev_vandermonde_inverse(P, R)
     VI = reduce(kron, ntuple(_ -> Matrix(VI1), Val(D)))
-    Inc = Matrix{R}(I, nc, nc)
-    VIc = kron(Inc, VI)
+    VIi = kron(Matrix{R}(I, ni, ni), VI)
+    VIo = kron(Matrix{R}(I, no, no), VI)
+    Si = Matrix(_bb_component_scales(R, nc, ni)); So = Matrix(_bb_component_scales(R, nc, no))
     phys = [n * (w / 2) for n in nodes]
     blocksM = Matrix{R}[]
     blocksL = Matrix{R}[]
     for δ in child_offsets(Val(D))
         shift = SVector{D,R}(δ) .- R(0.5)
-        A = kron(Inc, VI * tensor_vandermonde([n / 2 + shift for n in nodes], P))
-        push!(blocksL, A)
-        push!(blocksM, Matrix(transpose(A)))
+        B = VI * tensor_vandermonde([n / 2 + shift for n in nodes], P)
+        push!(blocksL, kron(So, B))
+        push!(blocksM, Matrix(transpose(kron(Si, B))))
     end
     T = operator_eltype(m)
-    kmat(o) = Matrix{T}(VIc * kernel_matrix(Kf, phys .+ Ref(SVector{D,R}(o) * w), phys) * transpose(VIc))
+    kmat(o) = Matrix{T}(VIo * kernel_matrix(Kf, phys .+ Ref(SVector{D,R}(o) * w), phys) * transpose(VIi))
     offs = far_offsets(Val(D))
     sc = nothing
     reps = M2LOperator{T}[]
@@ -239,10 +302,11 @@ function level_operators(m::BlackBox{D,K,P}, w::Real) where {D,K,P}
         A, csc = _bb_forms(m, w)
         interp = _bb_interpolation_error(m, w, A, csc)
         comp = _bb_compress(A, csc, isnan(m.tol) ? max(interp / 100, m.floor) : m.tol, interp, length(offs);
-                            sectors=csc === nothing ? nothing : _bb_sectors(Val(D), P, nc), deflate=true)
+                            sectors=csc === nothing ? nothing : (_bb_sectors(Val(D), P, nc, no - nc), _bb_sectors(Val(D), P, nc, ni - nc)),
+                            deflate=true)
         M2L = [CompressedM2L{T}(comp.U, comp.C[:, :, f], comp.Vt) for f in eachindex(offs)]
     elseif _bb_classes(m)
-        sc = bb_symmetry_classes(Val(D), P, nc)
+        sc = bb_symmetry_classes(Val(D), P, nc, ni - nc, no - nc)
         reps = [M2LOperator(kmat(r)) for r in sc.reps]
         M2L = [PermutedM2L{M2LOperator{T}}(reps[sc.class[f]], sc.idx[f], sc.sgn[f], sc.idx_t[f], sc.sgn_t[f])
                for f in eachindex(sc.class)]
@@ -256,17 +320,18 @@ end
 # the dense translations between boxes of width w, of the class representatives with the classes (a covariant
 # kernel) or of every far offset with `nothing`
 function _bb_forms(m::BlackBox{D,K,P}, w::Real) where {D,K,P}
-    Kf = m.kernel
-    R = floattype(Kf)
+    R = floattype(m.kernel)
     w = R(w)
-    nc = ncomp(Kf, Val(D))
+    Kf = _bb_far_kernel(m, w)
+    nc, ni, no = _bb_nc(m), _bb_nin(m), _bb_nout(m)
     nodes = chebyshev_tensor_nodes(Val(D), P, R)
     VI = reduce(kron, ntuple(_ -> Matrix(chebyshev_vandermonde_inverse(P, R)), Val(D)))
-    VIc = kron(Matrix{R}(I, nc, nc), VI)
+    VIi = kron(Matrix{R}(I, ni, ni), VI)
+    VIo = kron(Matrix{R}(I, no, no), VI)
     phys = [n * (w / 2) for n in nodes]
     T = operator_eltype(m)
-    kmat(o) = Matrix{T}(VIc * kernel_matrix(Kf, phys .+ Ref(SVector{D,R}(o) * w), phys) * transpose(VIc))
-    csc = covariant(Kf) ? bb_symmetry_classes(Val(D), P, nc) : nothing
+    kmat(o) = Matrix{T}(VIo * kernel_matrix(Kf, phys .+ Ref(SVector{D,R}(o) * w), phys) * transpose(VIi))
+    csc = covariant(m.kernel) ? bb_symmetry_classes(Val(D), P, nc, ni - nc, no - nc) : nothing
     return csc === nothing ? [kmat(o) for o in far_offsets(Val(D))] : [kmat(r) for r in csc.reps], csc
 end
 
@@ -294,12 +359,14 @@ translation between Chebyshev moments and coefficients of a unit source) over th
 largest kernel value. The default compression cutoff is a tenth of it.
 """
 function _bb_interpolation_error(m::BlackBox{D,K,P}, w, A::Vector{<:Matrix}, sc) where {D,K,P}
-    Kf = m.kernel
-    R = floattype(Kf)
-    nc = ncomp(Kf, Val(D))
+    R = floattype(m.kernel)
+    Kf = _bb_far_kernel(m, w)
+    ni, no = _bb_nin(m), _bb_nout(m)
     g1 = R[-1, -1 // 3, 1 // 3, 1]
     grid = vec([SVector{D,R}(ntuple(d -> g1[J[d]], Val(D))) for J in CartesianIndices(ntuple(_ -> 4, Val(D)))])
-    Vg = kron(Matrix{R}(I, nc, nc), tensor_vandermonde(grid, P))
+    V1 = tensor_vandermonde(grid, P)
+    Vi = kron(Matrix{R}(I, ni, ni), V1)
+    Vg = kron(Matrix{R}(I, no, no), V1)
     phys = grid .* (R(w) / 2)
     offs = far_offsets(Val(D))
     err = 0.0
@@ -310,7 +377,7 @@ function _bb_interpolation_error(m::BlackBox{D,K,P}, w, A::Vector{<:Matrix}, sc)
         sc === nothing || offs[f] == sc.reps[sc.class[f]] || continue      # a covariant kernel: the representatives
         E = kernel_matrix(Kf, phys .+ Ref(SVector{D,R}(o) * R(w)), phys)
         Af = sc === nothing ? A[f] : A[sc.class[f]]
-        err = max(err, Float64(maximum(abs, E - Vg * Af * transpose(Vg))))
+        err = max(err, Float64(maximum(abs, E - Vg * Af * transpose(Vi))))
         big = max(big, Float64(maximum(abs, E)))
     end
     return err / big
@@ -335,7 +402,7 @@ in Float64 (whatever the kernel's precision), and `C_o = Uᴴ·M2L_o·V`. Three 
   `Σ_o (I − U₀U₀ᴴ)·M2L_o·M2L_oᴴ·(I − U₀U₀ᴴ)` (and the same for `V`), formed offset by
   offset. Its entries are at most `1e-12` of the first Gram's, so its rounding is too:
   its eigenvectors above `tol` resolve singular values to about `1e-14` of the
-  largest. `sectors` (the black box's, `_bb_sectors`) splits both Grams into the blocks
+  largest. `sectors` (the black box's, `_bb_sectors`; a pair: the rows' and the columns') splits both Grams into the blocks
   of the reflections' parities, which they cannot couple; each offset's projection
   and Gram then cost an eighth (in 3D). The Gram's eigenvectors near `1e-6` are
   inaccurate, and the second Gram makes up for them with vectors of its own: none to
@@ -359,8 +426,9 @@ function _bb_compress(A::Vector{Matrix{T}}, sc, tol::Float64, interp::Float64, n
     W = T <: Complex ? ComplexF64 : Float64
     N1, N2 = size(A[1])                     # targets × sources (the black box's square)
     route === :auto && (route = tol >= 1e-8 ? :gram : deflate && tol >= 1e-13 ? :deflated : :qr)
-    su = sectors === nothing || route === :qr ? [collect(1:N1)] : sectors
-    sv = sectors === nothing || route === :qr ? [collect(1:N2)] : sectors
+    secu, secv = sectors isa Tuple ? sectors : (sectors, sectors)        # the rows' and the columns'
+    su = secu === nothing || route === :qr ? [collect(1:N1)] : secu
+    sv = secv === nothing || route === :qr ? [collect(1:N2)] : secv
     if route === :gram
         Gu, Gv = _bb_grams(A, sc, nfar, W)
         λ1 = maximum(s -> eigmax(Hermitian(Gu[s, s])), su)
@@ -468,19 +536,20 @@ function _bb_scatter!(G, P, ix, sg)
 end
 
 """
-    _bb_sectors(::Val{D}, p, nc) -> Vector{Vector{Int}}
+    _bb_sectors(::Val{D}, p, nc, e=0) -> Vector{Vector{Int}}
 
 The entries of the black box's expansions (`nc` components of `p^D` Chebyshev
-coefficients, component major) by their parities under the reflections `x_k → −x_k`:
-`T_j(−x) = (−1)^j T_j(x)`, and a vector kernel's component `k` changes sign with axis
-`k`. The reflections act diagonally (±1), and for a covariant kernel the far offsets'
-Grams commute with them, so the Grams have no entries between sectors (`_bb_compress`).
+coefficients, component major, then `e` scalar ones: the extended Stokeslet's) by
+their parities under the reflections `x_k → −x_k`: `T_j(−x) = (−1)^j T_j(x)`, and a
+vector kernel's component `k` changes sign with axis `k`. The reflections act
+diagonally (±1), and for a covariant kernel the far offsets' Grams commute with them,
+so the Grams have no entries between sectors (`_bb_compress`).
 """
-function _bb_sectors(::Val{D}, p::Int, nc::Int) where {D}
+function _bb_sectors(::Val{D}, p::Int, nc::Int, e::Int=0) where {D}
     cart = CartesianIndices(ntuple(_ -> p, Val(D)))
     N = p^D
-    lab = Vector{Int}(undef, nc * N)
-    for b in 1:nc, (n, J) in enumerate(cart)
+    lab = Vector{Int}(undef, (nc + e) * N)
+    for b in 1:nc+e, (n, J) in enumerate(cart)
         bits = 0
         for k in 1:D
             bits |= ((J[k] - 1 + (nc > 1 && b == k ? 1 : 0)) & 1) << (k - 1)
@@ -569,26 +638,30 @@ function s2m!(col::AbstractVector, m::BlackBox{D,K,P}, ops::LevelOperators, xs::
 end
 function s2m_accumulate!(col::AbstractVector, m::BlackBox{D,K,P}, ops::LevelOperators, xs::AbstractVector,
                          τs::AbstractVector, c::SVector{D}) where {D,K,P}
-    s = ops.extra.scale
+    return _s2m_loop!(col, Val(P), xs, τs, c, ops.extra.scale, Val(_bb_nin(m)))
+end
+function _s2m_loop!(col, vp::Val, xs, τs, c, s, vn::Val)
     @inbounds for i in eachindex(xs)
-        accumulate_moments!(col, Val(P), (xs[i] - c) * s, s, τs[i])
+        accumulate_moments!(col, vp, (xs[i] - c) * s, s, τs[i], vn)
     end
     return col
 end
 
 """
-    accumulate_moments!(col, ::Val{P}, x̂, scale, τ)
+    accumulate_moments!(col, ::Val{P}, x̂, scale, τ[, ::Val{nc}])
 
 Add the moments of one source at `x̂ ∈ [-1,1]^D` with density `τ` to `col`, row by
 row: row `r` (the indices of the slow axes, `k`, or `(k, l)` in 3D) of component `b`
 holds the `P` entries `(b, j, r)`, and one source adds to it the Chebyshev values
 along x times scalars of the other axes (`_row_add`). A density type adds a method
 of `_row_add` (and of `_moment_order`, `_moment_ncomp` when it differs from a
-charge's), which serves the host and the device (`_s2m_cheb_kernel!`).
+charge's), which serves the host and the device (`_s2m_cheb_kernel!`). `nc`: the
+components of `col` (the method's multipoles'; by default the density's).
 """
-@inline function accumulate_moments!(col, ::Val{P}, x̂::SVector{D}, scale, τ) where {P,D}
+@inline accumulate_moments!(col, vp::Val, x̂::SVector{D}, scale, τ) where {D} =
+    accumulate_moments!(col, vp, x̂, scale, τ, Val(_moment_ncomp(typeof(τ), Val(D))))
+@inline function accumulate_moments!(col, ::Val{P}, x̂::SVector{D}, scale, τ, nc::Val) where {P,D}
     o = Val(_moment_order(typeof(τ)))
-    nc = Val(_moment_ncomp(typeof(τ), Val(D)))
     X = _cheb_vectors(Val(P), x̂[1], o)
     Y = _cheb_vectors(Val(P), x̂[2], o)
     Z = D == 3 ? _cheb_vectors(Val(P), x̂[3], o) : nothing
@@ -635,6 +708,7 @@ _moment_order(::Type{<:SVector}) = 0
 _moment_order(::Type{<:Dipole}) = 1
 _moment_order(::Type{<:Rotlet}) = 1
 _moment_order(::Type{<:Doublet}) = 2
+_moment_order(::Type{<:Stresslet}) = 1
 # the tuples' by dispatch, which folds to a constant in a GPU kernel (`maximum` over `fieldtypes` did not, on Metal)
 _moment_order(::Type{Tuple{}}) = 0
 _moment_order(::Type{T}) where {T<:Tuple} = max(_moment_order(fieldtype(T, 1)), _moment_order(Base.tuple_type_tail(T)))
@@ -643,7 +717,10 @@ _moment_ncomp(::Type{<:Dipole}, ::Val{D}) where {D} = 1
 _moment_ncomp(::Type{<:SVector{D}}, ::Val{D}) where {D} = D
 _moment_ncomp(::Type{<:Rotlet}, ::Val{D}) where {D} = D
 _moment_ncomp(::Type{<:Doublet}, ::Val{D}) where {D} = D
-_moment_ncomp(::Type{T}, ::Val{D}) where {T<:Tuple,D} = isempty(fieldtypes(T)) ? 1 : _moment_ncomp(fieldtypes(T)[1], Val(D))
+_moment_ncomp(::Type{<:Stresslet}, ::Val{D}) where {D} = D + 1      # and the source of fluid (`_BBStokes`)
+# a tuple's, the most of its members' (by dispatch, as `_moment_order`)
+_moment_ncomp(::Type{Tuple{}}, ::Val{D}) where {D} = 1
+_moment_ncomp(::Type{T}, vd::Val{D}) where {T<:Tuple,D} = max(_moment_ncomp(fieldtype(T, 1), vd), _moment_ncomp(Base.tuple_type_tail(T), vd))
 
 """
     _row_add(acc, τ, scale, X, Y, Z, ::Val{D}) -> acc
@@ -653,7 +730,9 @@ One source's contribution to a row of its moments, added to `acc` (a tuple of an
 the order the density needs), `Y`, `Z` the scalars of the row's degrees along y and z
 (`Z = (1, 0, 0)` in 2D); `scale = 2/w` for the chain rule of derivatives. A
 singularity that is a differential operator applied to the kernel contributes that
-operator applied to the basis.
+operator applied to the basis. A density with fewer components than `acc` adds to
+its first ones (`_acc_first`: a stokeslet's moments where the multipoles carry the
+stresslets' sources of fluid too).
 """
 @inline _row_add(acc, τ::Number, s, X, Y, Z, ::Val{D}) where {D} = (acc[1] + X[1] * (Y[1] * Z[1] * τ),)
 @inline function _row_add(acc, τ::Dipole{2}, s, X, Y, Z, ::Val{2})
@@ -666,32 +745,60 @@ end
 end
 @inline _row_add(acc, τ::Tuple, s, X, Y, Z, vd::Val) = _row_add(_row_add(acc, first(τ), s, X, Y, Z, vd), Base.tail(τ), s, X, Y, Z, vd)
 @inline _row_add(acc, ::Tuple{}, s, X, Y, Z, ::Val) = acc
+# the first entries of acc plus v (as long as v; acc's others kept)
+@inline _acc_first(acc::Tuple, ::Tuple{}) = acc
+@inline _acc_first(acc::Tuple, v::Tuple) = (first(acc) + first(v), _acc_first(Base.tail(acc), Base.tail(v))...)
 # Stokes: vector moments, component major
-@inline function _row_add(acc::NTuple{D}, f::SVector{D}, s, X, Y, Z, ::Val{D}) where {D}
+@inline function _row_add(acc::Tuple, f::SVector{D}, s, X, Y, Z, ::Val{D}) where {D}
     a = Y[1] * Z[1]
-    return ntuple(b -> acc[b] + X[1] * (a * f[b]), Val(D))
+    return _acc_first(acc, ntuple(b -> X[1] * (a * f[b]), Val(D)))
 end
 # 2D rotlet: u = -ω ε_{jk} ∂_{s_k} G_{ij}  ⇒  moment ω·scale·(-∂₂T_n, ∂₁T_n)
-@inline function _row_add(acc::NTuple{2}, τ::Rotlet, s, X, Y, Z, ::Val{2})
+@inline function _row_add(acc::Tuple, τ::Rotlet, s, X, Y, Z, ::Val{2})
     w = τ.ω * s
-    return (acc[1] - X[1] * (w * Y[2]), acc[2] + X[2] * (w * Y[1]))
+    return _acc_first(acc, (-(X[1] * (w * Y[2])), X[2] * (w * Y[1])))
 end
+# the gradient of T_n along the row, (∂₁T, ∂₂T[, ∂₃T])
+@inline _row_gradient(X, Y, Z, ::Val{2}) = (X[2] * (Y[1] * Z[1]), X[1] * (Y[2] * Z[1]))
+@inline _row_gradient(X, Y, Z, ::Val{3}) = (X[2] * (Y[1] * Z[1]), X[1] * (Y[2] * Z[1]), X[1] * (Y[1] * Z[2]))
 # 3D rotlet: u_i = ½ ε_{jkl} ω_j ∂_{s_k} G_{il}  ⇒  moment ½·scale·(ω × ∇T_n)
-@inline function _row_add(acc::NTuple{3}, τ::Rotlet, s, X, Y, Z, ::Val{3})
+@inline function _row_add(acc::Tuple, τ::Rotlet, s, X, Y, Z, ::Val{3})
     ω = τ.ω * (s / 2)
-    gx = X[2] * (Y[1] * Z[1])                    # ∂₁T, ∂₂T, ∂₃T along the row
-    gy = X[1] * (Y[2] * Z[1])
-    gz = X[1] * (Y[1] * Z[2])
-    return (acc[1] + ω[2] * gz - ω[3] * gy, acc[2] + ω[3] * gx - ω[1] * gz, acc[3] + ω[1] * gy - ω[2] * gx)
+    gx, gy, gz = _row_gradient(X, Y, Z, Val(3))
+    return _acc_first(acc, (ω[2] * gz - ω[3] * gy, ω[3] * gx - ω[1] * gz, ω[1] * gy - ω[2] * gx))
 end
-# doublet: u = ½∇²_s G·g  ⇒  moment ½·scale²·(∇²T_n)·g
-@inline function _row_add(acc::NTuple{D}, τ::Doublet{D}, s, X, Y, Z, ::Val{D}) where {D}
+# doublet: u = ½∇²_s G·g  ⇒  moment ½·scale²·(∇²T_n)·g. With the column of the sources of fluid
+# (`_BBStokes`: the multipoles' component D + 1), u = −½ (g·∇_s) of a source's  ⇒  that component's
+# moment −(scale²/4)·(g·∇T_n) (per unit width): one derivative, and no pressure but the
+# compression's (the ½∇² moments' pressure is the interpolation's error of ½∇²_s of the pressure
+# row, which vanishes: over the doublets' velocity gradient, 1.7e-7 at p = 6 in 3D on uniform
+# points and 6e-6 on clustered ones, against 4e-10 and 4e-8 this way; the velocity's error 15–100
+# times smaller too)
+@inline function _row_add(acc::NTuple{N,Any}, τ::Doublet{D}, s, X, Y, Z, vd::Val{D}) where {N,D}
+    if N > D
+        q = _row_dot(τ.g, _row_gradient(X, Y, Z, vd)) * (-(s * s) / 4)
+        return ntuple(b -> b == D + 1 ? acc[b] + q : acc[b], Val(N))
+    end
     g = τ.g * (s * s / 2)
     lap = X[3] * (Y[1] * Z[1]) + X[1] * (Y[3] * Z[1] + Y[1] * Z[3])
-    return ntuple(b -> acc[b] + lap * g[b], Val(D))
+    return _acc_first(acc, ntuple(b -> lap * g[b], Val(D)))
 end
-supports_density(::BlackBox, ::Type{<:Stresslet}) = false
-supports_output(::BlackBox, ::Pressure) = false
+# stresslet: u = −(ν_k f_l + f_k ν_l) ∂_{s_k} G_{il} − (f·ν)·(a source of fluid), its pressure alike
+# (`_BBStokes`)  ⇒  moments −scale·(f (ν·∇T_n) + ν (f·∇T_n)) and, the source's (per unit width),
+# −(f·ν)·(scale/2)·T_n
+@inline function _row_add(acc::Tuple, τ::Stresslet{D}, s, X, Y, Z, vd::Val{D}) where {D}
+    g = _row_gradient(X, Y, Z, vd)
+    f = τ.f * s
+    ν = τ.ν
+    νg = _row_dot(ν, g)
+    fg = _row_dot(f, g)
+    q = X[1] * (Y[1] * Z[1] * (-sum(τ.f .* τ.ν) * (s / 2)))
+    return _acc_first(acc, (ntuple(b -> -(f[b] * νg + ν[b] * fg), vd)..., q))
+end
+@inline _row_dot(a, g::NTuple{2}) = a[1] * g[1] + a[2] * g[2]
+@inline _row_dot(a, g::NTuple{3}) = a[1] * g[1] + a[2] * g[2] + a[3] * g[3]
+supports_density(m::BlackBox, ::Type{<:Stresslet}) = (_bb_x(m) & 1) != 0
+supports_output(m::BlackBox, ::Pressure) = (_bb_x(m) & 2) != 0
 
 partial_to_multipole!(M::AbstractVecOrMat, ::BlackBox, ::LevelOperators, pM::AbstractVecOrMat, work) = copyto!(M, pM)
 partial_to_local!(L::AbstractVecOrMat, ::BlackBox, ::LevelOperators, pL::AbstractVecOrMat, work) = copyto!(L, pL)
@@ -717,6 +824,15 @@ end
     ty, dy = chebyshev_values_derivatives(Val(P), x̂[2])
     tz, dz = chebyshev_values_derivatives(Val(P), x̂[3])
     return _bb_grad3c(vc, L, Val(P), tx, dx, ty, dy, tz, dz) * s
+end
+# the pressure (`_BBStokes`): the series of the component after the kernel's, w·p
+@inline _bb_local(::Val{2}, ::Val{P}, ::Val{nc}, L, x̂, s, ::Pressure) where {P,nc} =
+    clenshaw2d(view(L, firstindex(L) + nc * P * P:firstindex(L) - 1 + (nc + 1) * P * P), P, x̂[1], x̂[2]) * (s / 2)
+@inline function _bb_local(::Val{3}, ::Val{P}, ::Val{nc}, L, x̂, s, ::Pressure) where {P,nc}
+    tx = chebyshev_values(Val(P), x̂[1])
+    ty = chebyshev_values(Val(P), x̂[2])
+    tz = chebyshev_values(Val(P), x̂[3])
+    return _bb_sum3(L, firstindex(L) - 1 + nc * P * P * P, Val(P), tx, ty, tz) * (s / 2)
 end
 @inline _bb_value(::Val{1}, L, P, x̂) = clenshaw2d(L, P, x̂[1], x̂[2])
 @inline function _bb_value(::Val{nc}, L, P, x̂) where {nc}
@@ -795,11 +911,12 @@ end
 function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<:PermutedM2L},
                     Mp::AbstractMatrix, il::InteractionList, off::Int, state::FMMState) where {T,R<:Real,X}
     e = ops.extra
-    N = size(Mp, 1)
+    N = size(Mp, 1)                 # the multipoles' entries, and the partial locals' (the extended Stokeslet's may differ)
+    No = size(pL, 1)
     nt = length(il.torder)
     nt == 0 && return pL
     lists = _class_lists(state, il, e.sc.class, length(e.reps), off + 1)
-    ws = _task_workspaces(state, N, _TASK_COLUMNS, 0)
+    ws = _task_workspaces(state, max(N, No), _TASK_COLUMNS, 0)
     nblocks = cld(nt, _TARGET_BLOCK)
     next = Threads.Atomic{Int}(1)
     nblas = BLAS.get_num_threads()
@@ -813,7 +930,7 @@ function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<
                 g1 = (blk - 1) * _TARGET_BLOCK + 1
                 g2 = min(blk * _TARGET_BLOCK, nt)
                 for c in eachindex(e.reps)
-                    _bb_translate_targets!(pL, Mp, e.reps[c], e.sc, lists[c], g1, g2, G, Rw, ops.m2l_scale, N)
+                    _bb_translate_targets!(pL, Mp, e.reps[c], e.sc, lists[c], g1, g2, G, Rw, ops.m2l_scale, N, No)
                 end
             end
         end
@@ -822,7 +939,7 @@ function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<
     end
     return pL
 end
-function _bb_translate_targets!(pL, Mp, rep, sc::SymmetryClasses, cl::ClassList, g1::Int, g2::Int, G, Rw, α, N::Int)
+function _bb_translate_targets!(pL, Mp, rep, sc::SymmetryClasses, cl::ClassList, g1::Int, g2::Int, G, Rw, α, N::Int, No::Int)
     r1, r2 = _target_runs(cl, g1, g2)
     r1 > r2 && return pL
     a = Int(cl.ptr[r1])
@@ -835,7 +952,7 @@ function _bb_translate_targets!(pL, Mp, rep, sc::SymmetryClasses, cl::ClassList,
             f = Int(cl.f[ca+q-1])
             _gather_column!(G, Mp, Int(cl.src[ca+q-1]), sc.idx[f], sc.sgn[f], q, N, Val(1))
         end
-        apply!(view(Rw, :, 1:ncol), rep, view(G, :, 1:ncol), α)
+        apply!(view(Rw, 1:No, 1:ncol), rep, view(G, 1:N, 1:ncol), α)
         s1, s2 = _run_range(cl, ca, cb)
         @inbounds for r in s1:s2
             t = Int(cl.tgt[r])
@@ -843,7 +960,7 @@ function _bb_translate_targets!(pL, Mp, rep, sc::SymmetryClasses, cl::ClassList,
                 f = Int(cl.f[q])
                 idx = sc.idx_t[f]; sgn = sc.sgn_t[f]
                 col = q - ca + 1
-                for i in 1:N
+                for i in 1:No
                     pL[idx[i], t] += sgn[i] * Rw[i, col]
                 end
             end
@@ -946,6 +1063,9 @@ Far field of the moments `M` at `xrel`: the equivalent nodal weights `VIᵀ M` a
 through the kernel. Used by tests.
 """
 function multipole_field(m::BlackBox{D}, ops::LevelOperators, M::AbstractVector, xrel::SVector{D}) where {D}
+    if _bb_x(m) != 0                    # the extended Stokeslet's: its velocity rows (the pressure: `multipole_field(.., Pressure())`)
+        return multipole_field(m, ops, M, xrel, Potential())
+    end
     K = m.kernel
     nodes = ops.extra.nodes
     nn = length(nodes)
@@ -957,4 +1077,15 @@ function multipole_field(m::BlackBox{D}, ops::LevelOperators, M::AbstractVector,
         acc += K(nodes[n], xrel) * _load(wts, n, nn, nc)
     end
     return acc
+end
+# the extended Stokeslet's far field (`_BBStokes`): the velocity or the pressure of the moments `M`
+function multipole_field(m::BlackBox{D}, ops::LevelOperators, M::AbstractVector, xrel::SVector{D}, out) where {D}
+    nodes = ops.extra.nodes
+    nn = length(nodes)
+    nc, ni = _bb_nc(m), _bb_nin(m)
+    Kf = _bb_far_kernel(m, ops.width)
+    wts = kron(Matrix{eltype(ops.extra.VI)}(I, ni, ni), transpose(ops.extra.VI)) * M
+    acc = sum(Kf(nodes[n], xrel) * _load(wts, n, nn, Val(ni)) for n in 1:nn)
+    out isa Pressure && return acc[nc+1] / ops.width
+    return SVector(ntuple(i -> acc[i], Val(D)))
 end
