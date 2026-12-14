@@ -1,0 +1,19 @@
+CUDA Float32 NVIDIA RTX A6000
+paper tol 1e-03: q 8 n 10
+  cube       p 4 | all    0.308  near    0.182  passes    0.093 = S2M   0.021 + L2T   0.014 + M2L    0.040 + rest   0.018 ms | merged
+  black box  p 4 | all    0.336  near    0.181  passes    0.130 = S2M   0.021 + L2T   0.014 + M2L    0.084 + rest   0.009 ms | merged
+two tol 1e-03: q 7 n 8
+  cube       p 4 | all    0.534  near    0.291  passes    0.211 = S2M   0.026 + L2T   0.018 + M2L    0.104 + rest   0.062 ms | merged
+  black box  p 4 | all    0.612  near    0.293  passes    0.295 = S2M   0.026 + L2T   0.019 + M2L    0.228 + rest   0.021 ms | merged
+two tol 1e-05: q 10 n 12
+  cube       p 6 | all    1.935  near    1.201  passes    0.536 = S2M   0.040 + L2T   0.029 + M2L    0.389 + rest   0.078 ms | merged
+  black box  p 7 | all    2.421  near    1.203  passes    1.027 = S2M   0.051 + L2T   0.044 + M2L    0.845 + rest   0.087 ms | merged
+many tol 1e-03: q 6 n 7
+  cube       p 4 | all    4.187  near    2.515  passes    1.540 = S2M   0.086 + L2T   0.051 + M2L    1.204 + rest   0.199 ms | merged
+  black box  p 4 | all    4.361  near    2.464  passes    1.744 = S2M   0.088 + L2T   0.054 + M2L    1.504 + rest   0.098 ms | merged
+many tol 1e-05: q 9 n 11
+  cube       p 6 | all   23.423  near   14.896  passes    6.909 = S2M   0.259 + L2T   0.149 + M2L    6.069 + rest   0.431 ms | merged
+  black box  p 7 | all   25.883  near   14.809  passes    8.759 = S2M   0.363 + L2T   0.288 + M2L    7.595 + rest   0.513 ms | merged
+flow tol 1e-03: q 9 n 11
+  cube       p 4 | all    2.816  near    2.272  passes    0.416 = S2M   0.053 + L2T   0.032 + M2L    0.273 + rest   0.057 ms | merged
+  black box  p 5 | all    3.562  near    2.262  passes    1.160 = S2M   0.069 + L2T   0.056 + M2L    0.987 + rest   0.048 ms | merged

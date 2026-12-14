@@ -2,7 +2,8 @@
 # this suite; bench/gpu/metal_boxcode.jl runs it on Metal): against the host box code
 # to rounding on adaptive and uniform trees, with every list cut into several chunks,
 # against an exact solution, for complex, dual and single-precision densities, after
-# a non-finite density, and the errors; in two and in three dimensions.
+# a non-finite density, and the errors; in two and in three dimensions; with the
+# kernel-independent methods and the black box.
 rng = MersenneTwister(51)
 box_poly(x, y) = 1 + x * y - 0.5 * y            # resolved by any tree of order 4
 
@@ -104,9 +105,11 @@ end
     @test occursin("DeviceBoxCode", sprint(show, dbc))
     @test_throws DimensionMismatch volume_potential!(u, dbc, bc.density[:, 1:end-1])
     @test_throws DimensionMismatch volume_potential!(u[1:end-1, :], dbc, bc.density)
-    bb = BoxCode(BlackBox(Laplace2D(); p=6), box_poly; bbox=UNIT_BOX, tol=1e-3)
-    @test_throws ArgumentError DeviceBoxCode(bb)
+    # a method the device box code is not written for
+    sh = BoxCode(SphericalHarmonics(Laplace3D(); p=4), box3_f; bbox=UNIT_CUBE, order=4, tol=1e-2, max_level=3)
+    @test_throws ArgumentError DeviceBoxCode(sh)
     @test_throws ArgumentError DeviceBoxCode(bc; near_chunk=0)
+    @test_throws ArgumentError DeviceBoxCode(bc; cut=-1)
 end
 
 @testset "the classes of the colleague slots, D = $D" for D in (2, 3)
@@ -205,6 +208,29 @@ end
     @test mrd(volume_potential!(u, dch, g), v0) < 1e-13
     volume_potential!(u, dbc, bc.density)
     @test maximum(abs, u - nodal(uex, box_nodes(bc))) < bc.tol * bc.scale
+end
+
+@testset "black box device box code against the host's: $name" for (name, K, f, bbox, p, kw) in (
+        ("Laplace 2D", Laplace2D(), box_f, UNIT_BOX, 8, (tol=1e-6, min_level=4)),
+        ("Laplace 3D", Laplace3D(), box3_f, UNIT_CUBE, 5, (tol=1e-3,)),
+        ("Laplace 3D, a degree", Laplace3D(), box3_f, UNIT_CUBE, 5, (tol=1e-3, order=6, degree=7)),
+        ("Stokes 3D", Stokeslet3D(), stokes3_f, UNIT_CUBE, 4, (tol=1e-2,)))
+    # the plan's compressed translations and tensor passes, the box code's leaf steps (no pseudo-inverse)
+    bc = BoxCode(BlackBox(K; p=p), f; bbox=bbox, kw...)
+    u0 = volume_potential(bc)
+    dbc = DeviceBoxCode(bc)
+    @test dbc.blocks === nothing && !dbc.plan.pinv
+    u = similar(u0)
+    @test mrd(volume_potential!(u, dbc, bc.density), u0) < 1e-12
+    g = randn(rng, size(bc.density))
+    v0 = volume_potential(bc, g)
+    @test mrd(volume_potential!(u, dbc, g), v0) < 1e-12
+    dch = DeviceBoxCode(bc; chunk=64, near_chunk=16)
+    @test mrd(volume_potential!(u, dch, g), v0) < 1e-12
+    # a Float64 plan in single precision on the device
+    d32 = DeviceBoxCode(bc; eltype=Float32)
+    u32 = volume_potential!(Matrix{Float32}(undef, size(u0)), d32, Float32.(bc.density))
+    @test eltype(u32) == Float32 && mrd(u32, u0) < 1e-5
 end
 
 @testset "Stokes device box code: circles of $n points" for n in (26, 25)

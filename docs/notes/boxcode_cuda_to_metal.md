@@ -631,3 +631,26 @@ went from 1.5–5 to 1.0–2.3 times the host's time on the rule's plans
   gathers, with chunks cut short);
 - Metal's box code bench is unchanged by this section; a run that moves more than the
   usual noise points at something here, so say which stage.
+
+## 13. The black box in the device box code (`ka-cpu-perf`)
+
+`DeviceBoxCode` now takes a box code of `BlackBox(K; p)`, in 2D and 3D
+(`src/volume/device_boxcode.jl`): the plan's compressed black box translations and
+tensor M2M/L2L, with the box code's own leaf steps. Its device data take the device's
+lower precision (`_device_far` with a `real` type, `src/device_bbfmm.jl`), so a
+Float64 box code runs in Float32 on Metal. `DeviceBoxCode(…; cut)` sets the compressed
+translations' cutoff for the cube's `compress=true`; the black box's is its own `tol`
+(`BlackBox(K; p, tol=0.3e-5)` for a box code at 1e-5).
+
+On an RTX A6000 in Float32 it ties the cube: 0.91–1.13 times its time at the same error
+with the cutoff from `tol`, 1.05–1.26 at the default (`docs/boxcode.md`, "The black box
+in 3D"). Nothing in it is CUDA-specific; Metal has never run it.
+
+**What to check on the Mac:**
+- `test/test_device_boxcode.jl`, whose new test set checks the black box against the
+  host on the CPU backend (2D, 3D, a degree, the Stokeslet, Float32 on the device);
+- on Metal, `bench/method_comparison/boxcode_bb_cut.jl` needs CUDA; its loop with
+  `MtlArray` in place of `CUDA.cu` gives the same comparison. Metal's batched near field
+  and its 64-buffer queue (section 3) are the same for both methods, so the
+  translations decide: the black box's sibling groups are fewer and larger GEMMs than
+  the cube's parent pairs, which may favour it on Metal.

@@ -1,0 +1,92 @@
+CUDA Float32 NVIDIA RTX A6000
+paper tol 1e-03: q 8 n 10, 120 leaves (planned p 6)
+  cube p 4, parent pairs             run     0.296 ms  off   0.499 tol·scale
+  cube p 4, compressed at 0.1·tol    run     0.334 ms  off   0.532 tol·scale
+  cube p 4, compressed at 0.3·tol    run     0.331 ms  off   0.827 tol·scale
+  cube p 4, compressed at 1.0·tol    run     0.323 ms  off   3.753 tol·scale
+  black box p 4, default (rank 52)   run     0.328 ms  off   0.754 tol·scale
+  black box p 4, 0.1·tol (rank 47)   run     0.324 ms  off   0.758 tol·scale
+  black box p 4, 0.3·tol (rank 39)   run     0.320 ms  off   0.699 tol·scale
+  black box p 4, 1.0·tol (rank 27)   run     0.312 ms  off   1.389 tol·scale
+  black box p 5, default (rank 79)   run     0.352 ms  off   0.200 tol·scale
+  black box p 5, 0.1·tol (rank 49)   run     0.331 ms  off   0.140 tol·scale
+  black box p 5, 0.3·tol (rank 39)   run     0.324 ms  off   0.419 tol·scale
+  black box p 5, 1.0·tol (rank 27)   run     0.316 ms  off   1.465 tol·scale
+two tol 1e-03: q 7 n 8, 883 leaves (planned p 4)
+  cube p 4, parent pairs             run     0.535 ms  off   0.235 tol·scale
+  cube p 4, compressed at 0.1·tol    run     0.646 ms  off   0.264 tol·scale
+  cube p 4, compressed at 0.3·tol    run     0.631 ms  off   0.423 tol·scale
+  cube p 4, compressed at 1.0·tol    run     0.595 ms  off   2.239 tol·scale
+  black box p 4, default (rank 52)   run     0.618 ms  off   0.575 tol·scale
+  black box p 4, 0.1·tol (rank 47)   run     0.602 ms  off   0.572 tol·scale
+  black box p 4, 0.3·tol (rank 39)   run     0.586 ms  off   0.611 tol·scale
+  black box p 4, 1.0·tol (rank 27)   run     0.545 ms  off   1.419 tol·scale
+  black box p 5, default (rank 79)   run     0.744 ms  off   0.078 tol·scale
+  black box p 5, 0.1·tol (rank 49)   run     0.627 ms  off   0.175 tol·scale
+  black box p 5, 0.3·tol (rank 39)   run     0.600 ms  off   0.401 tol·scale
+  black box p 5, 1.0·tol (rank 27)   run     0.565 ms  off   1.317 tol·scale
+two tol 1e-05: q 10 n 12, 967 leaves (planned p 8)
+  cube p 6, parent pairs             run     1.872 ms  off   0.277 tol·scale
+  cube p 6, compressed at 0.1·tol    run     2.158 ms  off   0.319 tol·scale
+  cube p 6, compressed at 0.3·tol    run     2.090 ms  off   0.598 tol·scale
+  cube p 6, compressed at 1.0·tol    run     1.996 ms  off   1.951 tol·scale
+  black box p 7, default (rank 133)  run     2.391 ms  off   0.345 tol·scale
+  black box p 7, 0.1·tol (rank 130)  run     2.514 ms  off   0.341 tol·scale
+  black box p 7, 0.3·tol (rank 107)  run     2.110 ms  off   0.592 tol·scale
+  black box p 7, 1.0·tol (rank 86)   run     1.994 ms  off   1.372 tol·scale
+  black box p 8, default (rank 182)  run     3.100 ms  off   0.181 tol·scale
+  black box p 8, 0.1·tol (rank 129)  run     2.519 ms  off   0.200 tol·scale
+  black box p 8, 0.3·tol (rank 107)  run     2.199 ms  off   0.436 tol·scale
+  black box p 8, 1.0·tol (rank 86)   run     2.097 ms  off   1.312 tol·scale
+many tol 1e-03: q 6 n 7, 15310 leaves (planned p 4)
+  cube p 4, parent pairs             run     4.142 ms  off   0.214 tol·scale
+  cube p 4, compressed at 0.1·tol    run     4.400 ms  off   0.220 tol·scale
+  cube p 4, compressed at 0.3·tol    run     4.161 ms  off   0.316 tol·scale
+  cube p 4, compressed at 1.0·tol    run     3.839 ms  off   1.172 tol·scale
+  black box p 4, default (rank 52)   run     4.353 ms  off   0.331 tol·scale
+  black box p 4, 0.1·tol (rank 47)   run     4.379 ms  off   0.337 tol·scale
+  black box p 4, 0.3·tol (rank 39)   run     4.145 ms  off   0.387 tol·scale
+  black box p 4, 1.0·tol (rank 27)   run     3.761 ms  off   0.794 tol·scale
+  black box p 5, default (rank 79)   run     5.584 ms  off   0.063 tol·scale
+  black box p 5, 0.1·tol (rank 49)   run     4.706 ms  off   0.132 tol·scale
+  black box p 5, 0.3·tol (rank 39)   run     4.291 ms  off   0.274 tol·scale
+  black box p 5, 1.0·tol (rank 27)   run     3.917 ms  off   0.790 tol·scale
+many tol 1e-05: q 9 n 11, 16815 leaves (planned p 6)
+  cube p 6, parent pairs             run    22.876 ms  off   0.200 tol·scale
+  cube p 6, compressed at 0.1·tol    run    23.273 ms  off   0.190 tol·scale
+  cube p 6, compressed at 0.3·tol    run    22.092 ms  off   0.345 tol·scale
+  cube p 6, compressed at 1.0·tol    run    20.448 ms  off   1.240 tol·scale
+  black box p 7, default (rank 133)  run    25.323 ms  off   0.190 tol·scale
+  black box p 7, 0.1·tol (rank 130)  run    25.597 ms  off   0.196 tol·scale
+  black box p 7, 0.3·tol (rank 107)  run    23.226 ms  off   0.344 tol·scale
+  black box p 7, 1.0·tol (rank 86)   run    20.941 ms  off   0.960 tol·scale
+  black box p 8, default (rank 182)  run    30.828 ms  off   0.086 tol·scale
+  black box p 8, 0.1·tol (rank 129)  run    25.835 ms  off   0.104 tol·scale
+  black box p 8, 0.3·tol (rank 107)  run    24.180 ms  off   0.257 tol·scale
+  black box p 8, 1.0·tol (rank 86)   run    21.441 ms  off   0.934 tol·scale
+flow tol 1e-03: q 9 n 11, 484 leaves (planned p 6)
+  cube p 4, parent pairs             run     2.810 ms  off   0.494 tol·scale
+  cube p 4, compressed at 0.1·tol    run     3.166 ms  off   0.532 tol·scale
+  cube p 4, compressed at 0.3·tol    run     2.959 ms  off   1.265 tol·scale
+  cube p 4, compressed at 1.0·tol    run     2.817 ms  off   2.163 tol·scale
+  black box p 5, default (rank 203)  run     3.549 ms  off   0.345 tol·scale
+  black box p 5, 0.1·tol (rank 171)  run     3.381 ms  off   0.357 tol·scale
+  black box p 5, 0.3·tol (rank 139)  run     3.176 ms  off   0.407 tol·scale
+  black box p 5, 1.0·tol (rank 97)   run     2.883 ms  off   0.662 tol·scale
+  black box p 6, default (rank 282)  run     4.333 ms  off   0.059 tol·scale
+  black box p 6, 0.1·tol (rank 178)  run     3.469 ms  off   0.097 tol·scale
+  black box p 6, 0.3·tol (rank 137)  run     3.245 ms  off   0.184 tol·scale
+  black box p 6, 1.0·tol (rank 97)   run     2.953 ms  off   0.534 tol·scale
+flow tol 1e-04: q 9 n 11, 883 leaves (planned p 6)
+  cube p 6, parent pairs             run     7.005 ms  off   0.218 tol·scale
+  cube p 6, compressed at 0.1·tol    run     6.845 ms  off   0.446 tol·scale
+  cube p 6, compressed at 0.3·tol    run     6.167 ms  off   0.775 tol·scale
+  cube p 6, compressed at 1.0·tol    run     6.069 ms  off   2.624 tol·scale
+  black box p 6, default (rank 282)  run     6.835 ms  off   0.586 tol·scale
+  black box p 6, 0.1·tol (rank 282)  run     6.836 ms  off   0.586 tol·scale
+  black box p 6, 0.3·tol (rank 232)  run     6.207 ms  off   0.543 tol·scale
+  black box p 6, 1.0·tol (rank 178)  run     6.122 ms  off   1.011 tol·scale
+  black box p 7, default (rank 352)  run     7.927 ms  off   0.156 tol·scale
+  black box p 7, 0.1·tol (rank 282)  run     7.069 ms  off   0.171 tol·scale
+  black box p 7, 0.3·tol (rank 232)  run     6.346 ms  off   0.297 tol·scale
+  black box p 7, 1.0·tol (rank 172)  run     6.266 ms  off   1.133 tol·scale

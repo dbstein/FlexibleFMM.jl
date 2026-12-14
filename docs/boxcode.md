@@ -712,6 +712,73 @@ arrangement. AOCL runs the larger cases 1.2–1.3 times faster on the Genoa node
 MKL 1.0–1.3 times faster on the Icelake node, with the OpenMP settings and the
 measurements in `docs/framework.md`, "Other BLAS libraries".
 
+### The black box in 3D
+
+Every 3D box code above, on the host and on a device, translates with the cube method.
+`BoxCode(BlackBox(K; p), f; …)` also builds in 3D, and `DeviceBoxCode` takes it in 2D
+and 3D: the plan's compressed translations (sibling groups and lists by offset) and
+tensor passes, with the box code's leaf steps (its S2M and L2T, which have no
+pseudo-inverse to fold in). It agrees with the host's to 1e-15 of `max|u|` on the CPU
+backend. The leaves' order `q` and the black box's `p` are independent, as the cube's
+`p` is.
+
+**On the host.** On the planned trees of "two 1e-5",
+"many 1e-5" and "flow 1e-5", each method's error against the cube at `p = 12` on the
+same tree, and an application's time, ccblin013, 16 threads, Float64
+(`bench/method_comparison/boxcode_bb_vs_cube.jl`, `logs/boxcode_bb_vs_cube_ccblin013.log`):
+
+| case | cube `p` 6 | cube `p` 8 | black box `p` 6 | `p` 7 | `p` 8 |
+|---|---|---|---|---|---|
+| two (Laplace, 1016 leaves) | 40.5 ms, 0.28 | 74.5 ms, 0.006 | 95.2 ms, 2.0 | 127 ms, 0.35 | 151 ms, 0.065 |
+| many (Laplace, 15800 leaves) | 485 ms, 0.21 | 780 ms, 0.004 | 469 ms, 1.3 | 622 ms, 0.18 | 993 ms, 0.041 |
+| flow (Stokeslet, 890 leaves) | 301 ms, 2.2 | 458 ms, 0.047 | 460 ms, 5.8 | 525 ms, 1.5 | 844 ms, 0.25 |
+
+Errors in `tol·scale`. The black box needs `p` one higher than the cube for the same
+error, and at the same error takes 1.3 ("many"), 1.8 ("flow") and 3.1 ("two") times as
+long. The difference is in the translations
+(`boxcode_bb_stages.jl`, `logs/boxcode_bb_stages_ccblin013.log`): the downward pass
+takes 81 against 14 ms on "two", 361 against 212 on "many" and 670 against 247 on
+"flow". On the host the cube translates by FFTs on its surface lattice, while the black
+box applies dense operators on its `p³` Chebyshev points. The upward pass is 2–2.5
+times the cube's, and the evaluation at the leaf nodes 0.4–0.9 times. Compressing the
+black box's translations at 0.3·`tol` (below) brings "many" to 1.08 times the cube's
+time, but "two" and "flow" stay at 1.5–2 times (`logs/boxcode_bb_vs_cube_cuts_ccblin013.log`,
+a busier run).
+
+**On a device the two methods tie.** On an RTX A6000 in Float32, on the trees of the
+planner's CUDA plans, the cube by parent pairs (the default) against the black box
+compressed at its default and at a cutoff tied to `tol`. Times of an application, with
+the error against the host's cube at `p = 12` in `tol·scale`, each method at its
+fastest setting within the tolerance (`bench/method_comparison/boxcode_bb_cut.jl`,
+`logs/boxcode_bb_cut_a6000.log`):
+
+| case | cube | black box, default cutoff | black box, cutoff from `tol` | black box / cube |
+|---|---|---|---|---|
+| paper 1e-3 | `p` 4: 0.296 ms, 0.50 | `p` 4: 0.328 ms, 0.75 | `p` 4, 0.3·`tol`: 0.320 ms, 0.70 | 1.08 |
+| two 1e-3 | `p` 4: 0.535 ms, 0.24 | `p` 4: 0.618 ms, 0.58 | `p` 4, 0.3·`tol`: 0.586 ms, 0.61 | 1.10 |
+| two 1e-5 | `p` 6: 1.87 ms, 0.28 | `p` 7: 2.39 ms, 0.35 | `p` 7, 0.3·`tol`: 2.11 ms, 0.59 | 1.13 |
+| many 1e-3 | `p` 4: 4.14 ms, 0.21 | `p` 4: 4.35 ms, 0.33 | `p` 4, `tol`: 3.76 ms, 0.79 | 0.91 |
+| many 1e-5 | `p` 6, compressed at 0.3·`tol`: 22.1 ms, 0.35 | `p` 7: 25.3 ms, 0.19 | `p` 7, `tol`: 20.9 ms, 0.96 | 0.95 |
+| flow 1e-3 | `p` 4: 2.81 ms, 0.49 | `p` 5: 3.55 ms, 0.35 | `p` 5, `tol`: 2.88 ms, 0.66 | 1.03 |
+| flow 1e-4 | `p` 6, compressed at 0.3·`tol`: 6.17 ms, 0.78 | `p` 6: 6.84 ms, 0.59 | `p` 6, 0.3·`tol`: 6.21 ms, 0.54 | 1.01 |
+
+The cube's own compressed translations (`compress=true`, with `cut`) win only on "many
+1e-5" and "flow 1e-4", by 3–12%. The black box at its default cutoff takes 1.05–1.26
+times the cube's time (`boxcode_bb_device.jl`, `logs/boxcode_bb_device_a6000.log`).
+That cutoff is a hundredth of its interpolation error, far below a box code's
+tolerance: at `p = 7` it keeps rank 133 of 343, against 107 at 3e-6 and 86 at 1e-5.
+Where the interpolation error is large (low `p`), the default is already the looser of
+the two, so a cutoff from `tol` should be the larger of the two.
+
+The stages (`boxcode_bb_device_stages.jl`, `logs/boxcode_bb_device_stages_a6000.log`,
+the default cutoff) put the whole difference in the translations: 1.25–3.6 times the
+cube's parent pairs (0.85 against 0.39 ms on "two 1e-5", 7.6 against 6.1 on "many
+1e-5", 0.99 against 0.27 on "flow 1e-3"). The near field is the same, the leaf steps
+take 0.01–0.36 ms with either method, and the black box's tensor M2M and L2L take
+about half the cube's dense ones. Not done: the cutoff from `tol` by default, the
+black box's parent pairs on its compressed bases, a planner for the black box, and
+Float64 on a GPU with full double-precision rates.
+
 ## On a device
 
 `DeviceBoxCode(bc, to)` moves the plan of a host `BoxCode` to a device (`to` as for

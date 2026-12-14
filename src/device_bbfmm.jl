@@ -12,8 +12,8 @@ DeviceChebyshev{P,nc}(scales::V, t1d::A) where {P,nc,V,A} = DeviceChebyshev{P,nc
 Adapt.adapt_structure(to, far::DeviceChebyshev{P,nc}) where {P,nc} =
     DeviceChebyshev{P,nc}(Adapt.adapt(to, far.scales), Adapt.adapt(to, far.t1d))
 
-_device_far(ops::Vector, m::BlackBox{D,K,P}, L::Int, to, ::Val{D}) where {D,K,P} =
-    DeviceChebyshev{P,ncomp(m.kernel, Val(D))}(to([ops[l].extra.scale for l in 1:L]), to(bb_child_factors(P, floattype(m.kernel))))
+_device_far(ops::Vector, m::BlackBox{D,K,P}, L::Int, to, ::Val{D}, R::Type=floattype(m.kernel)) where {D,K,P} =
+    DeviceChebyshev{P,ncomp(m.kernel, Val(D))}(to(R[ops[l].extra.scale for l in 1:L]), to(R.(bb_child_factors(P, floattype(m.kernel)))))
 
 # the far field of leaf i at the targets xs, onto accs: its local series (`_bb_local`, as `l2t`)
 @inline function _leaf_far(far::DeviceChebyshev{P,nc}, locals, i, level, centers, xs, accs, K, output, ::Val{D}, ::Val) where {P,nc,D}

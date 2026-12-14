@@ -92,8 +92,9 @@ The package has two solvers on one tree and one set of translation passes:
 | method | host | GPU |
 |---|---|---|
 | circles, squares (2D) | yes | yes |
-| `BlackBox` (2D) | yes | no |
+| `BlackBox` (2D) | yes | yes, the plan's compressed translations (checked on the CPU backend) |
 | cube (3D) | yes | yes |
+| `BlackBox` (3D) | yes, checked against the cube at `p = 12`; 1.3–3.1 times the cube's time at the same error (`docs/boxcode.md`, "The black box in 3D") | yes: 0.91–1.13 times the cube's time at the same error on an RTX A6000 in Float32, with a cutoff from `tol` (`DeviceBoxCode`'s black box agrees with the host's to 1e-15) |
 | `SphericalHarmonics` (3D Laplace) | given the method, `order` and `tol`: agrees with the cube box code to 3.7e-8 (checked) | no: "written for the kernel-independent methods" (checked) |
 | `StokesHarmonics` | untested | no |
 

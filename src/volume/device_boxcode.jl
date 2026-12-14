@@ -57,11 +57,12 @@
 # translations of all levels as one list, `merge_levels`).
 
 """
-    DeviceBoxCode(bc::BoxCode, to=identity; eltype, chunk=32768, merge_levels=true, near_chunk)
+    DeviceBoxCode(bc::BoxCode, to=identity; eltype, chunk=32768, merge_levels=true, near_chunk, compress=false, cut=0)
 
 The data of `bc` on a device (`to` moves arrays: `MtlArray`, `CuArray`; `identity`
 runs on KernelAbstractions' CPU backend): a `DevicePlan` of its tree and method (a
-kernel-independent one), the leaf operators, the near tables and their lists, and
+kernel-independent one, or the black box, whose translations are then the particle
+FMM's compressed ones), the leaf operators, the near tables and their lists, and
 the buffers of one application, so one per concurrent application. `eltype` is the
 element type of the densities and potentials (the operators' by default; complex
 needs the device's GEMM to be, as for `DevicePlan`; a lower float precision than the
@@ -71,7 +72,10 @@ a few `1e-6` of `scale` with the Laplace kernels and `1e-5` with `Stokeslet3D`),
 `chunk` and `merge_levels`
 the plan's (the default chunk is the fastest measured for the short expansions of
 two dimensions), and `near_chunk` the leaves per GEMM of the near field (by default
-about 4·10⁶ gathered values). `DeviceBoxCode(plan)` builds the box code of a
+about 4·10⁶ gathered values). `compress`: the cube method's translations compressed
+as the particle FMM's (sibling groups and lists by offset) in place of the parent
+pairs, and `cut` their relative cutoff (0: the method's default, far below a box
+code's tolerance; the black box's is its own `tol`). `DeviceBoxCode(plan)` builds the box code of a
 `plan_boxcode` for a device, on its device and in its element type.
 
     volume_potential!(u, dbc, fv)
@@ -123,8 +127,9 @@ end
 
 function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_eltype(bc.fmm.method), chunk::Integer=32768,
                        merge_levels::Bool=true, near_chunk::Integer=_near_chunk(Val(D), _leaf_rows(bc), to),
-                       block_m2l::Bool=true, compress::Bool=false) where {D,T}
+                       block_m2l::Bool=true, compress::Bool=false, cut::Real=0) where {D,T}
     near_chunk >= 1 || throw(ArgumentError("near_chunk must be positive"))
+    cut >= 0 || throw(ArgumentError("cut must be nonnegative"))
     f = bc.fmm
     tree = f.tree
     TO = eltype
@@ -141,9 +146,10 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     # of an application, and at p = 4 to 8 the compression's rank is close to the multipole's length
     plan = _device_plan(DeviceTree(tree, to, R), f.method, f.ops, [to(Int32.(f.s2m_nodes[l])) for l in 1:nlevels(tree)],
                         [to(Int32.(f.leaf_nodes[l])) for l in 1:nlevels(tree)], to; cache=f.cache, eltype=TO, real=R,
-                        chunk=chunk, merge_levels=merge_levels, class_lists=!blocks, compress=compress,
+                        tol=cut, chunk=chunk, merge_levels=merge_levels, class_lists=!blocks, compress=compress,
                         block_m2l=block_m2l)
-    plan.pinv || throw(ArgumentError("the device box code is written for the kernel-independent methods"))
+    plan.pinv || f.method isa BlackBox ||
+        throw(ArgumentError("the device box code is written for the kernel-independent methods and the black box"))
     blocks && (plan.merged || error("the translations by parent pairs need the levels' merged"))
     # a GEMM of parent pairs holds as many values as one of the plan's pairs would (a pair is 2^D multipoles)
     bm = blocks ? BlockM2L(tree, f.method, f.ops, Float64.(Array(plan.m2l_scale)), to, TO, R, max(1, chunk >> D)) : nothing
@@ -230,7 +236,7 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     return DeviceBoxCode{typeof(plan),M,B,typeof(idx(Int[])),typeof(to(same_src)),typeof(to(R[])),typeof(bm)}(
         plan, nq, nk, nleaves, bc.level_columns, mk(nq, nnodes(tree)), idx(bc.leaves),
         [l >= 3 ? up(bc.S2M[l]) : mk(1, 1) for l in 1:L],   # the pseudo-inverse folded in (`_fold_s2m`)
-        [l >= 3 ? up(_fold_l2t(f.ops[l].extra, bc.L2T[l])) : mk(1, 1) for l in 1:L],
+        [l >= 3 ? up(plan.pinv ? _fold_l2t(f.ops[l].extra, bc.L2T[l]) : bc.L2T[l]) : mk(1, 1) for l in 1:L],
         [mk(nq, size(plan.pM[l], 2)) for l in 1:L], [mk(nq, size(plan.pLq[l], 2)) for l in 1:L],
         same, to(same_src), fine, [idx(ft[cl]) for cl in used], [idx(ff[cl]) for cl in used],
         [to(reshape(fs[cl], nc, :)) for cl in used], [idx(fp[cl]) for cl in used], chunks,

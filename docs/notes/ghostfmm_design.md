@@ -198,8 +198,28 @@ The device then runs real GEMMs only.
 ## The box code
 
 FlexibleFMM's box code runs the cube method in 3D on devices, with parent-pair
-translations and a planner. Its black box box code exists only in 2D, on the host. For
-GhostFMM, the 3D black box box code on devices is new work.
+translations and a planner. Its black box box code runs in 2D and 3D, on the host and
+on devices (`DeviceBoxCode` with the particle FMM's compressed black box translations
+and tensor passes); there is no planner for it.
+
+**On a device the black box ties the cube** (`docs/boxcode.md`, "The black box in 3D").
+On an RTX A6000 in Float32, on the trees of the planner's plans, each at its fastest
+setting within the tolerance, the black box takes 0.91–1.13 times the cube's time over
+seven cases (Laplace and the Stokeslet, 1e-3 to 1e-5). That needs its translations
+compressed at a cutoff from the tolerance; at its default (a hundredth of its
+interpolation error) it takes 1.05–1.26 times. The whole difference is in the
+translations: the near field is the same and the leaf steps are small with either.
+
+**On the host it is slower:** 1.1–2 times the cube's time even with the cutoff from the
+tolerance, because the host's cube translates by FFTs on its surface lattice. The
+black box needs `p` about one higher than the cube for the same error. For GhostFMM:
+- the cutoff from the tolerance by default (the larger of it and the method's own);
+- the black box's parent pairs on its compressed bases, against its sibling groups;
+- equispaced interpolation nodes in place of Chebyshev ones, which make the
+  translations convolutions that FFTs can apply (ScalFMM's uniform-interpolation kernel
+  does this): for a CPU path, at the lower orders, where equispaced interpolation is
+  well enough conditioned;
+- Float64 on a GPU with full double-precision rates (an H100), not yet compared.
 
 **Where the time goes.** On the A6000, in Float32, on the planned bench cases:
 - the near field takes 55–62% of an application;
@@ -471,7 +491,8 @@ From FlexibleFMM's measurements, in rough order of importance:
      `docs/notes/method_comparison.md`.
 3. **Differentiation:** the `frule`/`rrule` and `EnzymeRules` for densities,
    positions and kernel parameters; dual inputs split at the API; dot-product tests.
-4. **The box code:** the 3D black box box code on devices, its tables and planner.
+4. **The box code:** the black box box code on devices (in FlexibleFMM since
+   2026-12-13, untuned), its tables for user kernels and a planner.
 5. **Stokes complete:** stresslets and pressure, and the stresslet's adjoint output.
 6. **High accuracy:** the GEMMs at `p ≥ 12`, the build, and a planner for the particle
    FMM.

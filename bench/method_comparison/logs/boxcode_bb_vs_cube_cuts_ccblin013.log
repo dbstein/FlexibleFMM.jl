@@ -1,0 +1,57 @@
+two tol 1e-05: q 10 n 12, 1016 leaves, reference cube p 12 (planned p 6)
+  CubeKernelIndependent p 4          build    2.32 s  run     29.5 ms  off 26.636 tol·scale
+  CubeKernelIndependent p 6          build    2.44 s  run     51.2 ms  off 0.279 tol·scale
+  CubeKernelIndependent p 8          build    2.81 s  run     67.8 ms  off 0.006 tol·scale
+  BlackBox p 4                       build    7.49 s  run     54.7 ms  off 63.562 tol·scale
+  BlackBox p 4 cut 0.3·tol           build    2.27 s  run     36.3 ms  off 63.665 tol·scale
+  BlackBox p 4 cut 1.0·tol           build    2.10 s  run     38.2 ms  off 63.664 tol·scale
+  BlackBox p 5                       build    4.22 s  run     82.7 ms  off 8.675 tol·scale
+  BlackBox p 5 cut 0.3·tol           build    2.26 s  run     85.8 ms  off 8.615 tol·scale
+  BlackBox p 5 cut 1.0·tol           build    2.32 s  run     53.9 ms  off 8.606 tol·scale
+  BlackBox p 6                       build    4.53 s  run     77.0 ms  off 2.003 tol·scale
+  BlackBox p 6 cut 0.3·tol           build    2.55 s  run     81.0 ms  off 2.003 tol·scale
+  BlackBox p 6 cut 1.0·tol           build    2.54 s  run     57.1 ms  off 2.776 tol·scale
+  BlackBox p 7                       build    5.00 s  run    103.9 ms  off 0.353 tol·scale
+  BlackBox p 7 cut 0.3·tol           build    3.06 s  run     83.1 ms  off 0.600 tol·scale
+  BlackBox p 7 cut 1.0·tol           build    2.91 s  run     78.5 ms  off 1.381 tol·scale
+  BlackBox p 8                       build    6.16 s  run    148.0 ms  off 0.065 tol·scale
+  BlackBox p 8 cut 0.3·tol           build    4.00 s  run    101.9 ms  off 0.443 tol·scale
+  BlackBox p 8 cut 1.0·tol           build    3.92 s  run     72.7 ms  off 1.319 tol·scale
+flow tol 1e-05: q 10 n 12, 890 leaves, reference cube p 12 (planned p 8)
+  CubeKernelIndependent p 4          build   25.54 s  run    220.6 ms  off 85.924 tol·scale
+  CubeKernelIndependent p 6          build   27.82 s  run    304.7 ms  off 2.201 tol·scale
+  CubeKernelIndependent p 8          build   30.72 s  run    422.8 ms  off 0.047 tol·scale
+  BlackBox p 4                       build   27.87 s  run    237.0 ms  off 145.370 tol·scale
+  BlackBox p 4 cut 0.3·tol           build   25.01 s  run    283.2 ms  off 146.069 tol·scale
+  BlackBox p 4 cut 1.0·tol           build   25.44 s  run    272.4 ms  off 146.119 tol·scale
+  BlackBox p 5                       build   28.11 s  run    319.9 ms  off 36.669 tol·scale
+  BlackBox p 5 cut 0.3·tol           build   26.21 s  run    439.6 ms  off 37.010 tol·scale
+  BlackBox p 5 cut 1.0·tol           build   25.98 s  run    393.2 ms  off 36.978 tol·scale
+  BlackBox p 6                       build   29.90 s  run    414.4 ms  off 5.818 tol·scale
+  BlackBox p 6 cut 0.3·tol           build   28.09 s  run    523.4 ms  off 6.014 tol·scale
+  BlackBox p 6 cut 1.0·tol           build   27.64 s  run    426.9 ms  off 5.818 tol·scale
+  BlackBox p 7                       build   32.82 s  run    559.6 ms  off 1.546 tol·scale
+  BlackBox p 7 cut 0.3·tol           build   31.16 s  run    559.8 ms  off 1.548 tol·scale
+  BlackBox p 7 cut 1.0·tol           build   30.84 s  run    452.8 ms  off 1.809 tol·scale
+  BlackBox p 8                       build   39.31 s  run    857.9 ms  off 0.252 tol·scale
+  BlackBox p 8 cut 0.3·tol           build   37.52 s  run    636.4 ms  off 0.553 tol·scale
+  BlackBox p 8 cut 1.0·tol           build   38.09 s  run    528.8 ms  off 1.328 tol·scale
+many tol 1e-05: q 9 n 11, 15800 leaves, reference cube p 12 (planned p 6)
+  CubeKernelIndependent p 4          build   10.49 s  run    312.2 ms  off 21.817 tol·scale
+  CubeKernelIndependent p 6          build   10.86 s  run    522.0 ms  off 0.205 tol·scale
+  CubeKernelIndependent p 8          build   11.05 s  run    809.1 ms  off 0.004 tol·scale
+  BlackBox p 4                       build   10.65 s  run    296.6 ms  off 37.119 tol·scale
+  BlackBox p 4 cut 0.3·tol           build   10.64 s  run    304.1 ms  off 37.106 tol·scale
+  BlackBox p 4 cut 1.0·tol           build   10.62 s  run    313.4 ms  off 37.096 tol·scale
+  BlackBox p 5                       build   10.70 s  run    362.5 ms  off 6.073 tol·scale
+  BlackBox p 5 cut 0.3·tol           build   10.79 s  run    390.6 ms  off 6.098 tol·scale
+  BlackBox p 5 cut 1.0·tol           build   10.83 s  run    394.8 ms  off 6.077 tol·scale
+  BlackBox p 6                       build   10.99 s  run    494.6 ms  off 1.327 tol·scale
+  BlackBox p 6 cut 0.3·tol           build   10.91 s  run    488.0 ms  off 1.327 tol·scale
+  BlackBox p 6 cut 1.0·tol           build   11.00 s  run    437.6 ms  off 1.901 tol·scale
+  BlackBox p 7                       build   11.53 s  run    642.1 ms  off 0.175 tol·scale
+  BlackBox p 7 cut 0.3·tol           build   11.49 s  run    565.6 ms  off 0.321 tol·scale
+  BlackBox p 7 cut 1.0·tol           build   11.48 s  run    508.6 ms  off 0.961 tol·scale
+  BlackBox p 8                       build   12.47 s  run    977.0 ms  off 0.041 tol·scale
+  BlackBox p 8 cut 0.3·tol           build   12.58 s  run    693.6 ms  off 0.260 tol·scale
+  BlackBox p 8 cut 1.0·tol           build   12.52 s  run    619.4 ms  off 0.935 tol·scale
