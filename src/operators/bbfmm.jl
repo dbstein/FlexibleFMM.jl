@@ -26,12 +26,15 @@
 # once (U·L̃). The rank is that of the singular values above `tol` times the largest;
 # by default `tol` is a hundredth of the interpolation error measured at the level's
 # width (`_bb_interpolation_error`), so that the compression stays below the method's
-# own error for any kernel (a tenth raised the FMM's error 2.4 to 12 times). The compressed operators of the offsets are not related by
-# signed permutations (the bases mix the coefficients), so they are kept per offset.
+# own error for any kernel (a tenth raised the FMM's error 2.4 to 12 times), or a floor
+# where that is larger: a box code's 0.3·tol (`_boxcode`), which knows its tolerance.
+# The compressed operators of the offsets are not related by signed permutations (the
+# bases mix the coefficients), so they are kept per offset.
 
 struct BlackBox{D,K,P,C} <: AbstractMethod
     kernel::K
     tol::Float64              # compression: NaN by the interpolation error, 0 none, else the relative cutoff
+    floor::Float64            # with tol NaN, the least cutoff (a box code's, from its tolerance; 0 none)
 end
 
 """
@@ -43,8 +46,9 @@ dimensions: that of a built-in kernel (3 for `Laplace3D`, `Helmholtz3D`, `Yukawa
 `Stokeslet3D`), else 2; `BlackBox{3}(f; p)` for a function of 3D points. The
 translations are compressed by the SVD of their stacked forms, to the singular values
 above `tol` times the largest (`tol=nothing`: a hundredth of the interpolation error
-the method measures at each width; `tol=0`: no compression, the dense operators, one
-per symmetry class for a covariant kernel). Densities: charges, dipoles, and for the
+the method measures at each width, and in a `BoxCode` no less than 0.3 times the box
+code's `tol`; `tol=0`: no compression, the dense operators, one per symmetry class for
+a covariant kernel). Densities: charges, dipoles, and for the
 Stokes kernels stokeslets, rotlets and doublets (no stresslets); outputs: the
 potential and its gradient (no pressure). On a device (`DevicePlan`) the compressed
 translations go by sibling groups and by offset, the passes by tensor products
@@ -55,8 +59,10 @@ function BlackBox{D}(kernel; p::Integer=8, tol::Union{Nothing,Real}=nothing) whe
     p >= 2 || throw(ArgumentError("p must be at least 2"))
     t = tol === nothing ? NaN : Float64(tol)
     (isnan(t) || t >= 0) || throw(ArgumentError("tol must be nonnegative"))
-    return BlackBox{D,typeof(kernel),Int(p),t != 0}(kernel, t)
+    return BlackBox{D,typeof(kernel),Int(p),t != 0}(kernel, t, 0.0)
 end
+# the method with the default cutoff no finer than `floor` (a box code's, from its tolerance)
+_bb_with_floor(m::BlackBox{D,K,P,C}, floor::Real) where {D,K,P,C} = BlackBox{D,K,P,C}(m.kernel, m.tol, Float64(floor))
 BlackBox(kernel; p::Integer=8, tol::Union{Nothing,Real}=nothing) = BlackBox{_bb_dimension(kernel)}(kernel; p=p, tol=tol)
 _bb_dimension(K) = 2
 _bb_dimension(::Union{Laplace3D,Helmholtz3D,Yukawa3D,Stokeslet3D}) = 3
@@ -232,7 +238,7 @@ function level_operators(m::BlackBox{D,K,P}, w::Real) where {D,K,P}
     if _bb_compressed(m)
         A, csc = _bb_forms(m, w)
         interp = _bb_interpolation_error(m, w, A, csc)
-        comp = _bb_compress(A, csc, isnan(m.tol) ? interp / 100 : m.tol, interp, length(offs);
+        comp = _bb_compress(A, csc, isnan(m.tol) ? max(interp / 100, m.floor) : m.tol, interp, length(offs);
                             sectors=csc === nothing ? nothing : _bb_sectors(Val(D), P, nc), deflate=true)
         M2L = [CompressedM2L{T}(comp.U, comp.C[:, :, f], comp.Vt) for f in eachindex(offs)]
     elseif _bb_classes(m)

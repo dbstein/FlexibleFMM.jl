@@ -1,0 +1,49 @@
+device cuda Float64 NVIDIA H100 PCIe, Julia threads 8
+paper tol 1e-07: planned q 13 n 16 p 10, 120 leaves, 263640 values
+  cube         p  8  build  11.20 + device  24.31 s  run     0.920 ms  off    0.833 tol·scale
+  cube         p 10  build  12.11 + device   0.81 s  run     1.096 ms  off    0.018 tol·scale
+  cube         p 12  build  13.01 + device   4.14 s  run     1.433 ms  off    0.000 tol·scale
+  black box    p  8  build  15.99 + device  10.12 s  run     0.927 ms  off    8.601 tol·scale
+  black box    p  9  build  14.95 + device   5.17 s  run     1.023 ms  off    0.390 tol·scale
+  black box    p 10  build  17.06 + device   5.26 s  run     1.027 ms  off    0.274 tol·scale
+  black box    p 11  build  20.28 + device   5.35 s  run     1.153 ms  off    0.293 tol·scale
+  black box    p 12  build  25.16 + device   5.32 s  run     1.230 ms  off    0.288 tol·scale
+two tol 1e-07: planned q 12 n 15 p 10, 1037 leaves, 1791936 values
+  cube         p  8  build   6.66 + device   0.37 s  run     3.043 ms  off    0.591 tol·scale
+  cube         p 10  build   7.36 + device   0.73 s  run     4.114 ms  off    0.014 tol·scale
+  cube         p 12  build   8.48 + device   0.44 s  run     8.378 ms  off    0.000 tol·scale
+  black box    p  8  build   7.63 + device   1.07 s  run     3.151 ms  off    6.746 tol·scale
+  black box    p  9  build   9.01 + device   0.59 s  run     3.619 ms  off    1.156 tol·scale
+  black box    p 10  build  11.67 + device   0.60 s  run     3.440 ms  off    0.487 tol·scale
+  black box    p 11  build  15.75 + device   0.64 s  run     4.175 ms  off    0.374 tol·scale
+  black box    p 12  build  21.95 + device   0.64 s  run     4.313 ms  off    0.374 tol·scale
+flow tol 1e-07: planned q 11 n 13 p 10, 1632 leaves, 6516576 values
+  cube         p  8  build  69.93 + device   5.56 s  run    30.433 ms  off    4.624 tol·scale
+  cube         p 10  build  76.73 + device   2.26 s  run    58.213 ms  off    0.164 tol·scale
+  cube         p 12  build  90.94 + device   4.10 s  run   108.717 ms  off    0.006 tol·scale
+  black box    p  8  build  77.52 + device   7.82 s  run    20.042 ms  off   26.087 tol·scale
+  black box    p  9  build  90.09 + device   8.56 s  run    23.152 ms  off    6.653 tol·scale
+  black box    p 10  build 113.99 + device   9.71 s  run    26.157 ms  off    1.160 tol·scale
+  black box    p 11  build 151.67 + device   9.94 s  run    31.339 ms  off    0.478 tol·scale
+  black box    p 12  build 216.90 + device  11.16 s  run    33.293 ms  off    0.378 tol·scale
+device cuda Float64 NVIDIA H100 PCIe, Julia threads 8
+paper tol 1e-09: planned q 16 n 19 p 12, 288 leaves, 1179648 values
+  cube         p 10  build  37.01 + device  25.70 s  run     2.852 ms  off    1.892 tol·scale
+  cube         p 12  build  38.46 + device   5.01 s  run     4.069 ms  off    0.046 tol·scale
+  cube         p 14  build  40.24 + device   1.58 s  run     5.016 ms  off    0.001 tol·scale
+  cube         p 16  build  43.19 + device   1.61 s  run     7.423 ms  off    0.000 tol·scale
+  black box    p 10  build  46.98 + device  11.68 s  run     3.277 ms  off   29.047 tol·scale
+  black box    p 11  build  49.54 + device   6.60 s  run     3.630 ms  off    3.110 tol·scale
+  black box    p 12  build  57.87 + device   6.90 s  run     4.051 ms  off    0.543 tol·scale
+  black box    p 13  build  72.94 + device   6.95 s  run     4.303 ms  off    0.294 tol·scale
+  black box    p 14  build  94.94 + device   7.05 s  run     4.457 ms  off    0.279 tol·scale
+two tol 1e-09: planned q 13 n 16 p 12, 1457 leaves, 3201029 values
+  cube         p 10  build  12.65 + device   0.84 s  run     7.277 ms  off    1.361 tol·scale
+  cube         p 12  build  14.06 + device   0.57 s  run    13.706 ms  off    0.031 tol·scale
+  cube         p 14  build  15.81 + device   0.77 s  run    20.842 ms  off    0.001 tol·scale
+  cube         p 16  build  18.50 + device   1.16 s  run    33.669 ms  off    0.000 tol·scale
+  black box    p 10  build  18.98 + device   0.94 s  run     6.856 ms  off   22.375 tol·scale
+  black box    p 11  build  24.79 + device   1.14 s  run     7.866 ms  off    4.093 tol·scale
+  black box    p 12  build  33.42 + device   1.55 s  run     8.946 ms  off    0.792 tol·scale
+  black box    p 13  build  49.44 + device   1.65 s  run     9.796 ms  off    0.358 tol·scale
+  black box    p 14  build  71.47 + device   1.76 s  run    10.668 ms  off    0.339 tol·scale

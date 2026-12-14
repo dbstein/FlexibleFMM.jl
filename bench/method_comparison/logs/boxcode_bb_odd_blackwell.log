@@ -1,0 +1,5 @@
+device cuda Float32 NVIDIA RTX PRO 6000 Blackwell Server Edition, Julia threads 18
+many tol 1e-04: planned q 7 n 9 p 6, 16983 leaves, 5825169 values
+  cube         p  5  build   3.48 + device  23.11 s  run     4.479 ms  off    0.173 tol·scale
+flowmany tol 1e-04: planned q 8 n 10 p 6, 17305 leaves, 26580480 values
+  cube         p  5  build  84.77 + device   5.04 s  run    38.646 ms  off    1.376 tol·scale

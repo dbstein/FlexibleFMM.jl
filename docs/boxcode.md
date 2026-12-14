@@ -743,41 +743,124 @@ box applies dense operators on its `p³` Chebyshev points. The upward pass is 2�
 times the cube's, and the evaluation at the leaf nodes 0.4–0.9 times. Compressing the
 black box's translations at 0.3·`tol` (below) brings "many" to 1.08 times the cube's
 time, but "two" and "flow" stay at 1.5–2 times (`logs/boxcode_bb_vs_cube_cuts_ccblin013.log`,
-a busier run).
+a busier run). With the floor (below), on Genoa (96 threads) and Icelake (64), the host
+black box at its fastest `p` within the tolerance takes 1.2–2.4 times the host cube's
+time over "two 1e-5", "many" and "flow" (the "host" column of
+`logs/boxcode_bb_pocl_genoa.log` and `logs/boxcode_bb_pocl_icelake.log`).
+
+**The cutoff from the tolerance.** A `BoxCode` built on a `BlackBox` at its default
+cutoff compresses the translations no finer than 0.3·`tol` (`_BB_CUT` in
+`src/volume/boxcode.jl`): the cutoff is the larger of that and the method's own, a
+hundredth of its interpolation error at the level's width. A cutoff given with the
+method (`BlackBox(K; p, tol=…)`) is kept. The method's own cutoff is far below a box
+code's tolerance: at `p = 7` it keeps rank 133 of 343, against 107 at 3e-6 and 86 at
+1e-5. On the A6000, a cutoff at 0.3·`tol` kept every error below 0.83·`tol·scale` over
+seven cases, while 1·`tol` went over, to 1.47 (`boxcode_bb_cut.jl`,
+`logs/boxcode_bb_cut_a6000.log`).
 
 **On a device the two methods tie.** On an RTX A6000 in Float32, on the trees of the
-planner's CUDA plans, the cube by parent pairs (the default) against the black box
-compressed at its default and at a cutoff tied to `tol`. Times of an application, with
-the error against the host's cube at `p = 12` in `tol·scale`, each method at its
-fastest setting within the tolerance (`bench/method_comparison/boxcode_bb_cut.jl`,
-`logs/boxcode_bb_cut_a6000.log`):
+planner's CUDA plans, the cube by parent pairs (the default) against the black box at
+the default cutoff before and with the floor. Times of an application, with the error
+against the host's cube at `p = 12` in `tol·scale`, each method at its fastest `p`
+within the tolerance (`bench/method_comparison/boxcode_bb_device.jl`,
+`logs/boxcode_bb_device_a6000.log` before, `logs/boxcode_bb_floor_a6000.log` with):
 
-| case | cube | black box, default cutoff | black box, cutoff from `tol` | black box / cube |
+| case | cube | black box, method's cutoff | black box, floor 0.3·`tol` | black box / cube |
 |---|---|---|---|---|
-| paper 1e-3 | `p` 4: 0.296 ms, 0.50 | `p` 4: 0.328 ms, 0.75 | `p` 4, 0.3·`tol`: 0.320 ms, 0.70 | 1.08 |
-| two 1e-3 | `p` 4: 0.535 ms, 0.24 | `p` 4: 0.618 ms, 0.58 | `p` 4, 0.3·`tol`: 0.586 ms, 0.61 | 1.10 |
-| two 1e-5 | `p` 6: 1.87 ms, 0.28 | `p` 7: 2.39 ms, 0.35 | `p` 7, 0.3·`tol`: 2.11 ms, 0.59 | 1.13 |
-| many 1e-3 | `p` 4: 4.14 ms, 0.21 | `p` 4: 4.35 ms, 0.33 | `p` 4, `tol`: 3.76 ms, 0.79 | 0.91 |
-| many 1e-5 | `p` 6, compressed at 0.3·`tol`: 22.1 ms, 0.35 | `p` 7: 25.3 ms, 0.19 | `p` 7, `tol`: 20.9 ms, 0.96 | 0.95 |
-| flow 1e-3 | `p` 4: 2.81 ms, 0.49 | `p` 5: 3.55 ms, 0.35 | `p` 5, `tol`: 2.88 ms, 0.66 | 1.03 |
-| flow 1e-4 | `p` 6, compressed at 0.3·`tol`: 6.17 ms, 0.78 | `p` 6: 6.84 ms, 0.59 | `p` 6, 0.3·`tol`: 6.21 ms, 0.54 | 1.01 |
+| paper 1e-3 | `p` 4: 0.299 ms, 0.50 | `p` 4: 0.328 ms, 0.75 | `p` 4: 0.319 ms, 0.70 | 1.07 |
+| two 1e-3 | `p` 4: 0.535 ms, 0.24 | `p` 4: 0.607 ms, 0.58 | `p` 4: 0.583 ms, 0.61 | 1.09 |
+| two 1e-5 | `p` 6: 1.91 ms, 0.28 | `p` 7: 2.39 ms, 0.35 | `p` 7: 2.15 ms, 0.59 | 1.13 |
+| many 1e-3 | `p` 4: 4.21 ms, 0.21 | `p` 4: 4.42 ms, 0.33 | `p` 4: 4.08 ms, 0.39 | 0.97 |
+| many 1e-5 | `p` 6: 23.7 ms, 0.20 | `p` 7: 25.5 ms, 0.19 | `p` 7: 23.5 ms, 0.34 | 0.99 |
+| flow 1e-3 | `p` 4: 2.80 ms, 0.49 | `p` 5: 3.62 ms, 0.35 | `p` 5: 3.18 ms, 0.41 | 1.14 |
+| flow 1e-4 | `p` 6: 7.03 ms, 0.22 | `p` 6: 6.84 ms, 0.59 | `p` 6: 6.15 ms, 0.54 | 0.87 |
 
+(The "flow 1e-4" row's middle column is from `logs/boxcode_bb_cut_a6000.log`.) The
+floor takes 3–12% off the black box, which then takes 0.87–1.14 times the cube's time.
 The cube's own compressed translations (`compress=true`, with `cut`) win only on "many
-1e-5" and "flow 1e-4", by 3–12%. The black box at its default cutoff takes 1.05–1.26
-times the cube's time (`boxcode_bb_device.jl`, `logs/boxcode_bb_device_a6000.log`).
-That cutoff is a hundredth of its interpolation error, far below a box code's
-tolerance: at `p = 7` it keeps rank 133 of 343, against 107 at 3e-6 and 86 at 1e-5.
-Where the interpolation error is large (low `p`), the default is already the looser of
-the two, so a cutoff from `tol` should be the larger of the two.
+1e-5" and "flow 1e-4", by 3–12% (`logs/boxcode_bb_cut_a6000.log`). With the floor an
+order above the needed one costs little: the error stays near 0.3·`tol·scale` (0.27 on
+"many 1e-3" from `p = 5` to 7), and "many 1e-5" at `p = 9` takes 24.8 ms against 43.2
+at the method's cutoff.
 
 The stages (`boxcode_bb_device_stages.jl`, `logs/boxcode_bb_device_stages_a6000.log`,
-the default cutoff) put the whole difference in the translations: 1.25–3.6 times the
-cube's parent pairs (0.85 against 0.39 ms on "two 1e-5", 7.6 against 6.1 on "many
+at the method's cutoff) put the whole difference in the translations: 1.25–3.6 times
+the cube's parent pairs (0.85 against 0.39 ms on "two 1e-5", 7.6 against 6.1 on "many
 1e-5", 0.99 against 0.27 on "flow 1e-3"). The near field is the same, the leaf steps
 take 0.01–0.36 ms with either method, and the black box's tensor M2M and L2L take
-about half the cube's dense ones. Not done: the cutoff from `tol` by default, the
-black box's parent pairs on its compressed bases, a planner for the black box, and
-Float64 on a GPU with full double-precision rates.
+about half the cube's dense ones.
+
+**At scale and at high accuracy** the black box keeps up or pulls ahead, each method
+at its fastest `p` within the tolerance, with the floor, the cube at odd `p` too.
+On an RTX PRO 6000 Blackwell in Float32, on larger problems ("many240": 240 Gaussians;
+"flowmany": the Stokeslet's flow of "many"'s 60), with the A6000's CUDA wisdom
+(`logs/boxcode_bb_blackwell.log`, `logs/boxcode_bb_odd_blackwell.log`):
+
+| case | values | cube | black box | black box / cube |
+|---|---|---|---|---|
+| many 1e-3 | 3.3 M | `p` 4: 2.22 ms, 0.21 | `p` 4: 2.17 ms, 0.39 | 0.98 |
+| many 1e-4 | 5.8 M | `p` 5: 4.48 ms, 0.17 | `p` 5: 4.22 ms, 0.61 | 0.94 |
+| many240 1e-3 | 5.4 M | `p` 4: 3.32 ms, 0.07 | `p` 4: 3.09 ms, 0.17 | 0.93 |
+| many240 1e-4 | 10.1 M | `p` 4: 6.16 ms, 0.68 | `p` 5: 7.18 ms, 0.24 | 1.16 |
+| flowmany 1e-3 | 13.6 M | `p` 4: 14.4 ms, 0.70 | `p` 4: 14.2 ms, 0.79 | 0.98 |
+| flowmany 1e-4 | 26.6 M | `p` 6: 49.3 ms, 0.21 | `p` 7: 40.1 ms, 0.21 | 0.81 |
+
+On an H100 PCIe in Float64, on the host planner's trees, with the reference the cube at
+`p = 16` (`logs/boxcode_bb_h100.log`, `logs/boxcode_bb_odd_h100.log`):
+
+| case | values | cube | black box | black box / cube |
+|---|---|---|---|---|
+| paper 1e-7 | 0.26 M | `p` 8: 0.920 ms, 0.83 | `p` 9: 1.02 ms, 0.39 | 1.11 |
+| two 1e-7 | 1.8 M | `p` 8: 3.04 ms, 0.59 | `p` 10: 3.44 ms, 0.49 | 1.13 |
+| flow 1e-7 | 6.5 M | `p` 9: 43.2 ms, 0.87 | `p` 11: 31.3 ms, 0.48 | 0.72 |
+| paper 1e-9 | 1.2 M | `p` 11: 3.73 ms, 0.30 | `p` 12: 4.05 ms, 0.54 | 1.09 |
+| two 1e-9 | 3.2 M | `p` 11: 12.1 ms, 0.21 | `p` 12: 8.95 ms, 0.79 | 0.74 |
+
+The black box needs `p` one to two higher than the cube, and its cost grows more
+slowly with `p`: its compressed ranks follow the tolerance, while the cube's dense
+parent pairs grow with its surface. On "flow 1e-7" the cube at `p = 9`, 10 and 12
+takes 43, 58 and 109 ms, the black box at 10 to 12 26–33 ms. The planner's wisdom has
+the cube at even `p` only, so there it would take `p = 10` (58 ms), and `p = 12` on
+"paper" and "two 1e-9" (4.07 and 13.7 ms).
+
+**Through KernelAbstractions' CPU backend** (POCL), Float64, on the host planner's
+trees, with the floor: the black box's device box code against the host's cube box code
+and the cube's device box code, each at its fastest `p` within the tolerance, error in
+`tol·scale` (`boxcode_bb_device.jl` with `DEVICE=cpu`, `logs/boxcode_bb_pocl_genoa.log`,
+`logs/boxcode_bb_pocl_icelake.log`; `OPENBLAS_THREAD_TIMEOUT=4`):
+
+| case | Genoa, 96 threads: host cube | device cube | device black box | / host | Icelake, 64 threads: host cube | device cube | device black box | / host |
+|---|---|---|---|---|---|---|---|---|
+| paper 1e-3 | 5.4 ms | 7.8 | `p` 6: 6.8, 0.40 | 1.27 | 5.8 ms | 22.1 | `p` 6: 14.4, 0.40 | 2.47 |
+| two 1e-3 | 12.0 | 24.3 | `p` 7: 24.3, 0.36 | 2.02 | 11.2 | 21.6 | `p` 4: 21.0, 0.61 | 1.87 |
+| two 1e-5 | 44.2 | 43.2 | `p` 7: 62.4, 0.60 | 1.41 | 35.8 | 66.7 | `p` 8: 61.5, 0.44 | 1.72 |
+| many 1e-3 | 49.7 | 73.3 | `p` 7: 63.0, 0.27 | 1.27 | 88.9 | 83.7 | `p` 4: 75.9, 0.39 | 0.85 |
+| many 1e-5 | 248 | 268 | `p` 8: 262, 0.26 | 1.06 | 305 | 283 | `p` 8: 292, 0.26 | 0.96 |
+| flow 1e-3 | 50.4 | 94.3 | `p` 6: 124, 0.18 | 2.45 | 60.6 | 71.1 | `p` 5: 82.7, 0.41 | 1.36 |
+| flow 1e-4 | 146 | 210 | `p` 7: 148, 0.30 | 1.02 | 117 | 147 | `p` 7: 139, 0.30 | 1.18 |
+
+The cube at the planned `p` (4 at 1e-3, 6 below; "flow 1e-4" on Genoa through POCL at
+8). On the three largest ("many" and "flow 1e-4") the black box through POCL takes
+0.85–1.27 times the host cube's time, and ties or beats the cube through POCL; on the
+others 1.3–2.5 times, where launches and the threads' wake-ups weigh most. These machines are noisy at 48–96
+threads: the best of five runs still jumps between neighbouring `p` (the host cube on
+"paper", Genoa: 5.4 ms at `p = 4`, 54 at 6), so take the ratios to ±20%.
+
+Where the cube's device box code loses its time on the CPU backend (`ka_boxcode_parts.jl`,
+`ka_app_timeline.jl`, `logs/ka_boxcode_parts_other_genoa.log`,
+`logs/ka_app_timeline_genoa.log`): on Genoa at "many 1e-5", 209 ms against the host's
+139. Its translations by parent pairs take 53 ms of products (116 GFlop at 2.2 TFlop/s)
+and 8 ms of gathers and scatters, against the host's whole downward pass (FFTs) at 54
+ms. FFT translations would save little there; at `p = 8` ("flow 1e-5": 89 ms of
+translations against the host's downward pass at 45) at most about 40 of 229 ms. The rest is the near field: its gathers write blocks larger than
+the caches (about 300 MB a chunk) and its products read them back, 98–113 ms against
+the host's 63, whose pieces stay in cache. The small up and down products run at
+130–500 GFlop/s. And the application's time varies from run to run by up to 2 times
+("paper": best 15.6 ms, median 33) while its stages, timed with a synchronize after
+each, add up to 8.7.
+
+Not done: the black box's parent pairs on its compressed bases, and a planner for the
+black box.
 
 ## On a device
 

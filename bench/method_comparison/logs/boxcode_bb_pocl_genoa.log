@@ -1,0 +1,62 @@
+device cpu Float64, Julia threads 96
+paper tol 1e-03: planned q 8 n 10 p 6, 120 leaves, 61440 values
+  cube         p  4  build   0.48 + device  23.66 s  run     7.842 ms  off    0.499 tol·scale  host     5.380 ms
+  cube         p  6  build   0.71 + device   0.20 s  run    11.168 ms  off    0.004 tol·scale  host    53.612 ms
+  cube         p  8  build   1.12 + device   0.27 s  run    14.976 ms  off    0.000 tol·scale  host    63.349 ms
+  black box    p  3  build   4.32 + device   9.53 s  run    17.768 ms  off    6.607 tol·scale  host     3.135 ms
+  black box    p  4  build   2.53 + device   5.13 s  run     7.982 ms  off    0.699 tol·scale  host     3.254 ms
+  black box    p  5  build   2.75 + device   5.05 s  run    15.734 ms  off    0.419 tol·scale  host     3.672 ms
+  black box    p  6  build   2.83 + device   4.81 s  run     6.839 ms  off    0.399 tol·scale  host     3.793 ms
+  black box    p  7  build   2.88 + device   4.80 s  run     9.931 ms  off    0.402 tol·scale  host     4.966 ms
+two tol 1e-03: planned q 7 n 8 p 4, 883 leaves, 302869 values
+  cube         p  4  build   0.36 + device   0.04 s  run    24.279 ms  off    0.235 tol·scale  host    12.017 ms
+  cube         p  6  build   0.54 + device   0.04 s  run    38.724 ms  off    0.002 tol·scale  host    84.732 ms
+  black box    p  3  build   0.45 + device   0.58 s  run    36.712 ms  off    2.941 tol·scale  host    10.274 ms
+  black box    p  4  build   0.55 + device   0.03 s  run    26.190 ms  off    0.611 tol·scale  host    12.268 ms
+  black box    p  5  build   0.60 + device   0.03 s  run    24.729 ms  off    0.401 tol·scale  host    13.573 ms
+  black box    p  6  build   0.75 + device   0.02 s  run    37.529 ms  off    0.362 tol·scale  host    15.200 ms
+  black box    p  7  build   1.00 + device   0.03 s  run    24.313 ms  off    0.361 tol·scale  host    17.110 ms
+two tol 1e-05: planned q 10 n 12 p 6, 1016 leaves, 1016000 values
+  cube         p  4  build   1.02 + device   0.20 s  run    40.124 ms  off   26.636 tol·scale  host    22.312 ms
+  cube         p  6  build   1.32 + device   0.08 s  run    43.179 ms  off    0.279 tol·scale  host    44.201 ms
+  cube         p  8  build   1.56 + device   0.27 s  run    89.682 ms  off    0.006 tol·scale  host   102.491 ms
+  black box    p  5  build   1.44 + device   0.17 s  run    47.724 ms  off    8.675 tol·scale  host    42.425 ms
+  black box    p  6  build   1.63 + device   0.24 s  run    56.196 ms  off    2.003 tol·scale  host    53.049 ms
+  black box    p  7  build   1.83 + device   0.30 s  run    62.355 ms  off    0.600 tol·scale  host    56.532 ms
+  black box    p  8  build   4.15 + device   5.12 s  run    86.800 ms  off    0.443 tol·scale  host   146.066 ms
+  black box    p  9  build   4.88 + device   5.08 s  run    91.943 ms  off    0.434 tol·scale  host   152.119 ms
+many tol 1e-03: planned q 6 n 7 p 4, 15310 leaves, 3306960 values
+  cube         p  4  build   1.81 + device   0.16 s  run    73.277 ms  off    0.214 tol·scale  host    49.650 ms
+  cube         p  6  build   2.08 + device   0.41 s  run   147.106 ms  off    0.002 tol·scale  host   157.885 ms
+  black box    p  3  build   2.03 + device   0.26 s  run    48.615 ms  off    2.466 tol·scale  host    73.836 ms
+  black box    p  4  build   1.95 + device   0.28 s  run    70.992 ms  off    0.387 tol·scale  host    83.692 ms
+  black box    p  5  build   2.27 + device   0.20 s  run    68.424 ms  off    0.274 tol·scale  host    94.266 ms
+  black box    p  6  build   2.33 + device   0.39 s  run    69.146 ms  off    0.274 tol·scale  host   189.288 ms
+  black box    p  7  build   2.07 + device   0.38 s  run    62.983 ms  off    0.274 tol·scale  host   147.189 ms
+many tol 1e-05: planned q 9 n 11 p 6, 15800 leaves, 11518200 values
+  cube         p  4  build   6.63 + device   0.25 s  run   195.547 ms  off   21.817 tol·scale  host   174.247 ms
+  cube         p  6  build   7.23 + device   0.31 s  run   268.363 ms  off    0.205 tol·scale  host   248.382 ms
+  cube         p  8  build   6.90 + device   0.44 s  run   471.132 ms  off    0.004 tol·scale  host   324.972 ms
+  black box    p  5  build   7.25 + device   0.47 s  run   208.932 ms  off    6.073 tol·scale  host   268.129 ms
+  black box    p  6  build   7.25 + device   0.54 s  run   249.003 ms  off    1.327 tol·scale  host   325.355 ms
+  black box    p  7  build   7.86 + device   0.67 s  run   280.332 ms  off    0.321 tol·scale  host   391.464 ms
+  black box    p  8  build   8.39 + device   0.40 s  run   262.003 ms  off    0.260 tol·scale  host   435.933 ms
+  black box    p  9  build   9.52 + device   0.55 s  run   271.096 ms  off    0.278 tol·scale  host   552.794 ms
+flow tol 1e-03: planned q 9 n 11 p 6, 484 leaves, 1058508 values
+  cube         p  4  build   6.25 + device   4.51 s  run    94.321 ms  off    0.494 tol·scale  host    50.351 ms
+  cube         p  6  build   7.82 + device   0.78 s  run   155.409 ms  off    0.020 tol·scale  host   130.880 ms
+  cube         p  8  build   9.07 + device   1.20 s  run   277.446 ms  off    0.000 tol·scale  host   154.753 ms
+  black box    p  3  build   8.06 + device   5.28 s  run   128.453 ms  off    4.992 tol·scale  host    61.603 ms
+  black box    p  4  build   8.77 + device   5.37 s  run   130.436 ms  off    1.301 tol·scale  host    69.470 ms
+  black box    p  5  build   8.94 + device   5.44 s  run   131.520 ms  off    0.407 tol·scale  host   144.794 ms
+  black box    p  6  build   9.93 + device   5.34 s  run   123.581 ms  off    0.184 tol·scale  host   136.293 ms
+  black box    p  7  build  11.10 + device   5.48 s  run   196.141 ms  off    0.183 tol·scale  host   119.648 ms
+flow tol 1e-04: planned q 9 n 11 p 6, 883 leaves, 1931121 values
+  cube         p  4  build   6.60 + device   0.39 s  run   129.177 ms  off    8.495 tol·scale  host    81.436 ms
+  cube         p  6  build   7.58 + device   0.54 s  run   218.990 ms  off    0.217 tol·scale  host   145.609 ms
+  cube         p  8  build   9.17 + device   1.22 s  run   210.085 ms  off    0.005 tol·scale  host   178.571 ms
+  black box    p  5  build   7.03 + device   0.49 s  run   249.678 ms  off    3.688 tol·scale  host   208.521 ms
+  black box    p  6  build   7.90 + device   0.49 s  run   156.974 ms  off    0.543 tol·scale  host   237.622 ms
+  black box    p  7  build   9.30 + device   0.53 s  run   148.263 ms  off    0.297 tol·scale  host   203.898 ms
+  black box    p  8  build  13.12 + device   5.45 s  run   177.966 ms  off    0.285 tol·scale  host   224.396 ms
+  black box    p  9  build  18.31 + device   5.60 s  run   197.150 ms  off    0.280 tol·scale  host   301.120 ms

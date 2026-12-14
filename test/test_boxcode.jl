@@ -187,6 +187,8 @@ end
         bc = BoxCode(K, box_f; bbox=UNIT_BOX, tol=tol, method=M, min_level=6)
         @test bc.order == default_order(tol) && bc.tol == tol && bc.unresolved == 0
         @test bc.fmm.method isa M
+        # the black box's compression: at its default cutoff, no finer than 0.3·tol
+        M === BlackBox && @test bc.fmm.method.floor == 0.3 * tol
         # the scale is the same number whatever the order: ĝ·∫|f|
         @test bc.scale ≈ ghat * mass rtol = 0.15
         X = box_nodes(bc)
@@ -194,6 +196,17 @@ end
         @test size(u) == size(X) == (bc.order^2, length(bc.leaves))
         @test bc.density == [box_f(x[1], x[2]) for x in X]
         @test maximum(abs(u[k] - box_u(X[k]...)) for k in eachindex(u)) < tol * bc.scale
+    end
+    if M === BlackBox
+        # a cutoff given with the method is kept; at the default, the floor makes the
+        # translations' ranks no larger
+        m = BlackBox(K; p=8, tol=1e-12)
+        b1 = BoxCode(m, box_f; bbox=UNIT_BOX, tol=1e-3, min_level=6)
+        @test b1.fmm.method.tol == 1e-12 && b1.fmm.method.floor == 0
+        b2 = BoxCode(BlackBox(K; p=8), box_f; bbox=UNIT_BOX, tol=1e-3, min_level=6)
+        b3 = BoxCode(BlackBox(K; p=8), box_f; bbox=UNIT_BOX, tol=1e-9, min_level=6)
+        r(bc) = sum(size(o.extra.comp.Vt, 1) for o in bc.fmm.ops if o.extra.comp !== nothing)
+        @test r(b2) <= r(b3)
     end
 end
 

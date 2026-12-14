@@ -1,0 +1,10 @@
+device cuda Float32 NVIDIA RTX A6000, Julia threads 16
+two tol 1e-05: planned q 10 n 12 p 8, 967 leaves, 967000 values
+  cube         p  5  build   2.27 + device  24.04 s  run     1.682 ms  off    2.507 tol·scale
+  cube         p  7  build   2.96 + device   0.20 s  run     2.178 ms  off    0.200 tol·scale
+many tol 1e-05: planned q 9 n 11 p 6, 16815 leaves, 12258135 values
+  cube         p  5  build  11.53 + device   0.18 s  run    20.115 ms  off    1.748 tol·scale
+  cube         p  7  build  12.05 + device   0.26 s  run    29.372 ms  off    0.092 tol·scale
+flow tol 1e-04: planned q 9 n 11 p 6, 883 leaves, 1931121 values
+  cube         p  5  build  17.95 + device   5.59 s  run     5.640 ms  off    1.452 tol·scale
+  cube         p  7  build  20.52 + device   2.13 s  run     8.853 ms  off    0.051 tol·scale

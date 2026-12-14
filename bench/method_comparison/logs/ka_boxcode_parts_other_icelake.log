@@ -1,0 +1,114 @@
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 32 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | leaves    120 nq  256 | application    33.75 ms | near unsynced    11.26, pieces     8.98 | passes unsynced     5.86, pieces     5.90
+    other: zero outputs 0.00, to coefficients 0.08, densities 0.01, far copy 0.05, to values 0.10 ms (sum 0.23; application - near - passes 16.63)
+    near coarse products       2.25 ms      3 launches     71.0 GFlop/s (0.16 GFlop)
+    near coarse scatter        1.62 ms      3 launches  
+    near fine products         1.56 ms      3 launches    102.6 GFlop/s (0.16 GFlop)
+    near fine scatter          1.11 ms      3 launches  
+    near fine gather           0.82 ms      3 launches  
+    near same products         0.77 ms      1 launches    552.5 GFlop/s (0.43 GFlop)
+    near coarse gather         0.40 ms      3 launches  
+    near same scatter          0.26 ms      1 launches  
+    near same gather           0.17 ms      1 launches  
+    M2L products               1.89 ms      3 launches    175.4 GFlop/s (0.33 GFlop)
+    M2L scatter                0.84 ms      3 launches  
+    M2L gather                 0.67 ms      3 launches  
+    down L2T products          0.47 ms      2 launches     20.0 GFlop/s (0.01 GFlop)
+    up M2M products            0.46 ms      1 launches     12.8 GFlop/s (0.01 GFlop)
+    up S2M products            0.44 ms      2 launches     21.4 GFlop/s (0.01 GFlop)
+    down L2L products          0.30 ms      1 launches     19.4 GFlop/s (0.01 GFlop)
+    up M2M copy                0.28 ms      1 launches  
+    up S2M gather              0.26 ms      2 launches  
+    down L2L add               0.18 ms      1 launches  
+    down L2T gather            0.05 ms      2 launches  
+    up S2M scatter             0.04 ms      2 launches  
+    up fill                    0.02 ms      1 launches  
+    down fill                  0.01 ms      1 launches  
+    up M2M scatter             0.01 ms      1 launches  
+    down L2L gather            0.00 ms      1 launches  
+two    tol 1e-05 | leaves   1016 nq  425 | application    53.40 ms | near unsynced    23.79, pieces    24.27 | passes unsynced    21.74, pieces    22.49
+    other: zero outputs 0.00, to coefficients 0.98, densities 0.02, far copy 0.59, to values 0.87 ms (sum 2.46; application - near - passes 7.88)
+    near same products         8.84 ms      1 launches   1132.3 GFlop/s (10.01 GFlop)
+    near fine products         5.22 ms      3 launches    541.5 GFlop/s (2.83 GFlop)
+    near coarse products       4.61 ms      3 launches    613.8 GFlop/s (2.83 GFlop)
+    near same gather           1.61 ms      1 launches  
+    near coarse scatter        1.56 ms      3 launches  
+    near fine scatter          1.33 ms      3 launches  
+    near same scatter          0.51 ms      1 launches  
+    near fine gather           0.45 ms      3 launches  
+    near coarse gather         0.14 ms      3 launches  
+    M2L products               8.16 ms      3 launches    718.7 GFlop/s (5.87 GFlop)
+    down L2T products          1.97 ms      3 launches     69.8 GFlop/s (0.14 GFlop)
+    down L2L products          1.88 ms      3 launches     27.6 GFlop/s (0.05 GFlop)
+    up S2M products            1.61 ms      3 launches     85.4 GFlop/s (0.14 GFlop)
+    M2L scatter                1.57 ms      3 launches  
+    down L2L add               1.52 ms      3 launches  
+    up M2M products            1.37 ms      3 launches     37.8 GFlop/s (0.05 GFlop)
+    up M2M copy                1.29 ms      3 launches  
+    up S2M scatter             0.99 ms      3 launches  
+    up S2M gather              0.88 ms      3 launches  
+    M2L gather                 0.76 ms      3 launches  
+    up fill                    0.14 ms      1 launches  
+    down fill                  0.10 ms      1 launches  
+    down L2T gather            0.10 ms      3 launches  
+    down L2L gather            0.09 ms      3 launches  
+    up M2M scatter             0.08 ms      3 launches  
+many   tol 1e-05 | leaves  15800 nq  334 | application   289.15 ms | near unsynced   138.29, pieces   144.94 | passes unsynced   116.48, pieces   116.85
+    other: zero outputs 0.00, to coefficients 3.58, densities 0.12, far copy 0.54, to values 3.47 ms (sum 7.71; application - near - passes 34.38)
+    near same products        51.26 ms      4 launches   1870.8 GFlop/s (95.90 GFlop)
+    near fine products        24.92 ms      5 launches   1232.3 GFlop/s (30.71 GFlop)
+    near same gather          23.52 ms      4 launches  
+    near coarse products      23.40 ms      5 launches   1312.3 GFlop/s (30.71 GFlop)
+    near coarse scatter        8.59 ms      5 launches  
+    near fine gather           6.80 ms      5 launches  
+    near fine scatter          3.43 ms      5 launches  
+    near same scatter          2.12 ms      4 launches  
+    near coarse gather         0.90 ms      5 launches  
+    M2L products              64.21 ms     11 launches   1804.0 GFlop/s (115.83 GFlop)
+    M2L scatter               15.95 ms     11 launches  
+    up M2M products            6.69 ms      6 launches    130.9 GFlop/s (0.88 GFlop)
+    down L2T products          5.24 ms      6 launches    323.1 GFlop/s (1.69 GFlop)
+    M2L gather                 5.22 ms     11 launches  
+    down L2L products          4.39 ms      6 launches    199.6 GFlop/s (0.88 GFlop)
+    up S2M products            3.93 ms      6 launches    431.4 GFlop/s (1.69 GFlop)
+    up S2M gather              2.34 ms      6 launches  
+    down L2L add               2.12 ms      6 launches  
+    up S2M scatter             2.04 ms      6 launches  
+    up M2M copy                1.38 ms      6 launches  
+    down L2L gather            1.19 ms      6 launches  
+    up M2M scatter             0.73 ms      6 launches  
+    down L2T gather            0.57 ms      6 launches  
+    down fill                  0.44 ms      1 launches  
+    up fill                    0.41 ms      1 launches  
+flow   tol 1e-05 | leaves    890 nq 1275 | application   245.42 ms | near unsynced    97.30, pieces    92.88 | passes unsynced   129.06, pieces   117.29
+    other: zero outputs 0.00, to coefficients 1.32, densities 0.03, far copy 0.23, to values 1.21 ms (sum 2.78; application - near - passes 19.06)
+    near same products        37.06 ms      1 launches   2127.6 GFlop/s (78.84 GFlop)
+    near coarse products      19.76 ms      3 launches    992.0 GFlop/s (19.61 GFlop)
+    near fine products        17.98 ms      3 launches   1090.7 GFlop/s (19.61 GFlop)
+    near fine gather           8.68 ms      3 launches  
+    near same gather           4.71 ms      1 launches  
+    near coarse scatter        2.51 ms      3 launches  
+    near fine scatter          1.39 ms      3 launches  
+    near same scatter          0.53 ms      1 launches  
+    near coarse gather         0.27 ms      3 launches  
+    M2L products              70.84 ms      3 launches   2467.8 GFlop/s (174.81 GFlop)
+    M2L scatter               16.98 ms      3 launches  
+    up M2M products            6.50 ms      3 launches    248.9 GFlop/s (1.62 GFlop)
+    down L2L products          5.86 ms      3 launches    276.2 GFlop/s (1.62 GFlop)
+    up S2M products            4.39 ms      3 launches    478.8 GFlop/s (2.10 GFlop)
+    down L2T products          4.33 ms      3 launches    486.0 GFlop/s (2.10 GFlop)
+    M2L gather                 2.15 ms      3 launches  
+    down L2L add               1.43 ms      3 launches  
+    up S2M gather              1.16 ms      3 launches  
+    up S2M scatter             1.04 ms      3 launches  
+    up M2M copy                0.69 ms      3 launches  
+    up M2M scatter             0.54 ms      3 launches  
+    down L2L gather            0.46 ms      3 launches  
+    down L2T gather            0.35 ms      3 launches  
+    up fill                    0.29 ms      1 launches  
+    down fill                  0.26 ms      1 launches  
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 32 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | q  8 n 10 p 6 | leaves    120 nq  256 piece   696 pairs    4064 classes  22 | all     6.01 ms = dens   0.12 up   0.28 down    2.39 far   0.25 near     1.09 values   0.10 (sum     4.24) | near gemm     6.37 ms   83.6 GF/s
+two    tol 1e-05 | q 10 n 12 p 6 | leaves   1016 nq  425 piece  3400 pairs   33980 classes  22 | all    25.98 ms = dens   1.00 up   1.98 down    7.85 far   0.90 near     7.32 values   0.90 (sum    19.95) | near gemm    18.74 ms  655.1 GF/s
+many   tol 1e-05 | q  9 n 11 p 6 | leaves  15800 nq  334 piece  3139 pairs  592992 classes  22 | all   197.83 ms = dens   4.05 up   8.98 down   91.00 far   4.97 near    81.17 values   3.37 (sum   193.53) | near gemm   191.41 ms  691.2 GF/s
+flow   tol 1e-05 | q 10 n 12 p 8 | leaves    890 nq 1275 piece  1644 pairs   28546 classes  22 | all   172.83 ms = dens   2.18 up  11.28 down   72.17 far  11.67 near    65.77 values   1.93 (sum   164.99) | near gemm    79.42 ms 1168.6 GF/s

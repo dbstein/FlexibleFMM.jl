@@ -203,17 +203,27 @@ on devices (`DeviceBoxCode` with the particle FMM's compressed black box transla
 and tensor passes); there is no planner for it.
 
 **On a device the black box ties the cube** (`docs/boxcode.md`, "The black box in 3D").
+A box code now compresses the black box's translations no finer than 0.3·`tol` (the
+larger of that and the method's own cutoff, a hundredth of its interpolation error).
 On an RTX A6000 in Float32, on the trees of the planner's plans, each at its fastest
-setting within the tolerance, the black box takes 0.91–1.13 times the cube's time over
-seven cases (Laplace and the Stokeslet, 1e-3 to 1e-5). That needs its translations
-compressed at a cutoff from the tolerance; at its default (a hundredth of its
-interpolation error) it takes 1.05–1.26 times. The whole difference is in the
-translations: the near field is the same and the leaf steps are small with either.
+`p` within the tolerance, the black box takes 0.87–1.14 times the cube's time over
+seven cases (Laplace and the Stokeslet, 1e-3 to 1e-5); at the method's own cutoff it
+took 1.05–1.26. The difference is in the translations: the near field is the same and
+the leaf steps are small with either.
 
-**On the host it is slower:** 1.1–2 times the cube's time even with the cutoff from the
-tolerance, because the host's cube translates by FFTs on its surface lattice. The
-black box needs `p` about one higher than the cube for the same error. For GhostFMM:
-- the cutoff from the tolerance by default (the larger of it and the method's own);
+**At scale and at high accuracy it keeps up or pulls ahead:** 0.81–1.16 times the cube's
+time on an RTX PRO 6000 Blackwell in Float32 (3–27 M values, 1e-3 and 1e-4), and
+0.72–1.13 on an H100 in Float64 (1e-7 and 1e-9), where the cube's dense parent pairs
+grow with its surface and the black box's compressed ranks follow the tolerance.
+
+**On the host it is slower:** 1.2–2.4 times the cube's time with the floor, because
+the host's cube translates by FFTs on its surface lattice. The black box needs `p`
+about one higher than the cube for the same error. **Through KernelAbstractions' CPU
+backend** (POCL, Genoa and Icelake) the black box's device box code takes 0.85–1.27
+times the host cube's time on the three largest of the seven cases and ties or beats
+the cube's device box code there; on the smaller ones 1.3–2.5 times, where launches
+and the threads' wake-ups weigh most. So a KernelAbstractions-only black box box code
+is within reach of the host on a CPU for large problems. For GhostFMM:
 - the black box's parent pairs on its compressed bases, against its sibling groups;
 - equispaced interpolation nodes in place of Chebyshev ones, which make the
   translations convolutions that FFTs can apply (ScalFMM's uniform-interpolation kernel
@@ -222,7 +232,9 @@ black box needs `p` about one higher than the cube for the same error. For Ghost
   down to about 1e-6, two to about 1e-8, and stall below. On a GPU an FFT prototype tied
   the compressed translations, its products bound by L1 at 5–7 TFLOP/s on an A6000
   (`docs/boxcode.md`, "FFT translations on a device");
-- Float64 on a GPU with full double-precision rates (an H100), not yet compared.
+- a planner for the black box box code: with the floor its error saturates near
+  0.3·`tol·scale` from the `p` that reaches the tolerance, and a higher `p` costs
+  little (on the A6000, "many 1e-5" at `p = 9` takes 1.06 times `p = 7`).
 
 **Where the time goes.** On the A6000, in Float32, on the planned bench cases:
 - the near field takes 55–62% of an application;

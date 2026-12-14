@@ -162,6 +162,8 @@ _order_steps(tol::Real) = 2 * ceil(Int, 2 * log10(1 / tol) / 3 - 1e-9)
 # plan went over tol at c = √10, and the sixty Gaussians did at 10 (by 1.5, at 1e-2
 # to 1e-3, the tree's error: a larger p does not lower it).
 _refinement_slack(::Val{D}) where {D} = D == 3 ? 10.0 : sqrt(10.0)
+# the least compression cutoff of a black box box code, times its tol (`_boxcode`)
+const _BB_CUT = 0.3
 
 """
     method_for_tolerance(M, kernel, tol) -> method
@@ -581,6 +583,12 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
     D == dimension(m) || throw(ArgumentError("a $(D)-dimensional tree with a $(dimension(m))-dimensional method"))
     (all(tree.has_source) && !any(tree.ghost)) ||
         throw(ArgumentError("the tree of a box code is built by `Tree(refine, origin, W0; ghosts=false)`"))
+    # the black box's compression at its default cutoff no finer than 0.3·tol: on an RTX A6000 in Float32, over
+    # seven planned cases (Laplace and the Stokeslet, 1e-3 to 1e-5), every error at the fastest p within tol stayed
+    # below 0.83·tol·scale and the applications took 0.88 to 0.97 of their time at the method's own cutoff, where
+    # 1·tol went over (to 1.47·tol·scale); errors held so on a Blackwell (Float32) and an H100 (Float64, to 1e-9)
+    # (`docs/boxcode.md`, "The black box in 3D")
+    m isa BlackBox && isnan(m.tol) && (m = _bb_with_floor(m, _BB_CUT * tol))
     K = near_kernel(m)
     L = nlevels(tree)
     nc = 1 << D

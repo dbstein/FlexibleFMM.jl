@@ -1,0 +1,17 @@
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | application min 15.64 med 33.42 max 150.05 ms | 0.04 MB allocated per run, GC 0.0 ms in 20 runs
+       staged total 8.74 ms: zero 0.00, to coefficients 0.17, densities 0.09, passes 3.01, far 0.17, near 5.13, to values 0.17
+       alone: near 4.36, passes 2.36 ms
+       passes then near 6.59 ms
+two    tol 1e-05 | application min 34.77 med 43.60 max 97.30 ms | 0.49 MB allocated per run, GC 0.0 ms in 20 runs
+       staged total 37.35 ms: zero 0.00, to coefficients 1.57, densities 0.20, passes 13.13, far 0.56, near 20.70, to values 1.20
+       alone: near 20.00, passes 12.90 ms
+       passes then near 31.93 ms
+many   tol 1e-05 | application min 209.30 med 233.47 max 264.46 ms | 1.37 MB allocated per run, GC 0.0 ms in 20 runs
+       staged total 212.59 ms: zero 0.00, to coefficients 3.88, densities 0.47, passes 90.31, far 1.36, near 113.04, to values 3.53
+       alone: near 98.10, passes 88.78 ms
+       passes then near 220.48 ms
+flow   tol 1e-05 | application min 229.17 med 273.24 max 337.95 ms | 0.92 MB allocated per run, GC 0.0 ms in 20 runs
+       staged total 244.79 ms: zero 0.00, to coefficients 1.94, densities 0.22, passes 133.79, far 0.77, near 106.39, to values 1.68
+       alone: near 102.47, passes 124.44 ms
+       passes then near 224.79 ms

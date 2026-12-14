@@ -1,0 +1,13 @@
+device cuda Float64 NVIDIA H100 PCIe, Julia threads 8
+flow tol 1e-07: planned q 11 n 13 p 10, 1632 leaves, 6516576 values
+  cube         p  9  build  72.52 + device  29.17 s  run    43.246 ms  off    0.874 tol·scale
+device cuda Float64 NVIDIA H100 PCIe, Julia threads 8
+paper tol 1e-07: planned q 13 n 16 p 10, 120 leaves, 263640 values
+  cube         p  7  build  11.04 + device  24.01 s  run     0.853 ms  off    6.319 tol·scale
+two tol 1e-07: planned q 12 n 15 p 10, 1037 leaves, 1791936 values
+  cube         p  7  build   6.52 + device   0.28 s  run     2.708 ms  off    3.992 tol·scale
+device cuda Float64 NVIDIA H100 PCIe, Julia threads 8
+paper tol 1e-09: planned q 16 n 19 p 12, 288 leaves, 1179648 values
+  cube         p 11  build  37.63 + device  27.83 s  run     3.728 ms  off    0.297 tol·scale
+two tol 1e-09: planned q 13 n 16 p 12, 1457 leaves, 3201029 values
+  cube         p 11  build  13.50 + device   0.52 s  run    12.063 ms  off    0.206 tol·scale

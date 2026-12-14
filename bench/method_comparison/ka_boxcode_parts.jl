@@ -12,7 +12,7 @@ using FlexibleFMM: DeviceBoxCode, _zero_gemm_outputs!, _to_coefficients!, _devic
     _device_volume_near!, _near_products!, _near_concatenated, _gemm!, _near_len, _fine_len, _split_rows, _tile_per, _column_tiles,
     _stack_gather!, _near_scatter_range!, _pair_gather!, _pair_scatter!, _coarse_gather!, _coarse_scatter!,
     _gather_cols!, _scatter_cols!, _copy_range!, _add_children!, _block_gather!, _block_scatter!, _multipole_log!,
-    _class_gather!, _class_scatter!, _zero!
+    _class_gather!, _class_scatter!, _zero!, _to_values!, _device_volume_far!
 
 const T = Dict{String,Float64}()       # ms by piece, this application
 const N = Dict{String,Int}()           # launches by piece
@@ -218,6 +218,14 @@ for (name, tol, bc) in stage_cases(names)
     tp = best!(() -> passes_parts!(dbc, be))
     @printf("%-6s tol %.0e | leaves %6d nq %4d | application %8.2f ms | near unsynced %8.2f, pieces %8.2f | passes unsynced %8.2f, pieces %8.2f\n",
             name, tol, dbc.nleaves, dbc.nq, tall, tnear, sum(values(tn)), tpass, sum(values(tp)))
+    # the application's other steps, each between two synchronizes
+    tz = best(() -> (_zero_gemm_outputs!(dbc); synchronize(be)))
+    tc = dbc.co ? best(() -> (_to_coefficients!(U, dbc, fv); synchronize(be))) : 0.0
+    td = best(() -> (_device_volume_densities!(dbc, dbc.co ? U : fv, be); synchronize(be)))
+    tf = best(() -> (_device_volume_far!(U, dbc, be); synchronize(be)))
+    tv = dbc.co ? best(() -> (_to_values!(u, dbc, U); synchronize(be))) : 0.0
+    @printf("    other: zero outputs %.2f, to coefficients %.2f, densities %.2f, far copy %.2f, to values %.2f ms (sum %.2f; application - near - passes %.2f)\n",
+            tz, tc, td, tf, tv, tz + tc + td + tf + tv, tall - tnear - tpass)
     for (t, n, fl) in ((tn, nN, nFL), (tp, N, FL))
         for k in sort(collect(keys(t)); by=k -> -t[k])
             rate = fl[k] > 0 ? @sprintf("%7.1f GFlop/s (%.2f GFlop)", fl[k] / t[k] / 1e6, fl[k] / 1e9) : ""
