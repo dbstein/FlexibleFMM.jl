@@ -34,6 +34,12 @@
 #   estimate           `plan_boxcode` (3D, Laplace and the flow's Stokeslet): the box code predicted fastest within tol
 #                      off the nodes
 #   q:p[:n]            order q, the cube (square) method with p, the total degree n (the tensor basis without)
+#   bb[:p]             (3D) the black box on estimate's box code: its order, degree and tree, the black box at p
+#                      (default the planned cube's p + 1, which reaches the cube's error); `plan` is the planner's
+#                      time, for the cube (its plan is reused when estimate is in the list too)
+#   bb:q:p[:n]         order q, the black box at p, the total degree n, on the rule's tree
+# The black box in a box code compresses its translations no finer than 0.3·tol (docs/boxcode.md, "The black box in
+# 3D"); there is no planner for it.
 # solves=, basis=any|tensor|degree, aggressive=true, orders=6,8,10:12: the planner's keywords (solves also gives the
 # column (plan + build)/solves + run, the time per solve of `solves` solves with one box code).
 #
@@ -261,25 +267,49 @@ function steady(g, mintime, rounds, pause)
     return t
 end
 
+# the planner's plans of this run, by problem, tolerance and the levels' bounds (estimate's, reused by bb)
+const PLANS = Dict{Any,Any}()
 function run_case(pname, K, F, ::Val{D}, tol, spec, cfg, (lo, hi); warm=false) where {D}
     box = (zero(SVector{D,Float64}), 1.0)
     quiet(g) = Logging.with_logger(g, Logging.NullLogger())     # a forced depth leaves boxes unresolved: shown below
     pl = nothing
     tp = 0.0
-    if spec == "rule"
+    function plan()
+        orders = warm ? [something(cfg.orders, [6])[1]] : cfg.orders
+        key = (pname, typeof(K), objectid(F), tol, lo, hi, warm)
+        haskey(PLANS, key) && return PLANS[key]
+        t = @elapsed p = plan_boxcode(K, F; bbox=box, tol=tol, device=cfg.to, eltype=cfg.T, solves=cfg.solves,
+                                      basis=cfg.basis, aggressive=cfg.aggressive, orders=orders, min_level=lo,
+                                      max_level=hi, threaded=cfg.threaded)
+        return PLANS[key] = (p, t)
+    end
+    bbs = split(spec, ":")
+    if bbs[1] == "bb" && length(bbs) <= 2
+        D == 3 || error("bb[:p] takes the planner's box code, in 3D; bb:q:p[:n] takes the rule's tree")
+        pc, tp = plan()
+        p = length(bbs) == 2 ? parse(Int, bbs[2]) : pc.p + 1
+        tb = @elapsed bc = quiet(() -> BoxCode(BlackBox(K; p=p), F; bbox=box, tol=tol, order=pc.order, degree=pc.degree,
+                                              refine_tol=pc.refine_tol, min_level=pc.min_level, max_level=pc.max_level,
+                                              threaded=cfg.threaded))
+        rt = pc.refine_tol
+    elseif bbs[1] == "bb"
+        s = parse.(Int, bbs[2:end])
+        length(s) in (2, 3) || error("a black box box code is bb[:p] or bb:q:p[:n], not $spec")
+        tb = @elapsed bc = quiet(() -> BoxCode(BlackBox(K; p=s[2]), F; bbox=box, tol=tol, order=s[1],
+                                              degree=length(s) == 3 ? s[3] : nothing, min_level=lo, max_level=hi,
+                                              threaded=cfg.threaded))
+        rt = FlexibleFMM._refinement_slack(Val(D)) * tol
+    elseif spec == "rule"
         tb = @elapsed bc = quiet(() -> BoxCode(K, F; bbox=box, tol=tol, min_level=lo, max_level=hi, threaded=cfg.threaded))
         rt = FlexibleFMM._refinement_slack(Val(D)) * tol
     elseif spec == "estimate"
-        orders = warm ? [something(cfg.orders, [6])[1]] : cfg.orders
-        tp = @elapsed pl = plan_boxcode(K, F; bbox=box, tol=tol, device=cfg.to, eltype=cfg.T, solves=cfg.solves,
-                                        basis=cfg.basis, aggressive=cfg.aggressive, orders=orders, min_level=lo,
-                                        max_level=hi, threaded=cfg.threaded)
+        pl, tp = plan()
         cfg.verbose && !warm && (show(stdout, MIME("text/plain"), pl); println())
         tb = @elapsed bc = BoxCode(pl)
         rt = pl.refine_tol
     else
         s = parse.(Int, split(spec, ":"))
-        length(s) in (2, 3) || error("a box code is rule, estimate or q:p[:n], not $spec")
+        length(s) in (2, 3) || error("a box code is rule, estimate, q:p[:n], bb[:p] or bb:q:p[:n], not $spec")
         tb = @elapsed bc = quiet(() -> BoxCode(CubeKernelIndependent{D}(K; p=s[2]), F; bbox=box, tol=tol, order=s[1],
                                               degree=length(s) == 3 ? s[3] : nothing, min_level=lo, max_level=hi,
                                               threaded=cfg.threaded))
@@ -302,7 +332,7 @@ function run_case(pname, K, F, ::Val{D}, tol, spec, cfg, (lo, hi); warm=false) w
     en, eo = cfg.err == "none" ? (NaN, NaN) : errors(bc, uh, F; node=cfg.err in ("node", "both"), off=cfg.err in ("off", "both"))
     warm && return nothing
     m = bc.fmm.method
-    par = m isa KernelIndependent ? "ki$(m.nequiv)" : "p$(m.p)"
+    par = m isa KernelIndependent ? "ki$(m.nequiv)" : m isa BlackBox ? "bb$(FlexibleFMM.order(m))" : "p$(m.p)"
     unit = tol * bc.scale
     errs = (cfg.err in ("off", "both") ? @sprintf(" off %5.2f", eo / unit) : "") *
            (cfg.err in ("node", "both") ? @sprintf(" node %5.2f", en / unit) : "")
