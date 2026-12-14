@@ -978,14 +978,13 @@ end
 _threads_ok(n::Int) = Threads.nthreads() > 1 && n >= 4 * Threads.nthreads() && _host_by_threads(:auto)
 function _by_threads(f, n::Int, flops::Real)
     nt = clamp(floor(Int, n * flops / (1 << 21)), 1, min(n, Threads.nthreads()))
-    nblas = BLAS.get_num_threads()
-    nblas > 1 && BLAS.set_num_threads(1)
+    nblas = _blas_hold()
     try
         @_threads for t in 1:nt
             f(t, _thread_columns(n, nt, t))
         end
     finally
-        nblas > 1 && BLAS.set_num_threads(nblas)
+        _blas_release(nblas)
     end
     return nothing
 end
@@ -1196,14 +1195,13 @@ const _PRODUCTS = Ref(:unset)
 function _near_threads!(u::AbstractMatrix, bc::BoxCode, ws::BoxWorkspace, CO::Val)
     nq = size(ws.F, 1)
     tcols = ws.tcols
-    nblas = BLAS.get_num_threads()
-    nblas > 1 && BLAS.set_num_threads(1)
+    nblas = _blas_hold()
     try
         @_threads for t in 1:length(tcols)-1
             _near_thread!(u, bc, ws.F, _thread_block(ws, t, 1, nq), _thread_block(ws, t, 2, nq), tcols[t], tcols[t+1] - 1, CO)
         end
     finally
-        nblas > 1 && BLAS.set_num_threads(nblas)
+        _blas_release(nblas)
     end
     return u
 end
@@ -1368,22 +1366,23 @@ function volume_potential!(u::AbstractMatrix, bc::BoxCode, fv::AbstractMatrix=bc
     # With the products by threads, BLAS on one thread for the whole application: the passes' products (M2M, L2L,
     # the pseudo-inverse transforms) then go over Julia threads too (`column_blocks`), and BLAS's own threads, which
     # spin after each call (OpenBLAS's: about 0.1 s), never take cores from the Julia-threaded steps
-    nblas = _threads_ok(length(bc.leaves)) ? BLAS.get_num_threads() : 1
-    nblas > 1 && BLAS.set_num_threads(1)
-    try
-        _set_densities!(ws, bc, fv)
-        upward_pass!(ws.state, bc.fmm, VolumeS2M(bc, ws))
-        downward_pass!(ws.state, bc.fmm)
-        if bc.degree === nothing
-            _far!(u, bc, ws)
-            _near!(u, bc, ws)
-        else
-            _far!(ws.U, bc, ws)
-            _near!(ws.U, bc, ws)
-            _values!(u, bc, ws)
+    @_blas_scope begin
+        nblas = _threads_ok(length(bc.leaves)) ? _blas_hold() : 1
+        try
+            _set_densities!(ws, bc, fv)
+            upward_pass!(ws.state, bc.fmm, VolumeS2M(bc, ws))
+            downward_pass!(ws.state, bc.fmm)
+            if bc.degree === nothing
+                _far!(u, bc, ws)
+                _near!(u, bc, ws)
+            else
+                _far!(ws.U, bc, ws)
+                _near!(ws.U, bc, ws)
+                _values!(u, bc, ws)
+            end
+        finally
+            _blas_release(nblas)
         end
-    finally
-        nblas > 1 && BLAS.set_num_threads(nblas)
     end
     return u
 end

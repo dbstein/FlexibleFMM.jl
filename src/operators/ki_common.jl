@@ -59,7 +59,7 @@ end
 function apply!(out::AbstractMatrix, P::FactoredPinv{T}, x::AbstractMatrix, work::AbstractMatrix, α=true) where {T}
     r = rank(P)
     n = size(x, 2)
-    if Threads.nthreads() > 1 && BLAS.get_num_threads() == 1 && n < 32 * Threads.nthreads() && !_blas_accelerate()
+    if Threads.nthreads() > 1 && _blas_threads() == 1 && n < 32 * Threads.nthreads() && !_blas_accelerate()
         # few columns for the threads: each product in blocks of rows too (`_mul_blocks!`)
         W = view(work, 1:r, 1:n)                # (not `tmp`: the closure below would share it)
         _mul_blocks!(W, P.Uh, x, true)

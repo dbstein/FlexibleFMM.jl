@@ -482,8 +482,7 @@ function _bb_cores(A::Vector{<:Matrix}, sc, nfar::Int, Uc, Vc, su, sv, ::Type{T}
     nu = last(cu[end]); nv = last(cv[end])
     C = Array{T,3}(undef, nu, nv, nfar)
     chunks = collect(Iterators.partition(1:nfar, cld(nfar, Threads.nthreads())))
-    nblas = BLAS.get_num_threads()
-    nblas > 1 && BLAS.set_num_threads(1)
+    nblas = _blas_hold()
     try
         @_threads for c in eachindex(chunks)
             X = zeros(W, nu, length(pv)); Y = zeros(W, nu, nv)
@@ -499,7 +498,7 @@ function _bb_cores(A::Vector{<:Matrix}, sc, nfar::Int, Uc, Vc, su, sv, ::Type{T}
             end
         end
     finally
-        nblas > 1 && BLAS.set_num_threads(nblas)
+        _blas_release(nblas)
     end
     return C
 end
@@ -577,8 +576,7 @@ function _bb_deflated_bases(A::Vector{<:Matrix}, sc, tol::Float64, nfar::Int, ::
     chunks = collect(Iterators.partition(1:nfar, cld(nfar, nt)))
     HU = [[zeros(W, length(s), length(s)) for s in su] for _ in chunks]
     HV = [[zeros(W, length(s), length(s)) for s in sv] for _ in chunks]
-    nblas = BLAS.get_num_threads()
-    nblas > 1 && BLAS.set_num_threads(1)
+    nblas = _blas_hold()
     try
         @_threads for c in eachindex(chunks)
             hu = HU[c]; hv = HV[c]
@@ -599,7 +597,7 @@ function _bb_deflated_bases(A::Vector{<:Matrix}, sc, tol::Float64, nfar::Int, ::
             end
         end
     finally
-        nblas > 1 && BLAS.set_num_threads(nblas)
+        _blas_release(nblas)
     end
     # a sector's basis: U₀ and the deflated Gram's eigenvectors above the cutoff, orthonormalized together
     function bases(B0s, Hs)
@@ -919,8 +917,7 @@ function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<
     ws = _task_workspaces(state, max(N, No), _TASK_COLUMNS, 0)
     nblocks = cld(nt, _TARGET_BLOCK)
     next = Threads.Atomic{Int}(1)
-    nblas = BLAS.get_num_threads()
-    nblas > 1 && BLAS.set_num_threads(1)
+    nblas = _blas_hold()
     try
         @_threads for t in 1:length(ws)
             G, Rw, _ = ws[t]
@@ -935,7 +932,7 @@ function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<
             end
         end
     finally
-        nblas > 1 && BLAS.set_num_threads(nblas)
+        _blas_release(nblas)
     end
     return pL
 end
@@ -993,8 +990,7 @@ function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<
     ws = _task_workspaces(state, max(ru, rv), _TASK_COLUMNS, 0)
     nblocks = cld(nt, _BB_TARGET_BLOCK)
     next = Threads.Atomic{Int}(1)
-    nblas = BLAS.get_num_threads()
-    nblas > 1 && BLAS.set_num_threads(1)
+    nblas = _blas_hold()
     try
         @_threads for t in 1:length(ws)
             G, Rw, _ = ws[t]
@@ -1009,7 +1005,7 @@ function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<
             end
         end
     finally
-        nblas > 1 && BLAS.set_num_threads(nblas)
+        _blas_release(nblas)
     end
     mul!(pL, c.U, Lt, true, true)
     return pL

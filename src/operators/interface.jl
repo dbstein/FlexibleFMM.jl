@@ -142,7 +142,7 @@ for many-core nodes whose Julia threads spin, `bench/threads.jl`) use its cores.
 # p = 8, 50 MB, on 64 parents: 19 ms on 96 cores of a Genoa node against 13 under BLAS's threads)
 function _mul_blocks!(C::AbstractMatrix, A::AbstractMatrix, B::AbstractMatrix, α)
     m, n = size(C)
-    nt = Threads.nthreads() == 1 || BLAS.get_num_threads() > 1 || _blas_accelerate() ? 1 :
+    nt = Threads.nthreads() == 1 || _blas_threads() > 1 || _blas_accelerate() ? 1 :
          clamp(floor(Int, 2.0 * m * n * size(A, 2) / (1 << 21)), 1, Threads.nthreads())
     if nt == 1
         mul!(C, A, B, α, false)
@@ -159,7 +159,7 @@ function _mul_blocks!(C::AbstractMatrix, A::AbstractMatrix, B::AbstractMatrix, �
     return C
 end
 function column_blocks(f, n::Int, flops::Real=0)
-    nt = Threads.nthreads() == 1 || BLAS.get_num_threads() > 1 ? 1 :
+    nt = Threads.nthreads() == 1 || _blas_threads() > 1 ? 1 :
          flops > 0 ? clamp(floor(Int, n * flops / (1 << 21)), 1, min(n, Threads.nthreads())) :
          n < 64 ? 1 : Threads.nthreads()
     if nt == 1

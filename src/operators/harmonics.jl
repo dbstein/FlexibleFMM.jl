@@ -577,8 +577,7 @@ function m2l_level!(pL::AbstractMatrix, m::HarmonicMethod, ops::LevelOperators,
     ws = _task_workspaces(state, N, nb * _TASK_COLUMNS, rmax)
     nblocks = cld(nt, _TARGET_BLOCK)
     next = Threads.Atomic{Int}(1)
-    nblas = BLAS.get_num_threads()
-    nblas > 1 && BLAS.set_num_threads(1)
+    nblas = _blas_hold()
     try
         @_threads for t in 1:length(ws)         # one task per workspace
             G, Rw, work = ws[t]
@@ -593,7 +592,7 @@ function m2l_level!(pL::AbstractMatrix, m::HarmonicMethod, ops::LevelOperators,
             end
         end
     finally
-        nblas > 1 && BLAS.set_num_threads(nblas)
+        _blas_release(nblas)
     end
     return pL
 end

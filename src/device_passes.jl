@@ -851,7 +851,7 @@ function _split_gemm!(C, A, B, add::Bool)
     m, n = size(C)
     rb, cb = _split_gemm_blocks(m, size(A, 2), n, sizeof(A), Threads.nthreads())
     mb, nb = cld(m, rb), cld(n, cb)
-    @_threads for t in 1:rb*cb
+    @_threads blas for t in 1:rb*cb
         i, j = (t - 1) % rb, (t - 1) ÷ rb               # consecutive tasks share a block of columns
         r = i*mb+1:min((i + 1) * mb, m)
         c = j*nb+1:min((j + 1) * nb, n)
@@ -924,8 +924,8 @@ end
 # points too (the empty leaves' locals are needed only away from the points)
 function _device_build_expansions!(plan::DevicePlan, ds, empty::Bool)
     _zero!(plan.locals)
-    return _device_passes!(plan, (l, backend) -> _device_s2m!(plan, ds, l, backend),
-                           (l, backend) -> _device_leaf_locals!(plan, l, backend); empty=empty)
+    return @_blas_scope _device_passes!(plan, (l, backend) -> _device_s2m!(plan, ds, l, backend),
+                                        (l, backend) -> _device_leaf_locals!(plan, l, backend); empty=empty)
 end
 # the leaf step of the upward pass from point sources: the multipoles of the
 # childless nodes of level l into plan.Mup[l]

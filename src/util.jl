@@ -6,6 +6,7 @@
 
 """
     @_threads for x in itr ... end
+    @_threads blas for x in itr ... end
 
 `Threads.@threads` with its tasks pinned to the threads (`:static`) on a machine where that is
 clearly faster, else free (`:dynamic`, also inside another threaded loop, where `:static` may not
@@ -17,20 +18,28 @@ Genoa node against 0.3–0.7 ms pinned, which made the host box code 8 to 30 tim
 against 0.35–0.4 ms pinned, and pinned the host box code was 15–37% slower on its small problems
 (`bench/method_comparison/threads_overhead.jl`). The choice is the session's (`_thread_schedule`).
 
-BLAS runs on one thread for the loop (outside another threaded loop; the count is restored after
-it): every thread's work is its own share, and a BLAS called from many threads at once with threads
-of its own either queues the calls (OpenBLAS, one pool) or starts a team of threads for every
-calling thread (MKL and AOCL, OpenMP): the box code's table build on 96 threads of a Genoa node
-under MKL ran 96 teams of 96 threads and did not finish in 20 minutes
-(`bench/blas/compare.sh`).
+With `blas`, for a loop whose body calls BLAS, BLAS runs on one thread for the loop (outside
+another threaded loop; the count is restored after it): every thread's work is its own share, and a
+BLAS called from many threads at once with threads of its own either queues the calls (OpenBLAS,
+one pool) or starts a team of threads for every calling thread (MKL and AOCL, OpenMP): the box
+code's table build on 96 threads of a Genoa node under MKL ran 96 teams of 96 threads and did not
+finish in 20 minutes (`bench/blas/compare.sh`). Only there: libblastrampoline looks the libraries'
+threading functions up by name at every call of `BLAS.get_num_threads` and `set_num_threads`, 32 µs
+a call on an M3 Max with OpenBLAS and 131 µs with Accelerate forwarded (about 7 µs a hold and
+release on Linux), and a hold in every loop made the host box code there 1.1 to 5.3 times slower
+under Accelerate (`paper` at tol 1e-3: 4.6 → 24 ms), most of it in the near field's per-piece
+gathers and adds (two loops a class and piece), which call no BLAS.
 """
-macro _threads(loop)
+macro _threads(args...)
+    (length(args) == 1 || (length(args) == 2 && args[1] === :blas)) || error("usage: @_threads [blas] for … end")
+    loop = args[end]
+    hold = length(args) == 2
     err = gensym("err")                     # the loop's body may use a variable of any name
     nb = gensym("nblas")
     M = @__MODULE__
     return esc(quote
         if ccall(:jl_in_threaded_region, Cint, ()) == 0
-            local $nb = $M._blas_hold()
+            local $nb = $(hold ? :($M._blas_hold()) : 1)
             try
                 if $M._thread_schedule() === :static
                     try
@@ -51,8 +60,50 @@ macro _threads(loop)
     end)
 end
 # BLAS on one thread for a threaded loop: the count it had, restored by `_blas_release`
-_blas_hold() = (n = BLAS.get_num_threads(); n > 1 && BLAS.set_num_threads(1); n)
-_blas_release(n::Int) = (n > 1 && BLAS.set_num_threads(n); nothing)
+_blas_hold() = (n = _blas_threads(); n > 1 && _blas_set!(1); n)
+_blas_release(n::Int) = (n > 1 && _blas_set!(n); nothing)
+
+# BLAS's count of threads, asked once an operation: `@_blas_scope ex` runs `ex` with a cell for the count,
+# which the first `_blas_threads()` in it fills and `_blas_set!` (the holds) keeps in step, shared by the tasks
+# the operation starts and by the scopes inside it. libblastrampoline looks the libraries' threading functions
+# up by name at every `BLAS.get_num_threads` (above): the decisions (`column_blocks`, `_mul_blocks!`, the
+# pseudo-inverse's) and holds of an application of the host box code asked 6 to 23 times on `bench/volume`'s
+# planned problems at tol 1e-3 and 1e-5 (on an M3 Max under Accelerate with the products by threads, `paper` at
+# tol 1e-3 took 5.2 ms, against 3.1 asking once). Outside a scope, and on Julia 1.10 (no scoped values), every
+# call asks BLAS. BLAS's count is global: an operation that holds while another runs on another task leaves the
+# other's count stale, as without the cell it leaves the count the other restores wrong.
+mutable struct _BlasCount
+    @atomic n::Int                          # 0: not asked yet
+end
+@static if isdefined(Base, :ScopedValues)
+    const _BLAS_COUNT = Base.ScopedValues.ScopedValue{Union{Nothing,_BlasCount}}(nothing)
+    _blas_cell() = _BLAS_COUNT[]
+    macro _blas_scope(ex)
+        M = @__MODULE__
+        return esc(:(Base.ScopedValues.@with $M._BLAS_COUNT => $M._blas_scope_cell() $ex))
+    end
+    _blas_scope_cell() = (c = _blas_cell(); c === nothing ? _BlasCount(0) : c)
+else
+    _blas_cell() = nothing
+    macro _blas_scope(ex)
+        return esc(ex)
+    end
+end
+function _blas_threads()
+    c = _blas_cell()
+    c === nothing && return BLAS.get_num_threads()
+    n = @atomic c.n
+    n > 0 && return n
+    n = BLAS.get_num_threads()
+    old, ok = @atomicreplace c.n 0 => n     # another task may have asked meanwhile
+    return ok ? n : old
+end
+function _blas_set!(n::Int)
+    BLAS.set_num_threads(n)
+    c = _blas_cell()
+    c === nothing || @atomic c.n = n
+    return nothing
+end
 
 """
     _thread_schedule() -> :static or :dynamic

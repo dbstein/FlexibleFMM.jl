@@ -177,7 +177,9 @@ _s2m_sources!(pM::AbstractMatrix, state::FMMState, f::FMM, l::Int) =
 # level), the check-to-multipole map folded into its own (the box code's leaves: a
 # fixed matrix per level).
 writes_multipoles(::Any) = false
-function upward_pass!(state::FMMState{S}, f::FMM{D}, leaf_multipoles!::LM=_s2m_sources!) where {S,D,LM}
+upward_pass!(state::FMMState, f::FMM, leaf_multipoles!::LM=_s2m_sources!) where {LM} =
+    @_blas_scope _upward_pass!(state, f, leaf_multipoles!)
+function _upward_pass!(state::FMMState{S}, f::FMM{D}, leaf_multipoles!::LM) where {S,D,LM}
     tree = f.tree
     m = f.method
     L = nlevels(tree)
@@ -267,7 +269,8 @@ function _point_lists(state::FMMState, f::FMM)
 end
 
 # `empty_leaves=false`: no translations to the leaves without points, whose locals get a NaN (`build_expansions!`)
-function downward_pass!(state::FMMState{S}, f::FMM{D}; empty_leaves::Bool=true) where {S,D}
+downward_pass!(state::FMMState, f::FMM; empty_leaves::Bool=true) = @_blas_scope _downward_pass!(state, f, empty_leaves)
+function _downward_pass!(state::FMMState{S}, f::FMM{D}, empty_leaves::Bool) where {S,D}
     tree = f.tree
     m = f.method
     L = nlevels(tree)

@@ -430,7 +430,7 @@ function near_table(K, clog::Float64, r::TableRules, c::SVector{D,Float64}, ws::
     end
     if D == 3                                            # every block on one quadrature (see the file header)
         Bs = [Matrix{Float64}(undef, n, n) for _ in 1:C*C]
-        @_threads for ch in _chunks(length(rows), 4 * Threads.nthreads())
+        @_threads blas for ch in _chunks(length(rows), 4 * Threads.nthreads())
             _table_rows!(Bs, K, r, c, ws, xs, view(rows, ch))
         end
         for b in 1:C, a in 1:C, i in rows
@@ -441,7 +441,7 @@ function near_table(K, clog::Float64, r::TableRules, c::SVector{D,Float64}, ws::
         for b in 1:C, a in 1:C
             Kab = C == 1 ? K : KernelEntry(K, a, b)
             cab = a == b ? clog : 0.0
-            @_threads for ch in _chunks(length(rows), 4 * Threads.nthreads())
+            @_threads blas for ch in _chunks(length(rows), 4 * Threads.nthreads())
                 _table_rows!(B, Kab, cab, r, c, ws, xs, view(rows, ch))
             end
             for i in rows

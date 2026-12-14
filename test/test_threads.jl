@@ -1,6 +1,7 @@
 # Determinism of the threaded passes and allocation-free hot bodies.
 using FlexibleFMM: evaluate_target, locate, nnodes, s2m!, l2t, apply!, expansion_length,
-    operator_eltype, center, bucket_by_node, _evaluate_runs!, _evaluate_targets4
+    operator_eltype, center, bucket_by_node, _evaluate_runs!, _evaluate_targets4,
+    @_threads, @_blas_scope, _blas_threads, _blas_hold, _blas_release, _blas_cell
 
 rng = MersenneTwister(10)
 
@@ -62,5 +63,50 @@ end
         xs = view(st.sources[1], r); ts = view(st.τ[1], r); c = center(f.tree, node)
         s2m!(col, m, f.ops[end], xs, ts, c)
         @test @allocated(s2m!(col, m, f.ops[end], xs, ts, c)) == 0
+    end
+end
+
+@testset "BLAS's count of threads: asked once an operation, kept in step by the holds" begin
+    n0 = BLAS.get_num_threads()
+    nb = max(n0, 2)
+    BLAS.set_num_threads(nb)
+    try
+        @test _blas_cell() === nothing && _blas_threads() == nb
+        @_blas_scope begin
+            c = _blas_cell()
+            if isdefined(Base, :ScopedValues)
+                @test (@atomic c.n) == 0                        # not asked yet
+                @test _blas_threads() == nb && (@atomic c.n) == nb
+                BLAS.set_num_threads(1)                         # not through a hold: the operation keeps its count
+                @test _blas_threads() == nb
+                BLAS.set_num_threads(nb)
+            end
+            n = _blas_hold()
+            @test n == nb && BLAS.get_num_threads() == 1 && _blas_threads() == 1
+            @test _blas_hold() == 1                             # a hold inside a hold changes nothing
+            seen = zeros(Int, 4 * Threads.nthreads())           # the loop's tasks and a scope inside share the count
+            Threads.@threads for i in eachindex(seen)
+                seen[i] = _blas_threads()
+            end
+            @test all(==(1), seen)
+            @_blas_scope @test _blas_cell() === c && _blas_threads() == 1
+            _blas_release(n)
+            @test BLAS.get_num_threads() == nb && _blas_threads() == nb
+            @_threads blas for i in eachindex(seen)
+                seen[i] = _blas_threads()
+            end
+            @test all(==(1), seen) && BLAS.get_num_threads() == nb && _blas_threads() == nb
+            @_threads for i in eachindex(seen)                  # no hold without `blas`
+                seen[i] = BLAS.get_num_threads()
+            end
+            @test all(==(nb), seen)
+            @test_throws Exception @_threads blas for i in eachindex(seen)
+                error("a failing loop")
+            end
+            @test BLAS.get_num_threads() == nb && _blas_threads() == nb
+        end
+        @test _blas_cell() === nothing && BLAS.get_num_threads() == nb
+    finally
+        BLAS.set_num_threads(n0)
     end
 end

@@ -394,17 +394,16 @@ function _threaded_slices(Y, A, X)
     ns = size(Y, 3)
     ns > 1 || return false
     f = 2 * size(A, 1) * size(A, 2) * size(X, 2)
-    return ns >= min(Threads.nthreads(), BLAS.get_num_threads(), cld(f, _SLICE_FLOPS))
+    return ns >= min(Threads.nthreads(), _blas_threads(), cld(f, _SLICE_FLOPS))
 end
 function _batched_mul_threaded!(Y, A, X)
-    nblas = BLAS.get_num_threads()
-    nblas > 1 && BLAS.set_num_threads(1)
+    nblas = _blas_hold()
     try
         @_threads for k in axes(Y, 3)
             mul!(view(Y, :, :, k), view(A, :, :, k), view(X, :, :, k))
         end
     finally
-        nblas > 1 && BLAS.set_num_threads(nblas)
+        _blas_release(nblas)
     end
     return Y
 end
@@ -728,7 +727,7 @@ function volume_potential!(u::AbstractMatrix, dbc::DeviceBoxCode, fv::AbstractMa
     eltype(u) == eltype(dbc.F) == eltype(fv) ||
         throw(ArgumentError("the densities and potentials of this DeviceBoxCode are $(eltype(dbc.F))"))
     backend = get_backend(dbc.F)
-    _run_application!(() -> _volume_stages!(u, dbc, fv, backend), backend, dbc.runs, (u, fv))
+    @_blas_scope _run_application!(() -> _volume_stages!(u, dbc, fv, backend), backend, dbc.runs, (u, fv))
     synchronize(backend)
     return u
 end
