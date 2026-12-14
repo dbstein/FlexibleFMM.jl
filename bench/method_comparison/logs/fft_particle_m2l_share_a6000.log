@@ -1,0 +1,6 @@
+laplace  uniform   p 4 | matvec   19.03 ms | translations    0.48 ms =  2.5% | parent pairs yes
+laplace  uniform   p 6 | matvec   22.72 ms | translations    1.68 ms =  7.4% | parent pairs yes
+laplace  uniform   p 8 | matvec   27.29 ms | translations    2.72 ms = 10.0% | parent pairs yes
+laplace  clustered p 6 | matvec   34.62 ms | translations    4.00 ms = 11.6% | parent pairs yes
+stokes   uniform   p 4 | matvec   27.57 ms | translations    3.42 ms = 12.4% | parent pairs yes
+stokes   uniform   p 6 | matvec   50.58 ms | translations   19.41 ms = 38.4% | parent pairs yes

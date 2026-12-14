@@ -1137,8 +1137,75 @@ Tried and left: the compressed translations (`compress=true`), whose passes took
 1.2 to 2.7 times as long here; translation chunks of 4 and 16 times the pairs (the
 same or slower on both nodes); near chunks twice as long (above).
 
+### FFT translations on a device (a prototype)
+
+The host's cube translates by FFTs on its surface lattice (`spectral_m2l.jl`); a
+device translates by GEMMs, by parent pairs or compressed. Per target box (3D
+Laplace), FFT translations would take 2.4, 5.7 and 9.5 times fewer flops than the
+parent pairs at `p` = 4, 6 and 8: per frequency of the half spectrum, the 26 colleague
+offsets of the parent as 8×8 complex blocks between the children. A prototype measured
+what that is worth on an RTX A6000 in Float32, on full octrees, each box with values on
+a `p³` lattice spanning it. That is the black box on equally spaced nodes; the cube's
+surface is the same lattice with a zero interior.
+
+- **The transforms** are tensor transforms, as the black box's M2M: pruned DFT
+  matrices along each axis, one workgroup per box, the padding never stored. They run
+  3–4 times faster than cuFFT's batched transforms of the padded lattices, which
+  reach about 200 GB/s, a quarter of the card's bandwidth.
+- **The products** ran at 5–7 TFLOP/s in all five kernels tried. Each gathers a
+  colleague's 64-byte chunk per target and frequency. Nsight Compute on the fastest:
+  L1 at 95%, the FMA pipe at 25%; each load touches four lines and uses 8–16 bytes
+  of each. They are about 80% of the FFT translations' time.
+
+Translations at levels 2 to L, in ms; the FFT's error against direct sums is 4–8e-7:
+
+| tree | p | FFT | cube, compressed | cube, parent pairs | black box |
+|---|---|---|---|---|---|
+| L = 4, 4672 boxes | 4 | 0.48 | 0.49 | 0.48 | 0.50 |
+| | 6 | 1.35 | 1.58 | 1.73 | 1.21 |
+| | 8 | 3.10 | 2.61 | 5.69 | 3.50 |
+| L = 5, 37440 boxes | 4 | 3.16 | 2.90 | 4.15 | 2.70 |
+| | 6 | 10.1 | 11.7 | 15.0 | 12.2 |
+| | 8 | 25.1 | 16.2 | 54.4 | 22.9 |
+
+- **Against the compressed translations** (at their default cutoff): 0.85–1.09 times
+  their time at `p` = 4 and 6, 1.2–1.55 times at `p` = 8. A cutoff from the tolerance
+  makes the compressed ones faster still.
+- **Against the parent pairs**: 1.3–2.2 times faster from `p` = 6, a tie at `p` = 4
+  on the small tree.
+- **With products twice as fast**, from a kernel that tiled the colleagues' chunks
+  through local memory: 1.6–1.9 times faster than the compressed translations at
+  `p` = 4–6, and 1.1–1.4 at `p` = 8.
+
+**What a box code would gain:** translations are 10–29% of a device box code's
+application, and the near field 54–81% (the A6000 stages of "The black box in 3D").
+Translations 1.9 times faster would save 5–14%. In the particle FMM the translations
+are 2.5–12% of a Laplace matvec. For the Stokeslet at `p` = 6 they are 38%, where an
+FFT version would matter more: 9 products per pair but 3 transforms per box.
+
+**For the black box**, FFT translations need equally spaced nodes:
+- **More points:** one more per dimension than Chebyshev nodes for the same
+  interpolation error down to about 1e-6 (at the nearest far box), two more to about
+  1e-8.
+- **A floor near 1e-8:** below it they stall, with a Lebesgue constant of 51–158 at
+  `p` = 12–14 against 2.5–2.6 for Chebyshev nodes.
+- **Little to gain:** the Chebyshev black box's compressed translations already run in
+  0.85–1.2 times the FFT prototype's time at the same `p`.
+
+**Not measured:**
+- Float64, where an H100's DGEMM runs on the tensor cores and a product kernel doesn't;
+- the Stokeslet;
+- adaptive trees: the prototype's colleagues are a full grid's.
+
+The scripts are `bench/method_comparison/fft_*.jl`; the prototype is
+`fft_m2l_proto.jl`, run with `--check-bounds=no`. Their logs are
+`bench/method_comparison/logs/fft_*`.
+
 ## Decided against
 
+- **FFT translations on a device**, for now: a prototype ties the compressed
+  translations on an RTX A6000 in Float32, and with products twice as fast a box code
+  would gain 5–14% (FFT translations on a device).
 - **The host's lists on the device** (73 in 2D, 22 in 3D, a GEMM each): the launches are what a device application waits for; the tables take
   all levels in one batched GEMM per chunk of leaves.
 - **All 443 tables in memory**, or the same-level stack on the host: the classes

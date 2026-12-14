@@ -1,0 +1,25 @@
+NVIDIA RTX A6000, Float32, 3D Laplace, full octrees, translations at levels 2 to L
+L 4 p 4 | products R1, 128 work-items:   0.392 ms,   4.6 TFLOP/s, error 5.0e-07
+L 4 p 4 | products G4, 128 work-items:   0.376 ms,   4.9 TFLOP/s, error 5.0e-07
+L 4 p 4 | products G2, 256 work-items:   0.390 ms,   4.7 TFLOP/s, error 5.0e-07
+L 4 p 4 | boxes   4672 | FFT: forward  0.047 + best products  0.376 + inverse  0.057 =  0.480 ms | cuFFT transforms  0.303 ms | cube: compressed  0.490, parent pairs  0.481 ms (n 56, depth 4) | black box  0.495 ms (depth 4)
+L 4 p 6 | products R1, 128 work-items:   1.119 ms,   5.1 TFLOP/s, error 4.8e-07
+L 4 p 6 | products G4, 128 work-items:   1.071 ms,   5.4 TFLOP/s, error 4.8e-07
+L 4 p 6 | products G2, 256 work-items:   1.143 ms,   5.0 TFLOP/s, error 4.8e-07
+L 4 p 6 | boxes   4672 | FFT: forward  0.135 + best products  1.071 + inverse  0.141 =  1.348 ms | cuFFT transforms  0.899 ms | cube: compressed  1.581, parent pairs  1.727 ms (n 152, depth 4) | black box  1.213 ms (depth 4)
+L 4 p 8 | products R1, 128 work-items:   2.517 ms,   5.2 TFLOP/s, error 6.7e-07
+L 4 p 8 | products G4, 128 work-items:   2.403 ms,   5.5 TFLOP/s, error 6.7e-07
+L 4 p 8 | products G2, 256 work-items:   2.573 ms,   5.1 TFLOP/s, error 6.7e-07
+L 4 p 8 | boxes   4672 | FFT: forward  0.330 + best products  2.403 + inverse  0.364 =  3.097 ms | cuFFT transforms  2.122 ms | cube: compressed  2.608, parent pairs  5.693 ms (n 296, depth 4) | black box  3.497 ms (depth 4)
+L 5 p 4 | products R1, 128 work-items:   2.913 ms,   5.9 TFLOP/s, error 3.8e-07
+L 5 p 4 | products G4, 128 work-items:   2.611 ms,   6.5 TFLOP/s, error 3.8e-07
+L 5 p 4 | products G2, 256 work-items:   2.784 ms,   6.1 TFLOP/s, error 3.8e-07
+L 5 p 4 | boxes  37440 | FFT: forward  0.278 + best products  2.611 + inverse  0.266 =  3.155 ms | cuFFT transforms  2.252 ms | cube: compressed  2.898, parent pairs  4.148 ms (n 56, depth 5) | black box  2.698 ms (depth 5)
+L 5 p 6 | products R1, 128 work-items:   8.904 ms,   6.0 TFLOP/s, error 5.5e-07
+L 5 p 6 | products G4, 128 work-items:   8.081 ms,   6.7 TFLOP/s, error 5.5e-07
+L 5 p 6 | products G2, 256 work-items:   8.982 ms,   6.0 TFLOP/s, error 5.5e-07
+L 5 p 6 | boxes  37440 | FFT: forward  0.929 + best products  8.081 + inverse  1.073 = 10.083 ms | cuFFT transforms  7.381 ms | cube: compressed 11.654, parent pairs 15.034 ms (n 152, depth 5) | black box 12.188 ms (depth 5)
+L 5 p 8 | products R1, 128 work-items:  23.974 ms,   5.1 TFLOP/s, error 8.0e-07
+L 5 p 8 | products G4, 128 work-items:  19.940 ms,   6.2 TFLOP/s, error 8.0e-07
+L 5 p 8 | products G2, 256 work-items:  22.317 ms,   5.5 TFLOP/s, error 8.0e-07
+L 5 p 8 | boxes  37440 | FFT: forward  2.430 + best products 19.940 + inverse  2.759 = 25.129 ms | cuFFT transforms 16.840 ms | cube: compressed 16.212, parent pairs 54.371 ms (n 296, depth 5) | black box 22.889 ms (depth 5)

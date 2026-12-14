@@ -218,7 +218,10 @@ black box needs `p` about one higher than the cube for the same error. For Ghost
 - equispaced interpolation nodes in place of Chebyshev ones, which make the
   translations convolutions that FFTs can apply (ScalFMM's uniform-interpolation kernel
   does this): for a CPU path, at the lower orders, where equispaced interpolation is
-  well enough conditioned;
+  well enough conditioned. They need one point more per dimension than Chebyshev nodes
+  down to about 1e-6, two to about 1e-8, and stall below. On a GPU an FFT prototype tied
+  the compressed translations, its products bound by L1 at 5–7 TFLOP/s on an A6000
+  (`docs/boxcode.md`, "FFT translations on a device");
 - Float64 on a GPU with full double-precision rates (an H100), not yet compared.
 
 **Where the time goes.** On the A6000, in Float32, on the planned bench cases:

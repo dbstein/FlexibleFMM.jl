@@ -1,0 +1,7 @@
+NVIDIA RTX A6000
+p 4  boxes   1000 | grid 8^3, 320 frequencies | forward 0.018 ms  inverse 0.038 ms | 249.0 GB/s forward
+p 4  boxes  19000 | grid 8^3, 320 frequencies | forward 0.439 ms  inverse 0.748 ms | 200.0 GB/s forward
+p 6  boxes   1000 | grid 12^3, 1008 frequencies | forward 0.091 ms  inverse 0.149 ms | 165.0 GB/s forward
+p 6  boxes  19000 | grid 12^3, 1008 frequencies | forward 1.351 ms  inverse 2.58 ms | 211.0 GB/s forward
+p 8  boxes   1000 | grid 16^3, 2304 frequencies | forward 0.181 ms  inverse 0.297 ms | 193.0 GB/s forward
+p 8  boxes  19000 | grid 16^3, 2304 frequencies | forward 3.139 ms  inverse 5.558 ms | 211.0 GB/s forward
