@@ -437,6 +437,11 @@ end
             @test 0 < _predicted_time(w, 6, nothing, 4, c; cut=1e-4) < Inf && _predicted_build(w, 6, nothing; p=4, cut=1e-4) > _predicted_build(w, 6, nothing)
             w2 = calibrate_boxcode(; device=dev, orders=(6,), degrees=((6, 8),), ps=(4,), rounds=1, mintime=0, budget=1 << 16)
             @test w2.bbs == w.bbs && w2.bbperp == w.bbperp
+            # another p added, the first p's entries kept; the first p measured again, its entries replaced
+            w3 = calibrate_boxcode(; device=dev, method=:bb, bbps=(5,), cuts=(1e-3,), rounds=1, mintime=0, budget=1 << 16)
+            @test first.(w3.bbs) == [4, 4, 5, 5] && w3.bbs[1:2] == w.bbs && w3.bbperp[1:2] == w.bbperp
+            w4 = calibrate_boxcode(; device=dev, method=:bb, bbps=(4,), cuts=(1e-3,), rounds=1, mintime=0, budget=1 << 16)
+            @test first.(w4.bbs) == [4, 4, 5, 5] && w4.bbs[3:4] == w3.bbs[3:4] && w4.bbperp[3:4] == w3.bbperp[3:4]
         end
         @test_throws ArgumentError calibrate_boxcode(; kernel=Stokeslet3D(), device=identity, eltype=Float32, method=:bb)
         @test_throws ArgumentError calibrate_boxcode(; method=:fmm)

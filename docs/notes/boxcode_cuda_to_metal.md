@@ -791,3 +791,22 @@ items too, under both 0.9 and 0.10.
 (the matvec and the self evaluation alone, both ways, alternating) at `-t auto`, for
 Laplace and the Stokeslet, black box and cube. Under 0.9 its "POCL kernel" rows are the
 evaluation by targets.
+
+## 19. The black box's Stokeslet to `p = 12`, and its compression factor (`ka-cpu-perf`)
+
+**What changed:** the planner's error model for the black box's Stokeslet now goes to
+`p = 12` (its far field 5.74e-8 and 1.54e-8 of `max|u|` at `p = 11` and 12), and the
+compression's error factor is 2.3, not 1.5: measured at `p = 12` it reached 2.26 times
+the cutoff at 3e-8 (`bench/volume/error_model/README.md`). So every Stokeslet plan's
+cutoff is 0.65 times what it was. On the A6000 the five Stokes flows took 0.96–1.07
+times as long, the black box still chosen in each and every plan within `tol`
+(`docs/boxcode.md`, "The planner takes the black box"). `calibrate_boxcode(method=:bb)`
+now keeps the wisdom's entries at the `p` it does not measure, so higher `p` can be
+added in a later call; `bbps` defaults to 4 to 12 for both kernels in Float64.
+
+**What reaches the Mac:** Metal's Stokeslet plans in Float32 (`p` up to 8) get the
+tighter cutoffs. The shipped wisdom is unchanged.
+
+**What to check on the Mac:** `test_plan.jl`, and the volume bench's Stokes flows on
+Metal (`problem=flow,flowmany tol=1e-3,1e-4 plan=estimate`): every plan still within
+`tol`, its time within a few percent of before.

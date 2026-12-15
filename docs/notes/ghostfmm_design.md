@@ -244,13 +244,18 @@ the leaf steps are small with either.
 time on an RTX PRO 6000 Blackwell in Float32 (3–27 M values, 1e-3 and 1e-4), and
 0.72–1.13 on an H100 in Float64 (1e-7 and 1e-9), where the cube's dense parent pairs
 grow with its surface and the black box's compressed ranks follow the tolerance. With
-the planner choosing each method's own plan on the H100 (2026-12-15, 1e-6 and 1e-8),
-the black box took 0.54 of the cube's time for the Stokeslet at 1e-6, 0.86–0.90 on the
+the planner choosing each method's own plan on the H100 (2026-12-15, 1e-6 and 1e-8), the
+black box took 0.54 of the cube's time for the Stokeslet at 1e-6, 0.86–0.90 on the
 largest Laplace problem, and 1.05–1.3 on the small ones; it was refused below its
-measured orders (`p = 12` for Laplace, `p = 10` for the Stokeslet, floors of 1–3e-9 and
-4e-7 of `S`), where the cube reached 1e-10 and 1e-8 (`docs/boxcode.md`, "At tight
-tolerances"). High accuracy for the Stokeslet needs the black box measured past
-`p = 10`.
+measured orders (`p = 12` for Laplace, floors of 1–3e-9 of `S`), where the cube reached
+1e-10 (`docs/boxcode.md`, "At tight tolerances"). The Stokeslet measured to `p = 12`
+(2026-12-15) took 0.58–0.74 of the cube's time at 1e-6 and 1e-7 (`p` 10 to 12, 3.6 to
+118 M values), and is refused below 1.5e-8 of `S`, where the cube reaches 1e-8: the
+black box's Stokeslet needs about two more `p` than the cube's for the same far field,
+and past `p = 12` its operators (3.4 GB of upward and downward ones and 2.8 GB of
+translations at `p = 12` in Float64) and its build (3.5 minutes on 8 cores, 2.4 times
+the cube's) grow fast. For GhostFMM a Stokeslet past 1e-8 needs `p` of 13–14, so leaner
+builds (the translations' SVDs on the device) and less memory per `p`.
 
 **On the host it is slower:** 1.2–2.4 times the cube's time with the floor, because
 the host's cube translates by FFTs on its surface lattice. The black box needs `p`

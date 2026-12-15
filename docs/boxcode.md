@@ -928,8 +928,10 @@ among `:cube` and `:bb`: by default both when the wisdom has the black box's cos
 the cube. For the black box it chooses `p` and the translations' cutoff as well, and
 `BoxCode(plan)` builds it with that cutoff as its floor.
 - **Its error:** `E/S ≈ κ·η + (far_bb(p) + comp·c + ρ)·max|u|/S`. The interpolation's
-  `far_bb(p)` and the compression's `comp` (2.0 for Laplace, 1.5 for the Stokeslet, the
-  error per unit cutoff) were measured against the cube at `p = 14`, and ρ on the A6000
+  `far_bb(p)` and the compression's `comp` (2.0 for Laplace, 2.3 for the Stokeslet, the
+  error per unit cutoff; the Stokeslet's 1.5 before 2026-12-15, from `p = 8` and cutoffs
+  of 3e-4 and 3e-5 alone, where `p = 12` gave up to 2.26 at 3e-8) were measured against
+  the cube at `p = 14`, and ρ on the A6000
   (`bench/volume/error_model/README.md`, "The black box"). The black box needs one to
   two more `p` than the cube for the same far field. Its Float32 rounding does not grow
   with `p` (2–7e-6 of `max|u|`), where the cube's Stokeslet's reaches 3.65e-5 at
@@ -979,6 +981,12 @@ and 1.3 at `1e-4`, and "flowmany" at `1e-5`, which the cube refuses in Float32. 
 predicted time over the measured was 0.80–1.11 for the black box's plans and 0.83–1.11
 for the cube's.
 
+With the Stokeslet's `comp` raised to 2.3 (2026-12-15) its cutoffs are 0.65 times
+these, and the planner's choice for the five flows above took 2.8, 6.3, 31.2, 86.1 and
+553 ms: 0.96–1.07 times as long ("flowmany 1e-4" on another tree, faster), the black
+box still chosen in each, every plan within `tol` (0.25–0.37 `tol·scale`;
+`logs/boxcode_plan_bb_stokes_comp_a6000.log`).
+
 Before the parent pairs, with the black box's costs measured on its sibling groups
 (`logs/boxcode_plan_bb_a6000.log`), it took the black box in 8 of the 13, and its
 applications took up to 11% longer: "two 1e-5" 2.9 ms, "many 1e-4" 11.7, "flow 1e-4"
@@ -1021,14 +1029,44 @@ the cube / the black box / the choice of `estimate`:
 
 Every plan was within `tol` (0.19–0.78 `tol·scale`). For Laplace the cube is 5–30%
 faster on the small problems and the black box 11–17% faster on "many"; for the
-Stokeslet the black box took 0.54 of the cube's time at `1e-6`. The
-black box is refused where its measured orders stop: its floors are 2.8e-9 and 1.25e-9
-of `S` for Laplace at `p = 12` and 3.6e-7 for the Stokeslet at `p = 10`, against the
-cube's 1.15e-9 for "flow". Its build is 1.4–3.5 times the cube's at these orders (SVDs
-of the translations). The planner chose within 10% of the faster: "two 1e-6" the black
-box at 2.2 against the cube's 2.0, and "many 1e-8" the cube, predicted 4% faster, at
-88.2 against the black box's 80.1. "many 1e-10" ended the session while planning, most
-likely at the job's 62.5 GB of host memory (not confirmed).
+Stokeslet the black box took 0.54 of the cube's time at `1e-6`. The black box is
+refused where its measured orders stop: its floors are 2.8e-9 and 1.25e-9 of `S` for
+Laplace at `p = 12` and 3.6e-7 for the Stokeslet at `p = 10` (1.54e-8 at `p = 12`
+since: below), against the cube's 1.15e-9 for "flow". Its build is 1.4–3.5 times the
+cube's at these orders (SVDs of the translations). The planner chose within 10% of the
+faster: "two 1e-6" the black box at 2.2 against the cube's 2.0, and "many 1e-8" the
+cube, predicted 4% faster, at 88.2 against the black box's 80.1. "many 1e-10" ended the
+session while planning: the job's memory limit (62.5 GiB) killed it at 66.6 GB resident
+(the node's kernel log).
+
+**The Stokeslet past `p = 10`** (2026-12-15). Measured to `p = 12` (its far field
+5.74e-8 and 1.54e-8 of `max|u|` at `p = 11` and 12, against 3.82e-7 at 10;
+`bench/volume/error_model/README.md`), and its costs on the H100 (`p = 11` at the cutoffs
+1e-5, 1e-7, 1e-8 and its own, 44 minutes; `p = 12` at 1e-8 and its own, 6.9e-10, 34
+minutes; `calibrate_boxcode(method=:bb, bbps=…)` keeps the other `p`'s entries), the
+black box plans the Stokes flows to `1e-7`, ms, the cube / the black box / the choice
+(`logs/boxcode_plan_h100_f64_stokes.log`):
+
+| problem, `tol` | the cube | the black box | the choice |
+|---|---|---|---|
+| flow, `1e-6` | 31.3 (`p` 10) | 18.2 (`p` 10) | bb 18.2 |
+| flow, `1e-7` | 59.0 (`p` 10) | 35.8 (`p` 12, cutoff 1.4e-8) | bb 35.9 |
+| flow, `1e-8` | 122 (`p` 12) | refused: its floor 1.54e-8 of `S` | cube 123 |
+| flow, `1e-9` | refused: its floor 1.15e-9 | refused | refused |
+| flowmany, `1e-6` (80–81 M values) | 379 (`p` 8) | 265 (`p` 10) | bb 267 |
+| flowmany, `1e-7` (97–118 M) | 784 (`p` 10) | 578 (`p` 11, its own cutoff) | killed |
+
+Every plan within `tol` (0.30–0.67 `tol·scale`), the black box's predicted time
+0.97–1.12 of the measured; it takes 0.58–0.74 of the cube's time. Planning "flowmany"
+took 11–30 minutes (the refinement's trees on the host), and its last case, the planner
+choosing at `1e-7`, was killed at the job's memory limit. On "flow" at `1e-6` it takes
+18.2 ms against 16.8 before, its cutoffs 0.65 times as large with the compression's factor at
+2.3 (above). Its build at `p = 12` is 2.4 times the cube's (205–212 s against 88; the
+translations' SVDs on the host's 8 cores). The calibration holds every entry's operators
+at once, each `p = 12` entry 3.4 GB of upward and downward operators besides its
+translations, and the build of one needs about 29 GB more: within the job's 62.5 GiB one
+process measured `p = 11` (47 GB at its peak), another `p = 12` (48 GB); both in one
+were killed.
 
 **Parent pairs for the black box** (2026-12-14). On a device the black box's
 compressed translations go by pairs of parents, as the cube's dense ones do

@@ -1,0 +1,24 @@
+# bench/volume/bench.jl on the H100 PCIe (workergpu153), Float64, problem=flow and flowmany, plan=estimate:cube,estimate:bb,estimate with the H100's wisdom and the black box's Stokeslet costs at p = 11 and 12 added (cuda_f64_wisdom_h100.toml), the Stokeslet's far field to p = 12 and compression factor 2.3, 2026-12-15; tol=1e-6 (its run stopped after it), then tol=1e-7,1e-8,1e-9
+CPU icelake-server (64 hardware threads, code for native), Julia threads 8, GC threads 8, BLAS threads 4 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, cuda in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 8 cores
+wisdom imported from cuda_f64_wisdom_h100_p12.toml
+wisdom of Stokeslet3D for ("CUDABackend", 0, "Float64", ""): this session's BoxWisdom(Stokeslet3D, CUDABackend, Float64, Intel(R) Xeon(R) Platinum 8362 CPU @ 2.80GHz, 2026-12-15: 12 bases, p 4 6 8 10 12; black box p 4 5 6 7 8 9 10 11 12)
+flow      tol 1e-06 estimate:cube | q 11 n 14 p10   rt 8.9e-06 | L  6 leaves      897 N    3581721 | plan   8.18 build  62.52 first  3.4084 run   0.0313 s |  114.48 M/s | off  0.43 tol·scale | pred run   0.0307 off  0.88
+flow      tol 1e-06 estimate:bb | q 10 n 12 bb10  rt 2.3e-06 | L  7 leaves     1695 N    5085000 | plan  12.20 build  81.81 first  3.6461 run   0.0182 s |  279.87 M/s | off  0.30 tol·scale | pred run   0.0177 off  1.00 cut 1.4e-07
+flow      tol 1e-06 estimate  | q 10 n 12 bb10  rt 2.3e-06 | L  7 leaves     1695 N    5085000 | plan  12.53 build  74.49 first  0.0185 run   0.0182 s |  279.75 M/s | off  0.30 tol·scale | pred run   0.0177 off  1.00 cut 1.4e-07
+flow      tol 1e-07 estimate:cube | q 12 n 15 p10   rt 4.7e-07 | L  6 leaves     1310 N    6791040 | plan  20.32 build  87.58 first  3.4067 run   0.0590 s |  115.04 M/s | off  0.44 tol·scale | pred run   0.0552 off  0.99
+flow      tol 1e-07 estimate:bb | q 11 n 13 bb12  rt 3.3e-07 | L  6 leaves     1730 N    6907890 | plan  27.10 build 212.05 first  3.4164 run   0.0358 s |  192.82 M/s | off  0.44 tol·scale | pred run   0.0402 off  0.99 cut 1.4e-08
+flow      tol 1e-07 estimate  | q 11 n 13 bb12  rt 3.3e-07 | L  6 leaves     1730 N    6907890 | plan  25.15 build 204.56 first  0.0361 run   0.0359 s |  192.63 M/s | off  0.44 tol·scale | pred run   0.0402 off  0.99 cut 1.4e-08
+flow      tol 1e-08 estimate:cube | q 12 n 15 p12   rt 5.9e-08 | L  6 leaves     1674 N    8678016 | plan  33.96 build 101.84 first  1.2949 run   0.1224 s |   70.89 M/s | off  0.35 tol·scale | pred run   0.1256 off  0.97
+flow      tol 1e-08 estimate:bb | refused: plan_boxcode: tol = 1.0e-8 is below the far field's and the arithmetic's error, 1.54e-8 of S at best (max|u|/S = 0.933)
+flow      tol 1e-08 estimate  | q 12 n 15 p12   rt 5.9e-08 | L  6 leaves     1674 N    8678016 | plan  34.53 build 101.16 first  0.1233 run   0.1229 s |   70.59 M/s | off  0.35 tol·scale | pred run   0.1256 off  0.97
+flow      tol 1e-09 estimate:cube | refused: plan_boxcode: tol = 1.0e-9 is below the far field's and the arithmetic's error, 1.15e-9 of S at best (max|u|/S = 0.933)
+flow      tol 1e-09 estimate:bb | refused: plan_boxcode: tol = 1.0e-9 is below the far field's and the arithmetic's error, 1.45e-8 of S at best (max|u|/S = 0.933)
+flow      tol 1e-09 estimate  | refused: plan_boxcode: tol = 1.0e-9 is below the far field's and the arithmetic's error, 1.15e-9 of S at best (max|u|/S = 0.933)
+
+# then problem=flowmany tol=1e-6,1e-7; its last case (tol 1e-7, estimate) killed at the job's memory limit (66.6 GB resident; the node's kernel log)
+flowmany  tol 1e-06 estimate:cube | q 11 n 13 p8    rt 2.0e-06 | L  9 leaves    20112 N   80307216 | plan 679.18 build 104.85 first  3.4675 run   0.3786 s |  212.09 M/s | off  0.63 tol·scale | pred run   0.4084 off  1.00
+flowmany  tol 1e-06 estimate:bb | q 11 n 13 bb10  rt 1.9e-06 | L  9 leaves    20399 N   81453207 | plan 711.00 build 170.17 first  3.3422 run   0.2650 s |  307.39 M/s | off  0.37 tol·scale | pred run   0.2680 off  0.92 cut 1.7e-07
+flowmany  tol 1e-06 estimate  | q 11 n 13 bb10  rt 1.9e-06 | L  9 leaves    20399 N   81453207 | plan 712.48 build 162.77 first  0.2699 run   0.2668 s |  305.28 M/s | off  0.37 tol·scale | pred run   0.2680 off  0.92 cut 1.7e-07
+flowmany  tol 1e-07 estimate:cube | q 12 n 15 p10   rt 5.0e-07 | L  9 leaves    18733 N   97111872 | plan 1135.36 build 153.27 first  2.4163 run   0.7842 s |  123.84 M/s | off  0.67 tol·scale | pred run   0.8916 off  1.00
+flowmany  tol 1e-07 estimate:bb | q 12 n 14 bb11  rt 2.6e-07 | L  9 leaves    22695 N  117650880 | plan 1779.66 build 318.89 first  3.4266 run   0.5785 s |  203.37 M/s | off  0.50 tol·scale | pred run   0.6436 off  1.00 cut 5.6e-09

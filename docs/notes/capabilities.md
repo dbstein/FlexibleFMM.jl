@@ -123,9 +123,11 @@ The package has two solvers on one tree and one set of translation passes:
     are not in the repository). On the A6000 with both it chose within 5% of the
     faster method, the black box 1.2–2.2 times faster on the Stokes flows; on the
     Blackwell it took the black box in 10 of 13 cases; on the H100 in Float64, at
-    1e-6 to 1e-10, within 10%, the black box measured to `p = 12` for Laplace and
-    `p = 10` for the Stokeslet, so refused below about 1e-9 and 4e-7 of `S`
-    (`docs/boxcode.md`, "The black box in 3D").
+    1e-6 to 1e-10, within 10%, the black box measured to `p = 12` for both kernels,
+    so refused below about 1e-9 of `S` for Laplace and 1.5e-8 for the Stokeslet (its
+    `p = 11` and 12 added 2026-12-15: the Stokes flows at 1e-7 in 0.61–0.74 of the
+    cube's time; `docs/boxcode.md`, "The black box in 3D"). `calibrate_boxcode(method=:bb)`
+    keeps the wisdom's entries at the `p` it does not measure.
   - The host in Float64, GPUs in Float32. Float64 on a GPU is accepted but refused
     until that backend is calibrated in Float64 (done on an H100).
   - Wisdom shipped: Apple M3 Max, host Float64 and Metal Float32, Laplace only (the

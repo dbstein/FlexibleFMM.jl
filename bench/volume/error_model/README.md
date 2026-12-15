@@ -84,8 +84,10 @@ its compression's at `c`. The planner's tables (`_PLAN_FAR_BB`,
 
 - `far_bb.jl`: (A) the box code at `p` at its own cutoff against the cube at
   `p = 14`, on the same trees, order 6 and densities, at the nodes, over `max|u|`;
-  (B) at `p = 10` (Laplace; the Stokeslet's 8) the box code's tolerances 1e-3 to
-  1e-7 (cutoffs 3e-4 to 3e-8), the error over the cutoff.
+  (B) at `p = 10` (Laplace; the Stokeslet's 8, and 12 at 1e-5 to 1e-7) the box
+  code's tolerances 1e-3 to 1e-7 (cutoffs 3e-4 to 3e-8), the error over the cutoff.
+  The Stokeslet's `p = 11` and 12 were measured on 2026-12-15 (`ps=11:12 pc=12
+  cuts=1e-5,1e-6,1e-7`, appended to its log).
 - `rho32.jl method=bb`: the device box code in Float32 against the host's in
   Float64 with the same operators (the same `p` and cutoff), off the nodes.
 
@@ -96,17 +98,21 @@ problems at `tol = 1e-3` and `1e-5`), against the cube's:
 |---|---|---|---|---|---|---|---|---|---|
 | Laplace, black box | 8.08e-4 | 1.37e-4 | 1.83e-5 | 4.41e-6 | 5.0e-7 | 1.43e-7 | 2.12e-8 | 7.15e-9 | 7.98e-10 |
 | Laplace, cube | 3.72e-4 | | 4.34e-6 | | 8.25e-8 | | 1.49e-9 | | 3.14e-11 |
-| Stokeslet, black box | 2.31e-3 | 5.41e-4 | 9.31e-5 | 1.57e-5 | 7.39e-6 | 7.46e-7 | 3.82e-7 | | |
+| Stokeslet, black box | 2.31e-3 | 5.41e-4 | 9.31e-5 | 1.57e-5 | 7.39e-6 | 7.46e-7 | 3.82e-7 | 5.74e-8 | 1.54e-8 |
 | Stokeslet, cube | 2.16e-3 | | 5.37e-5 | | 8.61e-7 | | 3.16e-8 | | 1.23e-9 |
 
 The black box needs about two more `p` than the cube for the same far field
-(Laplace), and the Stokeslet's is eight and twelve times the cube's at `p = 8` and
-10: there an even `p` gains little over the odd one below.
+(Laplace), and the Stokeslet's is eight to twelve times the cube's at `p = 8`, 10
+and 12: at 8 and 10 an even `p` gains little over the odd one below, at 12 a factor
+of 3.7. Its worst problem at every `p` from 8 up is the anisotropic one.
 
 **The compression** (B): the error over the cutoff is at most 1.7 for Laplace
 (1.35 to 1.7 at cutoffs 3e-4 to 3e-7; 2.0 at 3e-8, where its interpolation's
-2.1e-8 adds) and 1.33 for the Stokeslet (at 3e-4 and 3e-5; below, its
-interpolation's 7.4e-6 at `p = 8` dominates). The planner takes 2.0 and 1.5.
+2.1e-8 adds) and 2.26 for the Stokeslet: 1.23 and 1.33 at `p = 8` (at 3e-4 and
+3e-5; below, its interpolation's 7.4e-6 dominates), and at `p = 12` 1.66, 1.95 and
+2.26 at 3e-6, 3e-7 and 3e-8, all on the anisotropic problem (the others' at most
+1.0; its interpolation's 1.5e-8 is part of the last). The planner takes 2.0 and 2.3
+(1.5 before 2026-12-15, from `p = 8` alone).
 
 **Float32's rounding ρ** (`rho32_bb_laplace_cuda.log`, `rho32_bb_stokes_cuda.log`,
 `rho32_laplace_cuda.log`; RTX A6000, `btol=1e-6`, the largest over the five problems,

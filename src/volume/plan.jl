@@ -85,19 +85,22 @@ const _GHAT6_STOKES = 0.12158790133865761
 # each of `_BB_PLAN_SHARES` an option of its own (its cutoff `_bb_plan_cut`): the translations' cost grows as the
 # cutoff falls (on an RTX A6000, Laplace at p = 8, their cost per pair 10 times as large at its own cutoff, 8.7e-8,
 # as at 1e-3), and a larger share leaves less of tol to the tree. Measured 2026-12-14 by bench/volume/error_model (far_bb.jl, rho32.jl
-# with method=bb; the logs there): far(p) against the cube at p = 14 on the same trees, order 6, at its own cutoff,
-# the largest over the four problems at tol = 1e-3 and 1e-5, rounded up at the third digit; comp at p = 10 (Laplace;
-# the Stokeslet's 8) and the cutoffs 3e-4 to 3e-8, the largest error over the cutoff where the compression's error
-# is above the interpolation's (Laplace 1.35 to 1.7, and 2.0 at 3e-8 with its interpolation's 2.1e-8; the
-# Stokeslet's 1.23 and 1.33 at 3e-4 and 3e-5, its interpolation's 7.4e-6 above the finer ones); ρ on an RTX A6000.
+# with method=bb; the logs there), the Stokeslet's at p = 11 and 12 on 2026-12-15: far(p) against the cube at p = 14
+# on the same trees, order 6, at its own cutoff, the largest over the four problems at tol = 1e-3 and 1e-5, rounded
+# up at the third digit; comp at p = 10 (Laplace; the Stokeslet's 8 and 12) and the cutoffs 3e-4 to 3e-8, the
+# largest error over the cutoff where the compression's error is above the interpolation's (Laplace 1.35 to 1.7, and
+# 2.0 at 3e-8 with its interpolation's 2.1e-8; the Stokeslet's 1.23 and 1.33 at 3e-4 and 3e-5 at p = 8, its
+# interpolation's 7.4e-6 above the finer ones, and 1.66, 1.95 and 2.26 at 3e-6, 3e-7 and 3e-8 at p = 12, its
+# interpolation's 1.5e-8 below, all on the anisotropic problem, the others' at most 1.0); ρ on an RTX A6000.
 # The black box needs about two more p than the cube for its far field (Laplace's 1.8e-5 at p = 6 against the cube's
-# 4.3e-6), the Stokeslet's eight to twelve times the cube's at p = 8 and 10 (its even p no better than the odd below).
+# 4.3e-6), the Stokeslet's eight to twelve times the cube's at p = 8, 10 and 12 (its even p no better than the odd
+# below at 8 and 10; at 12, 3.7 times better than at 11).
 const _PLAN_FAR_BB = Dict(3 => 4.49e-3, 4 => 8.08e-4, 5 => 1.37e-4, 6 => 1.83e-5, 7 => 4.41e-6, 8 => 5.0e-7,
                           9 => 1.43e-7, 10 => 2.12e-8, 11 => 7.15e-9, 12 => 7.98e-10)
 const _PLAN_FAR_BB_STOKES = Dict(3 => 1.31e-2, 4 => 2.31e-3, 5 => 5.41e-4, 6 => 9.31e-5, 7 => 1.57e-5, 8 => 7.39e-6,
-                                 9 => 7.46e-7, 10 => 3.82e-7)
+                                 9 => 7.46e-7, 10 => 3.82e-7, 11 => 5.74e-8, 12 => 1.54e-8)
 const _PLAN_COMP_BB = 2.0
-const _PLAN_COMP_BB_STOKES = 1.5
+const _PLAN_COMP_BB_STOKES = 2.3
 # (q, p) => ρ(Float32, q, p) as the Stokeslet's (odd p measured as the even p above: its neighbours' larger)
 const _PLAN_RHO32_BB = Dict{Tuple{Int,Int},Float64}(
     (6, 4) => 2.34e-06, (7, 4) => 2.34e-06, (8, 4) => 3.02e-06, (9, 4) => 3.02e-06, (10, 4) => 3.09e-06, (11, 4) => 4.52e-06, (12, 4) => 4.52e-06,

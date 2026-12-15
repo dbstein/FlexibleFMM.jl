@@ -110,8 +110,9 @@ trees. The black box's costs of the session's wisdom (below) are kept.
 
 `method=:bb` measures the black box (`BlackBox`, its translations compressed) instead and adds its costs to this
 session's wisdom of the kernel, backend, threads, element type and BLAS, which must exist (this call's `method=:cube`
-first, or `import_boxcode_wisdom`): its basis costs (the near field, the densities) are the cube's. Per p of `bbps`
-(default 4 to 8 in `Float32`, else to 12, for the Stokeslet to 10) and per cutoff of `cuts` above the method's own
+first, or `import_boxcode_wisdom`): its basis costs (the near field, the densities) are the cube's. The wisdom's
+black-box entries at the p measured are replaced, those at the other p kept, so higher p can be added later. Per p of `bbps`
+(default 4 to 8 in `Float32`, else to 12) and per cutoff of `cuts` above the method's own
 (default 1e-3 to 1e-6 in `Float32`, else 1e-3 to 1e-11 by two decades) and at its own (a hundredth of its
 interpolation error), the passes on the trees of the lowest tensor order of the wisdom and of the one nearest 10, and
 its operators' build.
@@ -120,7 +121,7 @@ function calibrate_boxcode(; kernel=Laplace3D(), device=nothing, eltype::Type=Fl
                            orders=kernel isa Laplace3D ? (6:14..., 16) : (6:12...,),
                            degrees=filter(d -> d[1] <= maximum(orders), ((6, 7), (6, 8), (8, 10), (10, 12), (12, 14), (14, 16), (16, 18))),
                            ps=eltype == Float32 ? (4, 6, 8) : kernel isa Laplace3D ? (4, 6, 8, 10, 12, 14) : (4, 6, 8, 10, 12),
-                           bbps=eltype == Float32 ? (4:8...,) : kernel isa Laplace3D ? (4:12...,) : (4:10...,),
+                           bbps=eltype == Float32 ? (4:8...,) : (4:12...,),
                            cuts=eltype == Float32 ? (1e-3, 1e-4, 1e-5, 1e-6) : (1e-3, 1e-5, 1e-7, 1e-9, 1e-11),
                            rounds::Integer=device === nothing ? 2 : 3, mintime::Real=0.1, budget::Integer=1 << 22,
                            verbose::Bool=false)
@@ -365,6 +366,9 @@ function _calibrate_bb(K, device, eltype::Type, bbps, cuts, rounds::Integer, min
         push!(bbs, (p, cut_of[(p, fl)]))
         push!(bbperp, e)
     end
-    w = _with_bb(w0, bbs, bbperp)
+    # the session's entries at the other p kept, by p
+    es = [[(w0.bbs[i], w0.bbperp[i]) for i in eachindex(w0.bbs) if !(w0.bbs[i][1] in first.(bbs))]; collect(zip(bbs, bbperp))]
+    sort!(es; by=e -> e[1][1], alg=Base.Sort.DEFAULT_STABLE)
+    w = _with_bb(w0, first.(es), last.(es))
     return _register_wisdom!(w)
 end
