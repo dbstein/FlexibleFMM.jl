@@ -1143,8 +1143,12 @@ end
 # cores between Julia's threads and BLAS's: on 96 cores of a Genoa node (60 Gaussians,
 # q = 9, degree 11) its gathers and adds took 196 ms and its products 167 where the
 # products alone take 111, and BLAS's threads reach 1 to 1.4 TFlop/s on these products
-# against 3.3 to 5 for single-threaded ones on every core. With Accelerate the
-# products run on the matrix units, which the threads would share: the per-piece path.
+# against 3.3 to 5 for single-threaded ones on every core. With Accelerate the per-piece
+# path: on an M3 Max the products by threads made the Laplace kernel's applications 1.2 to
+# 1.7 times faster but the Stokeslet's 3 to 11% slower (`bench/volume`'s planned `flow` at
+# tol 1e-5: 434 against 392 ms), all of it in the spectral M2L: single-threaded Accelerate
+# products run from many Julia threads at once leave the next ~0.1 s of Julia-threaded
+# work about 10% slower, where the same flops in one call on Accelerate's threads do not.
 # `path` (:auto, :threads, :blas) chooses for one call; `FLEXIBLEFMM_PRODUCTS=threads|blas`
 # does for a session (read once, into `_PRODUCTS`, which tests set), for every product
 # of the box code that `_by_threads` runs.
