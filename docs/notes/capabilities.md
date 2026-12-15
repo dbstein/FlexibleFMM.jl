@@ -13,7 +13,7 @@ The package has two solvers on one tree and one set of translation passes:
   and 3D, on GPUs too; nothing plans it.
 - **The box code** (volume integrals of a smooth density). Four kernels, the
   potential only, the kernel-independent methods on GPUs; a planner for 3D Laplace
-  and Stokes with the cube method.
+  and Stokes that chooses between the cube method and the black box.
 
 ## 1. The particle FMM, by method
 
@@ -108,13 +108,20 @@ The package has two solvers on one tree and one set of translation passes:
 
 - **`plan_boxcode`:** the order, the basis (tensor or total degree), `p` and the
   refinement, from an error model and measured machine costs (`docs/boxcode.md`).
-  - 3D only, `Laplace3D` and `Stokeslet3D`, the cube method only.
+  - 3D only, `Laplace3D` and `Stokeslet3D`, the cube method and the black box
+    (`methods`; the black box's `p` and translation cutoff too). The black box needs
+    its costs in the wisdom (`calibrate_boxcode(method=:bb)`: 13.5 minutes for
+    Laplace and 37.5 for the Stokeslet on an A6000 in Float32; measured there only).
+    On the A6000 with both it chose within 7% of the faster method, the black box
+    1.1–2.1 times faster on the Stokes flows (`docs/boxcode.md`, "The black box in
+    3D").
   - The host in Float64, GPUs in Float32. Float64 on a GPU is accepted but refused
     until that backend is calibrated in Float64 (checked on CUDA).
   - Wisdom shipped: Apple M3 Max, host Float64 and Metal Float32, Laplace only (the
     Stokeslet's is scaled from it). Other machines run `calibrate_boxcode`: 23
     minutes for Laplace and 41 for the Stokeslet on an A6000.
-  - In Float32 it refuses tolerances below about 1e-5 of the potential's scale.
+  - In Float32 it refuses tolerances below about 1e-5 of the potential's scale; for
+    the Stokeslet about 3e-5 with the cube and 1.2e-5 with the black box.
   - Planning takes 1 to 7 s on small and mid problems and 29 to 73 s on the largest
     bench cases (16 cores), about 4 times faster since 2026-12-14; most of it is
     sampling `f`. A session keeps the near tables a box code holds, so a second box

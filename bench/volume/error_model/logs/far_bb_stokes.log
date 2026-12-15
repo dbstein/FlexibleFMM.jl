@@ -1,0 +1,130 @@
+Stokeslet3D, tables of order 6: 8.1 s
+multi   t 1e-03: 3389 leaves, the cube at p 14 in 77.1 s, max|u| 5.3670e+01
+multi   t 1e-03 | p  3 (A, its own cutoff): far 7.618e-03  (12.3 s)
+multi   t 1e-03 | p  4 (A, its own cutoff): far 1.306e-03  (7.5 s)
+multi   t 1e-03 | p  5 (A, its own cutoff): far 2.415e-04  (8.9 s)
+multi   t 1e-03 | p  6 (A, its own cutoff): far 5.417e-05  (13.3 s)
+multi   t 1e-03 | p  7 (A, its own cutoff): far 1.052e-05  (15.9 s)
+multi   t 1e-03 | p  8 (A, its own cutoff): far 1.837e-06  (22.8 s)
+multi   t 1e-03 | p  9 (A, its own cutoff): far 6.249e-07  (34.5 s)
+multi   t 1e-03 | p 10 (A, its own cutoff): far 1.038e-07  (56.1 s)
+multi   t 1e-03 | p  8 (B, box tol 1e-03, cutoff 3.0e-04): far 2.485e-04 = 0.828 of the cutoff  (15.4 s)
+multi   t 1e-03 | p  8 (B, box tol 1e-04, cutoff 3.0e-05): far 2.253e-05 = 0.751 of the cutoff  (15.2 s)
+multi   t 1e-03 | p  8 (B, box tol 1e-05, cutoff 3.0e-06): far 2.692e-06 = 0.897 of the cutoff  (15.6 s)
+multi   t 1e-03 | p  8 (B, box tol 1e-06, cutoff 3.0e-07): far 1.837e-06 = 6.124 of the cutoff  (16.4 s)
+multi   t 1e-03 | p  8 (B, box tol 1e-07, cutoff 3.0e-08): far 1.837e-06 = 61.236 of the cutoff  (16.4 s)
+multi   t 1e-05: 11194 leaves, the cube at p 14 in 89.7 s, max|u| 5.3680e+01
+multi   t 1e-05 | p  3 (A, its own cutoff): far 7.937e-03  (1.7 s)
+multi   t 1e-05 | p  4 (A, its own cutoff): far 1.550e-03  (2.6 s)
+multi   t 1e-05 | p  5 (A, its own cutoff): far 2.478e-04  (4.2 s)
+multi   t 1e-05 | p  6 (A, its own cutoff): far 5.691e-05  (6.9 s)
+multi   t 1e-05 | p  7 (A, its own cutoff): far 1.170e-05  (11.9 s)
+multi   t 1e-05 | p  8 (A, its own cutoff): far 2.071e-06  (20.3 s)
+multi   t 1e-05 | p  9 (A, its own cutoff): far 6.950e-07  (32.1 s)
+multi   t 1e-05 | p 10 (A, its own cutoff): far 1.101e-07  (58.1 s)
+multi   t 1e-05 | p  8 (B, box tol 1e-03, cutoff 3.0e-04): far 2.848e-04 = 0.949 of the cutoff  (16.8 s)
+multi   t 1e-05 | p  8 (B, box tol 1e-04, cutoff 3.0e-05): far 2.536e-05 = 0.845 of the cutoff  (17.4 s)
+multi   t 1e-05 | p  8 (B, box tol 1e-05, cutoff 3.0e-06): far 3.356e-06 = 1.119 of the cutoff  (18.9 s)
+multi   t 1e-05 | p  8 (B, box tol 1e-06, cutoff 3.0e-07): far 2.071e-06 = 6.903 of the cutoff  (20.7 s)
+multi   t 1e-05 | p  8 (B, box tol 1e-07, cutoff 3.0e-08): far 2.071e-06 = 69.035 of the cutoff  (20.8 s)
+packet  t 1e-03: 1569 leaves, the cube at p 14 in 60.2 s, max|u| 2.1751e+01
+packet  t 1e-03 | p  3 (A, its own cutoff): far 6.985e-03  (0.4 s)
+packet  t 1e-03 | p  4 (A, its own cutoff): far 9.969e-04  (1.1 s)
+packet  t 1e-03 | p  5 (A, its own cutoff): far 2.289e-04  (2.1 s)
+packet  t 1e-03 | p  6 (A, its own cutoff): far 4.222e-05  (4.0 s)
+packet  t 1e-03 | p  7 (A, its own cutoff): far 7.935e-06  (8.6 s)
+packet  t 1e-03 | p  8 (A, its own cutoff): far 1.511e-06  (13.4 s)
+packet  t 1e-03 | p  9 (A, its own cutoff): far 3.184e-07  (28.8 s)
+packet  t 1e-03 | p 10 (A, its own cutoff): far 7.605e-08  (45.3 s)
+packet  t 1e-03 | p  8 (B, box tol 1e-03, cutoff 3.0e-04): far 2.950e-04 = 0.983 of the cutoff  (12.9 s)
+packet  t 1e-03 | p  8 (B, box tol 1e-04, cutoff 3.0e-05): far 2.151e-05 = 0.717 of the cutoff  (13.9 s)
+packet  t 1e-03 | p  8 (B, box tol 1e-05, cutoff 3.0e-06): far 2.696e-06 = 0.899 of the cutoff  (13.0 s)
+packet  t 1e-03 | p  8 (B, box tol 1e-06, cutoff 3.0e-07): far 1.511e-06 = 5.037 of the cutoff  (13.7 s)
+packet  t 1e-03 | p  8 (B, box tol 1e-07, cutoff 3.0e-08): far 1.511e-06 = 50.371 of the cutoff  (13.0 s)
+packet  t 1e-05: 9675 leaves, the cube at p 14 in 76.1 s, max|u| 2.1802e+01
+packet  t 1e-05 | p  3 (A, its own cutoff): far 7.229e-03  (1.1 s)
+packet  t 1e-05 | p  4 (A, its own cutoff): far 1.292e-03  (1.7 s)
+packet  t 1e-05 | p  5 (A, its own cutoff): far 2.279e-04  (2.9 s)
+packet  t 1e-05 | p  6 (A, its own cutoff): far 4.952e-05  (5.1 s)
+packet  t 1e-05 | p  7 (A, its own cutoff): far 9.376e-06  (8.6 s)
+packet  t 1e-05 | p  8 (A, its own cutoff): far 1.778e-06  (16.3 s)
+packet  t 1e-05 | p  9 (A, its own cutoff): far 3.852e-07  (27.4 s)
+packet  t 1e-05 | p 10 (A, its own cutoff): far 8.489e-08  (50.6 s)
+packet  t 1e-05 | p  8 (B, box tol 1e-03, cutoff 3.0e-04): far 3.242e-04 = 1.081 of the cutoff  (13.0 s)
+packet  t 1e-05 | p  8 (B, box tol 1e-04, cutoff 3.0e-05): far 2.557e-05 = 0.852 of the cutoff  (15.2 s)
+packet  t 1e-05 | p  8 (B, box tol 1e-05, cutoff 3.0e-06): far 3.077e-06 = 1.026 of the cutoff  (15.3 s)
+packet  t 1e-05 | p  8 (B, box tol 1e-06, cutoff 3.0e-07): far 1.778e-06 = 5.927 of the cutoff  (18.6 s)
+packet  t 1e-05 | p  8 (B, box tol 1e-07, cutoff 3.0e-08): far 1.778e-06 = 59.275 of the cutoff  (18.0 s)
+off     t 1e-03: 1464 leaves, the cube at p 14 in 67.5 s, max|u| 2.8591e+01
+off     t 1e-03 | p  3 (A, its own cutoff): far 7.643e-03  (1.2 s)
+off     t 1e-03 | p  4 (A, its own cutoff): far 1.548e-03  (1.6 s)
+off     t 1e-03 | p  5 (A, its own cutoff): far 2.468e-04  (2.9 s)
+off     t 1e-03 | p  6 (A, its own cutoff): far 4.547e-05  (4.3 s)
+off     t 1e-03 | p  7 (A, its own cutoff): far 7.093e-06  (13.8 s)
+off     t 1e-03 | p  8 (A, its own cutoff): far 1.625e-06  (17.3 s)
+off     t 1e-03 | p  9 (A, its own cutoff): far 2.190e-07  (29.9 s)
+off     t 1e-03 | p 10 (A, its own cutoff): far 4.147e-08  (50.8 s)
+off     t 1e-03 | p  8 (B, box tol 1e-03, cutoff 3.0e-04): far 3.034e-04 = 1.011 of the cutoff  (15.4 s)
+off     t 1e-03 | p  8 (B, box tol 1e-04, cutoff 3.0e-05): far 2.638e-05 = 0.879 of the cutoff  (14.1 s)
+off     t 1e-03 | p  8 (B, box tol 1e-05, cutoff 3.0e-06): far 2.374e-06 = 0.791 of the cutoff  (15.6 s)
+off     t 1e-03 | p  8 (B, box tol 1e-06, cutoff 3.0e-07): far 1.625e-06 = 5.417 of the cutoff  (16.2 s)
+off     t 1e-03 | p  8 (B, box tol 1e-07, cutoff 3.0e-08): far 1.625e-06 = 54.172 of the cutoff  (15.3 s)
+off     t 1e-05: 5370 leaves, the cube at p 14 in 108.5 s, max|u| 2.8592e+01
+off     t 1e-05 | p  3 (A, its own cutoff): far 8.172e-03  (1.2 s)
+off     t 1e-05 | p  4 (A, its own cutoff): far 1.651e-03  (2.2 s)
+off     t 1e-05 | p  5 (A, its own cutoff): far 2.485e-04  (3.6 s)
+off     t 1e-05 | p  6 (A, its own cutoff): far 4.899e-05  (6.0 s)
+off     t 1e-05 | p  7 (A, its own cutoff): far 7.187e-06  (10.1 s)
+off     t 1e-05 | p  8 (A, its own cutoff): far 1.681e-06  (21.1 s)
+off     t 1e-05 | p  9 (A, its own cutoff): far 2.190e-07  (33.0 s)
+off     t 1e-05 | p 10 (A, its own cutoff): far 5.212e-08  (55.8 s)
+off     t 1e-05 | p  8 (B, box tol 1e-03, cutoff 3.0e-04): far 3.436e-04 = 1.145 of the cutoff  (16.1 s)
+off     t 1e-05 | p  8 (B, box tol 1e-04, cutoff 3.0e-05): far 2.720e-05 = 0.907 of the cutoff  (20.5 s)
+off     t 1e-05 | p  8 (B, box tol 1e-05, cutoff 3.0e-06): far 3.505e-06 = 1.168 of the cutoff  (17.9 s)
+off     t 1e-05 | p  8 (B, box tol 1e-06, cutoff 3.0e-07): far 1.681e-06 = 5.602 of the cutoff  (18.1 s)
+off     t 1e-05 | p  8 (B, box tol 1e-07, cutoff 3.0e-08): far 1.681e-06 = 56.024 of the cutoff  (18.1 s)
+aniso   t 1e-03: 4992 leaves, the cube at p 14 in 70.5 s, max|u| 5.2989e+01
+aniso   t 1e-03 | p  3 (A, its own cutoff): far 1.264e-02  (1.3 s)
+aniso   t 1e-03 | p  4 (A, its own cutoff): far 2.054e-03  (1.8 s)
+aniso   t 1e-03 | p  5 (A, its own cutoff): far 5.380e-04  (3.0 s)
+aniso   t 1e-03 | p  6 (A, its own cutoff): far 9.092e-05  (6.5 s)
+aniso   t 1e-03 | p  7 (A, its own cutoff): far 1.407e-05  (9.7 s)
+aniso   t 1e-03 | p  8 (A, its own cutoff): far 7.073e-06  (17.2 s)
+aniso   t 1e-03 | p  9 (A, its own cutoff): far 7.373e-07  (29.7 s)
+aniso   t 1e-03 | p 10 (A, its own cutoff): far 3.624e-07  (49.4 s)
+aniso   t 1e-03 | p  8 (B, box tol 1e-03, cutoff 3.0e-04): far 3.584e-04 = 1.195 of the cutoff  (14.9 s)
+aniso   t 1e-03 | p  8 (B, box tol 1e-04, cutoff 3.0e-05): far 3.406e-05 = 1.135 of the cutoff  (15.7 s)
+aniso   t 1e-03 | p  8 (B, box tol 1e-05, cutoff 3.0e-06): far 7.797e-06 = 2.599 of the cutoff  (17.9 s)
+aniso   t 1e-03 | p  8 (B, box tol 1e-06, cutoff 3.0e-07): far 7.073e-06 = 23.577 of the cutoff  (16.9 s)
+aniso   t 1e-03 | p  8 (B, box tol 1e-07, cutoff 3.0e-08): far 7.073e-06 = 235.771 of the cutoff  (17.5 s)
+aniso   t 1e-05: 28309 leaves, the cube at p 14 in 137.8 s, max|u| 5.3003e+01
+aniso   t 1e-05 | p  3 (A, its own cutoff): far 1.310e-02  (2.9 s)
+aniso   t 1e-05 | p  4 (A, its own cutoff): far 2.303e-03  (5.3 s)
+aniso   t 1e-05 | p  5 (A, its own cutoff): far 5.406e-04  (6.4 s)
+aniso   t 1e-05 | p  6 (A, its own cutoff): far 9.301e-05  (10.0 s)
+aniso   t 1e-05 | p  7 (A, its own cutoff): far 1.568e-05  (16.1 s)
+aniso   t 1e-05 | p  8 (A, its own cutoff): far 7.383e-06  (26.7 s)
+aniso   t 1e-05 | p  9 (A, its own cutoff): far 7.453e-07  (43.7 s)
+aniso   t 1e-05 | p 10 (A, its own cutoff): far 3.812e-07  (70.7 s)
+aniso   t 1e-05 | p  8 (B, box tol 1e-03, cutoff 3.0e-04): far 3.695e-04 = 1.232 of the cutoff  (20.6 s)
+aniso   t 1e-05 | p  8 (B, box tol 1e-04, cutoff 3.0e-05): far 3.996e-05 = 1.332 of the cutoff  (20.5 s)
+aniso   t 1e-05 | p  8 (B, box tol 1e-05, cutoff 3.0e-06): far 7.947e-06 = 2.649 of the cutoff  (22.8 s)
+aniso   t 1e-05 | p  8 (B, box tol 1e-06, cutoff 3.0e-07): far 7.383e-06 = 24.609 of the cutoff  (25.9 s)
+aniso   t 1e-05 | p  8 (B, box tol 1e-07, cutoff 3.0e-08): far 7.383e-06 = 246.090 of the cutoff  (25.8 s)
+
+# (A) p => far(p), the largest over the problems and trees
+3 => 0.0131,
+4 => 0.0023,
+5 => 0.000541,
+6 => 9.3e-05,
+7 => 1.57e-05,
+8 => 7.38e-06,
+9 => 7.45e-07,
+10 => 3.81e-07,
+
+# (B) box tol => the largest far at p 8 over its cutoff 0.3·tol
+1e-03 => 1.23,
+1e-04 => 1.33,
+1e-05 => 2.65,
+1e-06 => 24.6,
+1e-07 => 246,

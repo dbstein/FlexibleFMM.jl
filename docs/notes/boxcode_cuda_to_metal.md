@@ -686,3 +686,37 @@ translations' ranks grow by about 18% at both); stresslets cost more in the near
   and on Metal;
 - `bench/method_comparison/bb_stokes_ext.jl` with `MtlArray` in place of `cu`/`CuArray`
   (its `mover`), for Metal's cost of the extensions.
+
+## 15. A planner for the black box, and Float32's near field (`ka-cpu-perf`)
+
+**The planner chooses between the cube and the black box** (`plan_boxcode(…;
+methods)`, `docs/boxcode.md`, "The black box in 3D"). The black box's error model (its far field
+by `p`, its compression, its Float32 rounding) is in `src/volume/plan.jl`
+(`_PLAN_FAR_BB`, …), measured by `bench/volume/error_model/far_bb.jl` and `rho32.jl
+method=bb` (their README). Its costs per `p` and compression cutoff are added to a
+session's wisdom by `calibrate_boxcode(method=:bb)`, after the cube's (its basis costs,
+the near field and the densities, are the cube's). Without them the planner plans the
+cube alone, as before; the shipped wisdom has none. On the A6000 in Float32, with both,
+it took the black box in 8 of 13 bench cases, within 7% of the faster method
+throughout, and 1.1–2.1 times faster than the cube on the Stokes flows; every plan
+was within `tol`.
+
+**Float32's near field keeps its slots on every backend.** On CUDA and the CPU the
+near field had summed its 3^D slots in one GEMM (`_near_concatenated`) in any
+precision. In Float32 that rounded the near field 10 to 15 times more in the tensor
+basis (cuBLAS: 1.0e-5 of max|u| at order 8, against 7e-7 per slot), above the
+planner's ρ. `_near_concatenated(backend, T)` now concatenates in Float64 only. Metal
+never concatenated, so its numbers are unchanged; the Mac's CPU backend in Float32
+now runs per slot.
+
+**What to check on the Mac:**
+- `test/test_plan.jl` (its black box testsets: the costs, the wisdom on disk, the
+  calibration on the CPU, the planner on the host);
+- Metal's black box costs: `calibrate_boxcode(device=MtlArray, eltype=Float32,
+  method=:bb)` after importing or calibrating the cube's (on the A6000: 13.5 minutes for
+  Laplace, 37.5 for the Stokeslet);
+- Metal's black box rounding: `bench/volume/error_model/rho32.jl device=metal
+  kernel=laplace method=bb btol=1e-6 orders=6:12 ps=4,6,8` (and `kernel=stokes
+  orders=6,8,10,12`), against the A6000's tables in `plan.jl`; the planner takes the
+  larger where they differ;
+- then `bench/volume/bench.jl device=metal … plan=estimate:cube,estimate:bb,estimate`.

@@ -9,7 +9,8 @@ using FlexibleFMM: _predicted_error, _kappa, _far, _rho, _delivered, _ladder, _P
     near_tables, _nnls, _fit, _interpolate, BoxWisdom, _basis_costs, _basis_rows, _family_size, _predicted_stages,
     _predicted_time, _predicted_build, _register_wisdom!, _wisdom, _wisdom_key, _read_wisdom, _WISDOM, _WISDOM_LOCK,
     _blas_name, _GHAT6, _modeled, _rungs, _leaf_budget, _session_key, _plan_wisdom, _DEFAULT_WISDOM, self_colleague_slot,
-    _PLAN_KAPPA_STOKES, _PLAN_FAR_STOKES, _PLAN_RHO32_STOKES, _GHAT6_STOKES, _field_max, _sample!, DensityRule, _refine
+    _PLAN_KAPPA_STOKES, _PLAN_FAR_STOKES, _PLAN_RHO32_STOKES, _GHAT6_STOKES, _field_max, _sample!, DensityRule, _refine,
+    _bb_costs, _bb_plan_cut, _BB_PLAN_SHARES, _PLAN_FAR_BB, _PLAN_FAR_BB_STOKES
 using Random: Xoshiro
 
 # A Stokes flow of the Gaussian ψ = exp(-|x - c|²/σ²): u = ∇ψ × e, the Stokeslet potential of f = ∇(-Δψ) × e + ∇p for
@@ -305,6 +306,18 @@ host_wisdom(threads, s) = BoxWisdom("host", threads, "Float64", "test", Dict("ma
     s3 = _predicted_stages(ds, 6, nothing, 8, cd)
     @test s3.io ≈ sd.io && s3.passes ≈ sd.passes && s3.near ≈ 3 * 3e-5 * 7 + 3e-13 * 648^2 * (27 * 512 + 8 * (300 + 280))
     @test _basis_costs(ds, 6, nothing) === ds.basis[1]
+    # the black box's: per p and cutoff, piecewise linear in log c and held beyond (below the finest, its own); the
+    # basis's costs the cube's; on a device its leaf steps in r·leaves; its operators in the build
+    bbc(a) = coefs("pass" => [a * 1e-3, a * 6e-8, a * 1e-12], "build" => [a])
+    db = FlexibleFMM._with_bb(d, [(6, 1e-3), (6, 1e-7), (8, 1e-5)], [bbc(1.0), bbc(4.0), bbc(9.0)])
+    @test _bb_costs(db, 6, 1e-5)["pass"] ≈ 2 .* bbc(1.0)["pass"] && _bb_costs(db, 6, 1e-5)["build"] ≈ [2.0]
+    @test _bb_costs(db, 6, 1e-9) == bbc(4.0) && _bb_costs(db, 6, 1e-2) == bbc(1.0) && _bb_costs(db, 8, 1e-3) == bbc(9.0)
+    @test_throws ArgumentError _bb_costs(db, 7, 1e-5)
+    sb = _predicted_stages(db, 6, nothing, 6, cd; cut=1e-3)
+    @test sb.io == sd.io && sb.near == sd.near && sb.passes ≈ 1e-3 + 6e-8 * 50000 + 1e-12 * 216 * 500
+    @test _predicted_stages(db, 6, nothing, 6, cd, 3; cut=1e-3).passes ≈ 1e-3 + 9 * 6e-8 * 50000 + 3 * 1e-12 * 648 * 500
+    @test _predicted_build(db, 6, nothing; p=6, cut=1e-7) ≈ 0.25 + 4 && _predicted_build(db, 6, nothing) ≈ 0.25
+    @test occursin("black box p 6 8", sprint(show, db))
 end
 
 @testset "the wisdom: the store under concurrent use, and on disk" begin
@@ -353,6 +366,19 @@ end
         bad = host_wisdom(1, 1.0)
         delete!(bad.basis[3], "values")
         @test_throws ArgumentError _register_wisdom!(bad)
+        # the black box's costs, on disk and back; refused where not wisdom
+        hb = FlexibleFMM._with_bb(host_wisdom(3, 1.0), [(5, 2.5e-9), (5, 1e-3)],
+                                  [coefs("s2m" => [1e-8, 2e-10], "l2t" => [2e-8, 3e-10], "m2m" => [1e-5, 1e-6],
+                                         "down" => [3e-4, 2e-6, 4e-8], "build" => [b]) for b in (2.0, 1.0)])
+        _register_wisdom!(hb)
+        export_boxcode_wisdom(path)
+        back = only(filter(w -> w.threads == 3, import_boxcode_wisdom(path)))
+        @test back.bbs == hb.bbs && back.bbperp == hb.bbperp && back.perp == hb.perp
+        @test isempty(only(filter(w -> w.threads == 2 && w.kernel == "Laplace3D", import_boxcode_wisdom(path))).bbs)
+        bad = FlexibleFMM._with_bb(host_wisdom(1, 1.0), [(5, 0.0)], hb.bbperp[1:1])
+        @test_throws ArgumentError _register_wisdom!(bad)
+        bad = FlexibleFMM._with_bb(host_wisdom(1, 1.0), [(5, 1e-3)], [delete!(copy(hb.bbperp[1]), "build")])
+        @test_throws ArgumentError _register_wisdom!(bad)
         write(path, "format = 2\n")
         @test_throws ArgumentError import_boxcode_wisdom(path)
         rm(dir; recursive=true)
@@ -399,6 +425,21 @@ end
             end
         end
         @test_throws ArgumentError calibrate_boxcode(; kernel=Stokeslet2D())
+        # the black box's, added to the session's wisdom (its cube's kept), its own cutoff an entry; the cube's again
+        # keeps them
+        for dev in (nothing, identity)
+            w0 = _wisdom(("Laplace3D", FlexibleFMM._session_key(dev, Float64)...))
+            w = calibrate_boxcode(; device=dev, method=:bb, bbps=(4,), cuts=(1e-3, 1e-14), rounds=1, mintime=0, budget=1 << 16)
+            @test w.bases == w0.bases && w.perp == w0.perp && _wisdom(_wisdom_key(w)) === w
+            @test length(w.bbs) == 2 && w.bbs[1] == (4, 1e-3) && 0 < w.bbs[2][2] < 1e-3 && w.bbs[2][1] == 4
+            mb = BlackBox(Laplace3D(); p=4)
+            c = dev === nothing ? _host_counts(tree, mb, 216) : _device_counts(tree, mb, 216)
+            @test 0 < _predicted_time(w, 6, nothing, 4, c; cut=1e-4) < Inf && _predicted_build(w, 6, nothing; p=4, cut=1e-4) > _predicted_build(w, 6, nothing)
+            w2 = calibrate_boxcode(; device=dev, orders=(6,), degrees=((6, 8),), ps=(4,), rounds=1, mintime=0, budget=1 << 16)
+            @test w2.bbs == w.bbs && w2.bbperp == w.bbperp
+        end
+        @test_throws ArgumentError calibrate_boxcode(; kernel=Stokeslet3D(), device=identity, eltype=Float32, method=:bb)
+        @test_throws ArgumentError calibrate_boxcode(; method=:fmm)
     finally
         lock(() -> (empty!(_WISDOM); merge!(_WISDOM, saved)), _WISDOM_LOCK)
     end
@@ -584,6 +625,34 @@ end
         pinf = plan_boxcode(K, f; bbox=bb, tol=1e-6)
         @test p1.order == 6 && pinf.order > 6 && pinf.predicted.leaves < p1.predicted.leaves
         @test pinf.predicted.time <= 1e-3 * pinf.predicted.leaves * (1 + 1e-12) && pinf.predicted.cost == pinf.predicted.time
+        _register_wisdom!(session_copy("host", nothing, Float64))
+        # the black box: refused without its costs; with them (here the cube's at the even p above, its build 0.5 s,
+        # at the cutoffs 1e-3 and 1e-10), planned alone within tol off the nodes at the planner's cutoff, its
+        # compression a share of tol; among both methods by default, the cube's by `methods`
+        @test_throws ArgumentError plan_boxcode(K, f; bbox=bb, tol=1e-6, methods=[:bb])
+        @test_throws ArgumentError plan_boxcode(K, f; bbox=bb, tol=1e-6, methods=[:fmm])
+        w = session_copy("host", nothing, Float64)
+        bbs = [(p, c) for p in 4:12 for c in (1e-3, 1e-10)]
+        _register_wisdom!(FlexibleFMM._with_bb(w, bbs, [merge(copy(FlexibleFMM._p_costs(w, 2cld(p, 2))), coefs("build" => [0.5]))
+                                                        for (p, _) in bbs]))
+        for tol in (1e-4, 1e-6)
+            pb = plan_boxcode(K, f; bbox=bb, tol=tol, methods=[:bb])
+            x = pb.predicted
+            @test pb.method === :bb && x.error <= tol && all(c -> c.method === :bb, pb.candidates)
+            @test any(θ -> pb.cut ≈ _bb_plan_cut(tol, x.umax_over_S, K, θ), _BB_PLAN_SHARES) && x.cut == pb.cut
+            @test x.error ≈ _predicted_error(pb.order, pb.degree, x.η, pb.p, x.umax_over_S, Float64; kernel=K, method=:bb, cut=pb.cut)
+            @test any(θ -> 2.0 * pb.cut * x.umax_over_S ≈ θ * tol, _BB_PLAN_SHARES)
+            bc = BoxCode(pb)
+            @test bc.fmm.method isa BlackBox && bc.fmm.method.floor == pb.cut && FlexibleFMM.order(bc.fmm.method) == pb.p
+            @test (bc.order, bc.degree, length(bc.leaves)) == (pb.order, pb.degree, x.leaves)
+            @test occursin("black box", sprint(show, pb))
+            Y = offnode(bc)
+            @test maximum(abs, evaluate(bc, volume_potential(bc), Y) .- u.(Y)) <= tol * bc.scale
+        end
+        pboth = plan_boxcode(K, f; bbox=bb, tol=1e-6)
+        @test Set(c.method for c in pboth.candidates) == Set([:cube, :bb])
+        @test pboth.predicted.cost <= minimum(c -> c.cost, pboth.candidates) * (1 + 1e-12)
+        @test all(c -> c.method === :cube, plan_boxcode(K, f; bbox=bb, tol=1e-6, methods=[:cube]).candidates)
         _register_wisdom!(session_copy("host", nothing, Float64))
         # BoxCode's `plan`: :estimate is BoxCode of plan_boxcode, a plan is built as planned
         ps = plan_boxcode(K, f; bbox=bb, tol=1e-5, orders=[8, 9])

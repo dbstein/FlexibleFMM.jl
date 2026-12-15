@@ -1,0 +1,276 @@
+tables of order 6: 1.4 s
+multi   q  6 n -   p 4 t 1e-03 | leaves   3578 | ρ off 7.633e-07 at nodes 4.819e-07 | max|u| 9.9839e-01 | 62.1 s
+multi   q  6 n -   p 6 t 1e-03 | leaves   3578 | ρ off 6.587e-07 at nodes 4.837e-07 | max|u| 9.9835e-01 | 15.7 s
+multi   q  6 n -   p 8 t 1e-03 | leaves   3578 | ρ off 8.026e-07 at nodes 5.823e-07 | max|u| 9.9835e-01 | 18.0 s
+multi   q  6 n 8   p 4 t 1e-03 | leaves   3578 | ρ off 1.210e-06 at nodes 7.408e-07 | max|u| 9.9839e-01 | 3.9 s
+multi   q  6 n 8   p 6 t 1e-03 | leaves   3578 | ρ off 1.062e-06 at nodes 7.126e-07 | max|u| 9.9835e-01 | 2.2 s
+multi   q  6 n 8   p 8 t 1e-03 | leaves   3578 | ρ off 1.214e-06 at nodes 8.919e-07 | max|u| 9.9835e-01 | 3.8 s
+packet  q  6 n -   p 4 t 1e-03 | leaves   1625 | ρ off 8.675e-07 at nodes 5.008e-07 | max|u| 8.4783e-01 | 0.2 s
+packet  q  6 n -   p 6 t 1e-03 | leaves   1625 | ρ off 1.214e-06 at nodes 9.623e-07 | max|u| 8.4780e-01 | 0.5 s
+packet  q  6 n -   p 8 t 1e-03 | leaves   1625 | ρ off 1.104e-06 at nodes 8.151e-07 | max|u| 8.4780e-01 | 2.0 s
+packet  q  6 n 8   p 4 t 1e-03 | leaves   1625 | ρ off 1.312e-06 at nodes 8.807e-07 | max|u| 8.4783e-01 | 0.3 s
+packet  q  6 n 8   p 6 t 1e-03 | leaves   1625 | ρ off 1.301e-06 at nodes 1.167e-06 | max|u| 8.4780e-01 | 0.7 s
+packet  q  6 n 8   p 8 t 1e-03 | leaves   1625 | ρ off 1.458e-06 at nodes 1.144e-06 | max|u| 8.4780e-01 | 2.3 s
+off     q  6 n -   p 4 t 1e-03 | leaves   1310 | ρ off 1.071e-06 at nodes 4.344e-07 | max|u| 9.9937e-01 | 0.2 s
+off     q  6 n -   p 6 t 1e-03 | leaves   1310 | ρ off 1.040e-06 at nodes 5.054e-07 | max|u| 9.9924e-01 | 0.7 s
+off     q  6 n -   p 8 t 1e-03 | leaves   1310 | ρ off 9.321e-07 at nodes 4.565e-07 | max|u| 9.9924e-01 | 2.2 s
+off     q  6 n 8   p 4 t 1e-03 | leaves   1310 | ρ off 6.722e-07 at nodes 4.347e-07 | max|u| 9.9937e-01 | 0.2 s
+off     q  6 n 8   p 6 t 1e-03 | leaves   1310 | ρ off 9.105e-07 at nodes 4.530e-07 | max|u| 9.9924e-01 | 0.7 s
+off     q  6 n 8   p 8 t 1e-03 | leaves   1310 | ρ off 8.983e-07 at nodes 4.389e-07 | max|u| 9.9924e-01 | 2.6 s
+aniso   q  6 n -   p 4 t 1e-03 | leaves   4376 | ρ off 1.709e-06 at nodes 1.502e-06 | max|u| 9.9986e-01 | 0.6 s
+aniso   q  6 n -   p 6 t 1e-03 | leaves   4376 | ρ off 9.160e-07 at nodes 6.804e-07 | max|u| 9.9987e-01 | 0.9 s
+aniso   q  6 n -   p 8 t 1e-03 | leaves   4376 | ρ off 2.117e-06 at nodes 1.961e-06 | max|u| 9.9987e-01 | 2.8 s
+aniso   q  6 n 8   p 4 t 1e-03 | leaves   4376 | ρ off 2.342e-06 at nodes 1.764e-06 | max|u| 9.9986e-01 | 0.5 s
+aniso   q  6 n 8   p 6 t 1e-03 | leaves   4376 | ρ off 1.076e-06 at nodes 9.318e-07 | max|u| 9.9987e-01 | 1.2 s
+aniso   q  6 n 8   p 8 t 1e-03 | leaves   4376 | ρ off 2.167e-06 at nodes 1.942e-06 | max|u| 9.9987e-01 | 2.7 s
+flow    q  6 n -   p 4 t 1e-03 | leaves   2192 | ρ off 6.916e-07 at nodes 5.003e-07 | max|u| 9.9952e-01 | 0.4 s
+flow    q  6 n -   p 6 t 1e-03 | leaves   2192 | ρ off 7.049e-07 at nodes 4.340e-07 | max|u| 9.9953e-01 | 1.0 s
+flow    q  6 n -   p 8 t 1e-03 | leaves   2192 | ρ off 7.119e-07 at nodes 4.179e-07 | max|u| 9.9953e-01 | 2.7 s
+flow    q  6 n 8   p 4 t 1e-03 | leaves   2192 | ρ off 1.290e-06 at nodes 7.660e-07 | max|u| 9.9952e-01 | 0.4 s
+flow    q  6 n 8   p 6 t 1e-03 | leaves   2192 | ρ off 1.302e-06 at nodes 8.257e-07 | max|u| 9.9953e-01 | 0.9 s
+flow    q  6 n 8   p 8 t 1e-03 | leaves   2192 | ρ off 1.224e-06 at nodes 7.971e-07 | max|u| 9.9953e-01 | 2.7 s
+tables of order 7: 0.6 s
+multi   q  7 n -   p 4 t 1e-03 | leaves   2472 | ρ off 1.928e-06 at nodes 9.367e-07 | max|u| 9.9909e-01 | 2.9 s
+multi   q  7 n -   p 6 t 1e-03 | leaves   2472 | ρ off 2.025e-06 at nodes 8.174e-07 | max|u| 9.9906e-01 | 1.5 s
+multi   q  7 n -   p 8 t 1e-03 | leaves   2472 | ρ off 1.914e-06 at nodes 9.249e-07 | max|u| 9.9906e-01 | 3.3 s
+multi   q  7 n 9   p 4 t 1e-03 | leaves   2472 | ρ off 1.374e-06 at nodes 8.831e-07 | max|u| 9.9909e-01 | 2.7 s
+multi   q  7 n 9   p 6 t 1e-03 | leaves   2472 | ρ off 1.537e-06 at nodes 8.742e-07 | max|u| 9.9906e-01 | 1.1 s
+multi   q  7 n 9   p 8 t 1e-03 | leaves   2472 | ρ off 1.274e-06 at nodes 8.588e-07 | max|u| 9.9906e-01 | 3.2 s
+packet  q  7 n -   p 4 t 1e-03 | leaves    932 | ρ off 1.148e-06 at nodes 6.693e-07 | max|u| 8.4728e-01 | 0.5 s
+packet  q  7 n -   p 6 t 1e-03 | leaves    932 | ρ off 1.129e-06 at nodes 6.338e-07 | max|u| 8.4725e-01 | 0.8 s
+packet  q  7 n -   p 8 t 1e-03 | leaves    932 | ρ off 1.099e-06 at nodes 6.937e-07 | max|u| 8.4725e-01 | 2.8 s
+packet  q  7 n 9   p 4 t 1e-03 | leaves    932 | ρ off 1.407e-06 at nodes 1.287e-06 | max|u| 8.4728e-01 | 0.3 s
+packet  q  7 n 9   p 6 t 1e-03 | leaves    932 | ρ off 1.315e-06 at nodes 9.755e-07 | max|u| 8.4725e-01 | 1.0 s
+packet  q  7 n 9   p 8 t 1e-03 | leaves    932 | ρ off 1.587e-06 at nodes 9.350e-07 | max|u| 8.4725e-01 | 2.7 s
+off     q  7 n -   p 4 t 1e-03 | leaves    750 | ρ off 1.389e-06 at nodes 1.321e-06 | max|u| 9.6802e-01 | 0.4 s
+off     q  7 n -   p 6 t 1e-03 | leaves    750 | ρ off 1.531e-06 at nodes 1.183e-06 | max|u| 9.6797e-01 | 0.8 s
+off     q  7 n -   p 8 t 1e-03 | leaves    750 | ρ off 1.461e-06 at nodes 1.179e-06 | max|u| 9.6797e-01 | 2.2 s
+off     q  7 n 9   p 4 t 1e-03 | leaves    750 | ρ off 1.517e-06 at nodes 1.071e-06 | max|u| 9.6801e-01 | 0.3 s
+off     q  7 n 9   p 6 t 1e-03 | leaves    750 | ρ off 1.261e-06 at nodes 1.074e-06 | max|u| 9.6796e-01 | 0.8 s
+off     q  7 n 9   p 8 t 1e-03 | leaves    750 | ρ off 1.448e-06 at nodes 9.759e-07 | max|u| 9.6796e-01 | 2.5 s
+aniso   q  7 n -   p 4 t 1e-03 | leaves   3116 | ρ off 1.064e-06 at nodes 7.924e-07 | max|u| 9.9354e-01 | 0.8 s
+aniso   q  7 n -   p 6 t 1e-03 | leaves   3116 | ρ off 1.390e-06 at nodes 9.205e-07 | max|u| 9.9356e-01 | 1.4 s
+aniso   q  7 n -   p 8 t 1e-03 | leaves   3116 | ρ off 1.980e-06 at nodes 1.896e-06 | max|u| 9.9357e-01 | 3.1 s
+aniso   q  7 n 9   p 4 t 1e-03 | leaves   3116 | ρ off 1.342e-06 at nodes 9.712e-07 | max|u| 9.9354e-01 | 0.5 s
+aniso   q  7 n 9   p 6 t 1e-03 | leaves   3116 | ρ off 1.267e-06 at nodes 8.539e-07 | max|u| 9.9356e-01 | 1.2 s
+aniso   q  7 n 9   p 8 t 1e-03 | leaves   3116 | ρ off 1.834e-06 at nodes 1.780e-06 | max|u| 9.9357e-01 | 3.0 s
+flow    q  7 n -   p 4 t 1e-03 | leaves   1065 | ρ off 1.145e-06 at nodes 4.516e-07 | max|u| 9.9488e-01 | 0.4 s
+flow    q  7 n -   p 6 t 1e-03 | leaves   1065 | ρ off 8.329e-07 at nodes 5.328e-07 | max|u| 9.9487e-01 | 0.7 s
+flow    q  7 n -   p 8 t 1e-03 | leaves   1065 | ρ off 8.000e-07 at nodes 5.445e-07 | max|u| 9.9487e-01 | 2.3 s
+flow    q  7 n 9   p 4 t 1e-03 | leaves   1065 | ρ off 1.359e-06 at nodes 6.941e-07 | max|u| 9.9488e-01 | 0.4 s
+flow    q  7 n 9   p 6 t 1e-03 | leaves   1065 | ρ off 1.618e-06 at nodes 8.857e-07 | max|u| 9.9487e-01 | 0.9 s
+flow    q  7 n 9   p 8 t 1e-03 | leaves   1065 | ρ off 1.634e-06 at nodes 8.053e-07 | max|u| 9.9487e-01 | 2.5 s
+many    q  7 n -   p 4 t 1e-03 | leaves  15205 | ρ off 1.119e-06 at nodes 7.111e-07 | max|u| 2.6508e+00 | 2.2 s
+many    q  7 n -   p 6 t 1e-03 | leaves  15205 | ρ off 1.757e-06 at nodes 1.025e-06 | max|u| 2.6508e+00 | 2.7 s
+many    q  7 n -   p 8 t 1e-03 | leaves  15205 | ρ off 1.193e-06 at nodes 8.010e-07 | max|u| 2.6508e+00 | 5.5 s
+many    q  7 n 9   p 4 t 1e-03 | leaves  15254 | ρ off 2.084e-06 at nodes 1.143e-06 | max|u| 2.6508e+00 | 1.6 s
+many    q  7 n 9   p 6 t 1e-03 | leaves  15254 | ρ off 1.982e-06 at nodes 1.310e-06 | max|u| 2.6508e+00 | 2.5 s
+many    q  7 n 9   p 8 t 1e-03 | leaves  15254 | ρ off 1.864e-06 at nodes 1.159e-06 | max|u| 2.6508e+00 | 4.7 s
+tables of order 8: 1.0 s
+multi   q  8 n -   p 4 t 1e-03 | leaves   2276 | ρ off 2.099e-06 at nodes 6.528e-07 | max|u| 9.9945e-01 | 0.9 s
+multi   q  8 n -   p 6 t 1e-03 | leaves   2276 | ρ off 1.828e-06 at nodes 7.284e-07 | max|u| 9.9943e-01 | 1.3 s
+multi   q  8 n -   p 8 t 1e-03 | leaves   2276 | ρ off 1.733e-06 at nodes 7.115e-07 | max|u| 9.9943e-01 | 3.3 s
+multi   q  8 n 10  p 4 t 1e-03 | leaves   2283 | ρ off 1.792e-06 at nodes 7.263e-07 | max|u| 9.9945e-01 | 0.7 s
+multi   q  8 n 10  p 6 t 1e-03 | leaves   2283 | ρ off 1.669e-06 at nodes 1.028e-06 | max|u| 9.9943e-01 | 1.3 s
+multi   q  8 n 10  p 8 t 1e-03 | leaves   2283 | ρ off 2.203e-06 at nodes 1.118e-06 | max|u| 9.9943e-01 | 3.0 s
+packet  q  8 n -   p 4 t 1e-03 | leaves    715 | ρ off 1.933e-06 at nodes 8.944e-07 | max|u| 8.4467e-01 | 0.5 s
+packet  q  8 n -   p 6 t 1e-03 | leaves    715 | ρ off 1.850e-06 at nodes 9.789e-07 | max|u| 8.4465e-01 | 0.8 s
+packet  q  8 n -   p 8 t 1e-03 | leaves    715 | ρ off 1.937e-06 at nodes 9.927e-07 | max|u| 8.4465e-01 | 2.1 s
+packet  q  8 n 10  p 4 t 1e-03 | leaves    729 | ρ off 1.299e-06 at nodes 8.792e-07 | max|u| 8.4467e-01 | 0.4 s
+packet  q  8 n 10  p 6 t 1e-03 | leaves    729 | ρ off 1.193e-06 at nodes 7.555e-07 | max|u| 8.4465e-01 | 0.8 s
+packet  q  8 n 10  p 8 t 1e-03 | leaves    729 | ρ off 1.617e-06 at nodes 7.969e-07 | max|u| 8.4465e-01 | 2.2 s
+off     q  8 n -   p 4 t 1e-03 | leaves    498 | ρ off 1.421e-06 at nodes 8.480e-07 | max|u| 9.9980e-01 | 0.6 s
+off     q  8 n -   p 6 t 1e-03 | leaves    498 | ρ off 1.308e-06 at nodes 8.297e-07 | max|u| 9.9978e-01 | 0.7 s
+off     q  8 n -   p 8 t 1e-03 | leaves    498 | ρ off 1.378e-06 at nodes 8.260e-07 | max|u| 9.9978e-01 | 2.4 s
+off     q  8 n 10  p 4 t 1e-03 | leaves    498 | ρ off 7.304e-07 at nodes 4.657e-07 | max|u| 9.9980e-01 | 0.4 s
+off     q  8 n 10  p 6 t 1e-03 | leaves    498 | ρ off 6.507e-07 at nodes 4.320e-07 | max|u| 9.9978e-01 | 0.8 s
+off     q  8 n 10  p 8 t 1e-03 | leaves    498 | ρ off 7.866e-07 at nodes 5.403e-07 | max|u| 9.9978e-01 | 2.3 s
+aniso   q  8 n -   p 4 t 1e-03 | leaves   2696 | ρ off 1.299e-06 at nodes 7.433e-07 | max|u| 9.9812e-01 | 0.8 s
+aniso   q  8 n -   p 6 t 1e-03 | leaves   2696 | ρ off 1.824e-06 at nodes 1.509e-06 | max|u| 9.9821e-01 | 1.5 s
+aniso   q  8 n -   p 8 t 1e-03 | leaves   2696 | ρ off 1.280e-06 at nodes 7.611e-07 | max|u| 9.9821e-01 | 3.4 s
+aniso   q  8 n 10  p 4 t 1e-03 | leaves   2696 | ρ off 1.819e-06 at nodes 1.052e-06 | max|u| 9.9812e-01 | 0.8 s
+aniso   q  8 n 10  p 6 t 1e-03 | leaves   2696 | ρ off 1.849e-06 at nodes 1.353e-06 | max|u| 9.9821e-01 | 1.4 s
+aniso   q  8 n 10  p 8 t 1e-03 | leaves   2696 | ρ off 1.403e-06 at nodes 1.027e-06 | max|u| 9.9821e-01 | 2.8 s
+flow    q  8 n -   p 4 t 1e-03 | leaves    876 | ρ off 1.542e-06 at nodes 1.148e-06 | max|u| 9.9102e-01 | 0.7 s
+flow    q  8 n -   p 6 t 1e-03 | leaves    876 | ρ off 1.528e-06 at nodes 1.147e-06 | max|u| 9.9103e-01 | 0.9 s
+flow    q  8 n -   p 8 t 1e-03 | leaves    876 | ρ off 1.521e-06 at nodes 1.166e-06 | max|u| 9.9103e-01 | 2.4 s
+flow    q  8 n 10  p 4 t 1e-03 | leaves    876 | ρ off 1.298e-06 at nodes 6.417e-07 | max|u| 9.9102e-01 | 0.5 s
+flow    q  8 n 10  p 6 t 1e-03 | leaves    876 | ρ off 1.350e-06 at nodes 7.903e-07 | max|u| 9.9103e-01 | 0.8 s
+flow    q  8 n 10  p 8 t 1e-03 | leaves    876 | ρ off 1.055e-06 at nodes 7.639e-07 | max|u| 9.9103e-01 | 2.3 s
+many    q  8 n -   p 4 t 1e-03 | leaves  11873 | ρ off 1.293e-06 at nodes 9.133e-07 | max|u| 2.6411e+00 | 2.5 s
+many    q  8 n -   p 6 t 1e-03 | leaves  11873 | ρ off 1.316e-06 at nodes 9.506e-07 | max|u| 2.6410e+00 | 3.2 s
+many    q  8 n -   p 8 t 1e-03 | leaves  11873 | ρ off 1.325e-06 at nodes 9.122e-07 | max|u| 2.6410e+00 | 5.4 s
+many    q  8 n 10  p 4 t 1e-03 | leaves  12713 | ρ off 3.017e-06 at nodes 1.585e-06 | max|u| 2.6411e+00 | 1.8 s
+many    q  8 n 10  p 6 t 1e-03 | leaves  12713 | ρ off 2.331e-06 at nodes 1.563e-06 | max|u| 2.6410e+00 | 2.6 s
+many    q  8 n 10  p 8 t 1e-03 | leaves  12713 | ρ off 2.450e-06 at nodes 1.262e-06 | max|u| 2.6410e+00 | 4.9 s
+tables of order 9: 1.4 s
+multi   q  9 n -   p 4 t 1e-03 | leaves   2206 | ρ off 2.013e-06 at nodes 8.305e-07 | max|u| 9.9965e-01 | 1.9 s
+multi   q  9 n -   p 6 t 1e-03 | leaves   2206 | ρ off 2.335e-06 at nodes 7.515e-07 | max|u| 9.9963e-01 | 2.1 s
+multi   q  9 n -   p 8 t 1e-03 | leaves   2206 | ρ off 1.760e-06 at nodes 7.455e-07 | max|u| 9.9963e-01 | 4.0 s
+multi   q  9 n 11  p 4 t 1e-03 | leaves   2234 | ρ off 1.905e-06 at nodes 1.402e-06 | max|u| 9.9965e-01 | 2.0 s
+multi   q  9 n 11  p 6 t 1e-03 | leaves   2234 | ρ off 1.554e-06 at nodes 1.544e-06 | max|u| 9.9963e-01 | 1.7 s
+multi   q  9 n 11  p 8 t 1e-03 | leaves   2234 | ρ off 1.554e-06 at nodes 1.358e-06 | max|u| 9.9963e-01 | 4.0 s
+packet  q  9 n -   p 4 t 1e-03 | leaves    568 | ρ off 2.190e-06 at nodes 1.498e-06 | max|u| 8.4634e-01 | 0.8 s
+packet  q  9 n -   p 6 t 1e-03 | leaves    568 | ρ off 2.164e-06 at nodes 1.499e-06 | max|u| 8.4633e-01 | 1.0 s
+packet  q  9 n -   p 8 t 1e-03 | leaves    568 | ρ off 2.096e-06 at nodes 1.498e-06 | max|u| 8.4633e-01 | 2.5 s
+packet  q  9 n 11  p 4 t 1e-03 | leaves    568 | ρ off 1.219e-06 at nodes 9.252e-07 | max|u| 8.4634e-01 | 0.7 s
+packet  q  9 n 11  p 6 t 1e-03 | leaves    568 | ρ off 1.828e-06 at nodes 8.571e-07 | max|u| 8.4633e-01 | 1.2 s
+packet  q  9 n 11  p 8 t 1e-03 | leaves    568 | ρ off 2.140e-06 at nodes 8.769e-07 | max|u| 8.4633e-01 | 2.6 s
+off     q  9 n -   p 4 t 1e-03 | leaves    491 | ρ off 1.833e-06 at nodes 9.946e-07 | max|u| 9.8752e-01 | 0.9 s
+off     q  9 n -   p 6 t 1e-03 | leaves    491 | ρ off 1.856e-06 at nodes 1.037e-06 | max|u| 9.8751e-01 | 1.4 s
+off     q  9 n -   p 8 t 1e-03 | leaves    491 | ρ off 1.865e-06 at nodes 1.004e-06 | max|u| 9.8751e-01 | 3.0 s
+off     q  9 n 11  p 4 t 1e-03 | leaves    491 | ρ off 1.021e-06 at nodes 6.333e-07 | max|u| 9.8752e-01 | 0.7 s
+off     q  9 n 11  p 6 t 1e-03 | leaves    491 | ρ off 1.263e-06 at nodes 7.915e-07 | max|u| 9.8751e-01 | 1.3 s
+off     q  9 n 11  p 8 t 1e-03 | leaves    491 | ρ off 1.233e-06 at nodes 6.845e-07 | max|u| 9.8751e-01 | 2.8 s
+aniso   q  9 n -   p 4 t 1e-03 | leaves   2248 | ρ off 1.678e-06 at nodes 1.025e-06 | max|u| 9.9993e-01 | 1.6 s
+aniso   q  9 n -   p 6 t 1e-03 | leaves   2248 | ρ off 1.561e-06 at nodes 9.941e-07 | max|u| 9.9993e-01 | 2.1 s
+aniso   q  9 n -   p 8 t 1e-03 | leaves   2248 | ρ off 1.691e-06 at nodes 9.884e-07 | max|u| 9.9993e-01 | 3.7 s
+aniso   q  9 n 11  p 4 t 1e-03 | leaves   2248 | ρ off 1.677e-06 at nodes 9.477e-07 | max|u| 9.9993e-01 | 1.1 s
+aniso   q  9 n 11  p 6 t 1e-03 | leaves   2248 | ρ off 1.551e-06 at nodes 1.022e-06 | max|u| 9.9993e-01 | 1.5 s
+aniso   q  9 n 11  p 8 t 1e-03 | leaves   2248 | ρ off 1.138e-06 at nodes 9.386e-07 | max|u| 9.9993e-01 | 3.6 s
+flow    q  9 n -   p 4 t 1e-03 | leaves    617 | ρ off 1.498e-06 at nodes 1.189e-06 | max|u| 9.9542e-01 | 0.8 s
+flow    q  9 n -   p 6 t 1e-03 | leaves    617 | ρ off 1.453e-06 at nodes 1.247e-06 | max|u| 9.9543e-01 | 1.2 s
+flow    q  9 n -   p 8 t 1e-03 | leaves    617 | ρ off 1.439e-06 at nodes 1.153e-06 | max|u| 9.9543e-01 | 2.9 s
+flow    q  9 n 11  p 4 t 1e-03 | leaves    631 | ρ off 1.278e-06 at nodes 7.619e-07 | max|u| 9.9542e-01 | 0.8 s
+flow    q  9 n 11  p 6 t 1e-03 | leaves    631 | ρ off 1.044e-06 at nodes 8.580e-07 | max|u| 9.9543e-01 | 1.3 s
+flow    q  9 n 11  p 8 t 1e-03 | leaves    631 | ρ off 1.228e-06 at nodes 8.153e-07 | max|u| 9.9543e-01 | 2.9 s
+many    q  9 n -   p 4 t 1e-03 | leaves  10396 | ρ off 1.904e-06 at nodes 1.617e-06 | max|u| 2.6385e+00 | 4.0 s
+many    q  9 n -   p 6 t 1e-03 | leaves  10396 | ρ off 1.789e-06 at nodes 1.734e-06 | max|u| 2.6384e+00 | 4.4 s
+many    q  9 n -   p 8 t 1e-03 | leaves  10396 | ρ off 1.783e-06 at nodes 1.687e-06 | max|u| 2.6384e+00 | 5.9 s
+many    q  9 n 11  p 4 t 1e-03 | leaves  10956 | ρ off 2.583e-06 at nodes 1.733e-06 | max|u| 2.6385e+00 | 2.9 s
+many    q  9 n 11  p 6 t 1e-03 | leaves  10956 | ρ off 1.992e-06 at nodes 1.330e-06 | max|u| 2.6384e+00 | 3.4 s
+many    q  9 n 11  p 8 t 1e-03 | leaves  10956 | ρ off 2.113e-06 at nodes 1.429e-06 | max|u| 2.6384e+00 | 6.0 s
+tables of order 10: 2.2 s
+multi   q 10 n -   p 4 t 1e-03 | leaves   1464 | ρ off 1.873e-06 at nodes 1.055e-06 | max|u| 9.9976e-01 | 2.2 s
+multi   q 10 n -   p 6 t 1e-03 | leaves   1464 | ρ off 2.442e-06 at nodes 1.237e-06 | max|u| 9.9975e-01 | 2.3 s
+multi   q 10 n -   p 8 t 1e-03 | leaves   1464 | ρ off 1.914e-06 at nodes 1.243e-06 | max|u| 9.9975e-01 | 4.1 s
+multi   q 10 n 12  p 4 t 1e-03 | leaves   1716 | ρ off 1.506e-06 at nodes 1.071e-06 | max|u| 9.9976e-01 | 2.0 s
+multi   q 10 n 12  p 6 t 1e-03 | leaves   1716 | ρ off 1.207e-06 at nodes 9.549e-07 | max|u| 9.9975e-01 | 2.1 s
+multi   q 10 n 12  p 8 t 1e-03 | leaves   1716 | ρ off 1.494e-06 at nodes 1.030e-06 | max|u| 9.9975e-01 | 4.3 s
+packet  q 10 n -   p 4 t 1e-03 | leaves    498 | ρ off 3.091e-06 at nodes 1.297e-06 | max|u| 8.4423e-01 | 1.2 s
+packet  q 10 n -   p 6 t 1e-03 | leaves    498 | ρ off 3.087e-06 at nodes 1.301e-06 | max|u| 8.4418e-01 | 1.7 s
+packet  q 10 n -   p 8 t 1e-03 | leaves    498 | ρ off 3.100e-06 at nodes 1.337e-06 | max|u| 8.4418e-01 | 3.3 s
+packet  q 10 n 12  p 4 t 1e-03 | leaves    498 | ρ off 1.404e-06 at nodes 9.145e-07 | max|u| 8.4423e-01 | 1.2 s
+packet  q 10 n 12  p 6 t 1e-03 | leaves    498 | ρ off 1.608e-06 at nodes 9.661e-07 | max|u| 8.4418e-01 | 1.7 s
+packet  q 10 n 12  p 8 t 1e-03 | leaves    498 | ρ off 1.306e-06 at nodes 1.023e-06 | max|u| 8.4418e-01 | 3.3 s
+off     q 10 n -   p 4 t 1e-03 | leaves    449 | ρ off 2.029e-06 at nodes 1.217e-06 | max|u| 9.9787e-01 | 1.2 s
+off     q 10 n -   p 6 t 1e-03 | leaves    449 | ρ off 2.045e-06 at nodes 1.243e-06 | max|u| 9.9788e-01 | 1.6 s
+off     q 10 n -   p 8 t 1e-03 | leaves    449 | ρ off 1.980e-06 at nodes 1.246e-06 | max|u| 9.9788e-01 | 3.3 s
+off     q 10 n 12  p 4 t 1e-03 | leaves    470 | ρ off 1.200e-06 at nodes 8.978e-07 | max|u| 9.9789e-01 | 1.0 s
+off     q 10 n 12  p 6 t 1e-03 | leaves    470 | ρ off 9.558e-07 at nodes 8.615e-07 | max|u| 9.9788e-01 | 1.5 s
+off     q 10 n 12  p 8 t 1e-03 | leaves    470 | ρ off 1.055e-06 at nodes 8.091e-07 | max|u| 9.9788e-01 | 3.1 s
+aniso   q 10 n -   p 4 t 1e-03 | leaves   1436 | ρ off 1.998e-06 at nodes 1.273e-06 | max|u| 9.9786e-01 | 1.6 s
+aniso   q 10 n -   p 6 t 1e-03 | leaves   1436 | ρ off 1.944e-06 at nodes 1.346e-06 | max|u| 9.9797e-01 | 2.3 s
+aniso   q 10 n -   p 8 t 1e-03 | leaves   1436 | ρ off 1.943e-06 at nodes 1.242e-06 | max|u| 9.9797e-01 | 4.2 s
+aniso   q 10 n 12  p 4 t 1e-03 | leaves   1436 | ρ off 1.370e-06 at nodes 1.028e-06 | max|u| 9.9786e-01 | 1.5 s
+aniso   q 10 n 12  p 6 t 1e-03 | leaves   1436 | ρ off 1.221e-06 at nodes 1.019e-06 | max|u| 9.9797e-01 | 1.9 s
+aniso   q 10 n 12  p 8 t 1e-03 | leaves   1436 | ρ off 1.138e-06 at nodes 7.896e-07 | max|u| 9.9797e-01 | 4.0 s
+flow    q 10 n -   p 4 t 1e-03 | leaves    519 | ρ off 1.834e-06 at nodes 1.431e-06 | max|u| 9.9612e-01 | 1.3 s
+flow    q 10 n -   p 6 t 1e-03 | leaves    519 | ρ off 1.804e-06 at nodes 1.388e-06 | max|u| 9.9613e-01 | 1.6 s
+flow    q 10 n -   p 8 t 1e-03 | leaves    519 | ρ off 1.852e-06 at nodes 1.375e-06 | max|u| 9.9613e-01 | 3.0 s
+flow    q 10 n 12  p 4 t 1e-03 | leaves    568 | ρ off 2.125e-06 at nodes 1.116e-06 | max|u| 9.9612e-01 | 1.2 s
+flow    q 10 n 12  p 6 t 1e-03 | leaves    568 | ρ off 2.024e-06 at nodes 1.301e-06 | max|u| 9.9613e-01 | 1.3 s
+flow    q 10 n 12  p 8 t 1e-03 | leaves    568 | ρ off 2.026e-06 at nodes 1.277e-06 | max|u| 9.9613e-01 | 3.0 s
+many    q 10 n -   p 4 t 1e-03 | leaves   8310 | ρ off 2.445e-06 at nodes 1.521e-06 | max|u| 2.6141e+00 | 5.2 s
+many    q 10 n -   p 6 t 1e-03 | leaves   8310 | ρ off 2.647e-06 at nodes 1.581e-06 | max|u| 2.6139e+00 | 5.8 s
+many    q 10 n -   p 8 t 1e-03 | leaves   8310 | ρ off 2.451e-06 at nodes 1.508e-06 | max|u| 2.6139e+00 | 7.9 s
+many    q 10 n 12  p 4 t 1e-03 | leaves   9675 | ρ off 2.438e-06 at nodes 1.813e-06 | max|u| 2.6477e+00 | 4.4 s
+many    q 10 n 12  p 6 t 1e-03 | leaves   9675 | ρ off 2.562e-06 at nodes 1.689e-06 | max|u| 2.6475e+00 | 5.5 s
+many    q 10 n 12  p 8 t 1e-03 | leaves   9675 | ρ off 2.393e-06 at nodes 1.774e-06 | max|u| 2.6475e+00 | 7.7 s
+tables of order 11: 3.9 s
+multi   q 11 n -   p 4 t 1e-03 | leaves   1464 | ρ off 2.169e-06 at nodes 1.219e-06 | max|u| 9.9983e-01 | 3.3 s
+multi   q 11 n -   p 6 t 1e-03 | leaves   1464 | ρ off 2.182e-06 at nodes 1.116e-06 | max|u| 9.9983e-01 | 3.2 s
+multi   q 11 n -   p 8 t 1e-03 | leaves   1464 | ρ off 2.194e-06 at nodes 1.207e-06 | max|u| 9.9983e-01 | 5.3 s
+multi   q 11 n 13  p 4 t 1e-03 | leaves   1464 | ρ off 1.604e-06 at nodes 1.142e-06 | max|u| 9.9983e-01 | 2.9 s
+multi   q 11 n 13  p 6 t 1e-03 | leaves   1464 | ρ off 1.887e-06 at nodes 8.842e-07 | max|u| 9.9983e-01 | 2.9 s
+multi   q 11 n 13  p 8 t 1e-03 | leaves   1464 | ρ off 1.936e-06 at nodes 7.623e-07 | max|u| 9.9983e-01 | 5.0 s
+packet  q 11 n -   p 4 t 1e-03 | leaves    120 | ρ off 3.155e-06 at nodes 2.005e-06 | max|u| 8.4585e-01 | 1.6 s
+packet  q 11 n -   p 6 t 1e-03 | leaves    120 | ρ off 3.118e-06 at nodes 2.019e-06 | max|u| 8.4583e-01 | 1.9 s
+packet  q 11 n -   p 8 t 1e-03 | leaves    120 | ρ off 3.119e-06 at nodes 1.999e-06 | max|u| 8.4583e-01 | 3.1 s
+packet  q 11 n 13  p 4 t 1e-03 | leaves    120 | ρ off 8.871e-07 at nodes 5.924e-07 | max|u| 8.4585e-01 | 1.2 s
+packet  q 11 n 13  p 6 t 1e-03 | leaves    120 | ρ off 8.902e-07 at nodes 7.010e-07 | max|u| 8.4583e-01 | 1.4 s
+packet  q 11 n 13  p 8 t 1e-03 | leaves    120 | ρ off 7.799e-07 at nodes 5.817e-07 | max|u| 8.4583e-01 | 2.7 s
+off     q 11 n -   p 4 t 1e-03 | leaves    232 | ρ off 2.390e-06 at nodes 1.771e-06 | max|u| 9.7892e-01 | 1.8 s
+off     q 11 n -   p 6 t 1e-03 | leaves    232 | ρ off 2.350e-06 at nodes 1.771e-06 | max|u| 9.7892e-01 | 2.3 s
+off     q 11 n -   p 8 t 1e-03 | leaves    232 | ρ off 2.369e-06 at nodes 1.771e-06 | max|u| 9.7892e-01 | 3.6 s
+off     q 11 n 13  p 4 t 1e-03 | leaves    253 | ρ off 9.897e-07 at nodes 7.166e-07 | max|u| 9.7891e-01 | 1.3 s
+off     q 11 n 13  p 6 t 1e-03 | leaves    253 | ρ off 9.941e-07 at nodes 7.128e-07 | max|u| 9.7892e-01 | 1.6 s
+off     q 11 n 13  p 8 t 1e-03 | leaves    253 | ρ off 1.088e-06 at nodes 7.029e-07 | max|u| 9.7892e-01 | 3.4 s
+aniso   q 11 n -   p 4 t 1e-03 | leaves   1142 | ρ off 4.516e-06 at nodes 1.684e-06 | max|u| 9.9367e-01 | 2.2 s
+aniso   q 11 n -   p 6 t 1e-03 | leaves   1142 | ρ off 4.587e-06 at nodes 1.578e-06 | max|u| 9.9379e-01 | 2.7 s
+aniso   q 11 n -   p 8 t 1e-03 | leaves   1142 | ρ off 4.502e-06 at nodes 1.594e-06 | max|u| 9.9379e-01 | 4.6 s
+aniso   q 11 n 13  p 4 t 1e-03 | leaves   1142 | ρ off 1.436e-06 at nodes 9.442e-07 | max|u| 9.9367e-01 | 2.1 s
+aniso   q 11 n 13  p 6 t 1e-03 | leaves   1142 | ρ off 1.008e-06 at nodes 8.635e-07 | max|u| 9.9379e-01 | 2.4 s
+aniso   q 11 n 13  p 8 t 1e-03 | leaves   1142 | ρ off 9.894e-07 at nodes 6.792e-07 | max|u| 9.9379e-01 | 4.4 s
+flow    q 11 n -   p 4 t 1e-03 | leaves    281 | ρ off 2.086e-06 at nodes 1.508e-06 | max|u| 9.8503e-01 | 1.7 s
+flow    q 11 n -   p 6 t 1e-03 | leaves    281 | ρ off 2.094e-06 at nodes 1.530e-06 | max|u| 9.8503e-01 | 1.9 s
+flow    q 11 n -   p 8 t 1e-03 | leaves    281 | ρ off 2.109e-06 at nodes 1.500e-06 | max|u| 9.8503e-01 | 3.5 s
+flow    q 11 n 13  p 4 t 1e-03 | leaves    484 | ρ off 1.093e-06 at nodes 7.898e-07 | max|u| 9.9470e-01 | 1.3 s
+flow    q 11 n 13  p 6 t 1e-03 | leaves    484 | ρ off 1.287e-06 at nodes 8.143e-07 | max|u| 9.9471e-01 | 1.6 s
+flow    q 11 n 13  p 8 t 1e-03 | leaves    484 | ρ off 1.176e-06 at nodes 7.384e-07 | max|u| 9.9471e-01 | 3.4 s
+many    q 11 n -   p 4 t 1e-03 | leaves   7239 | ρ off 3.150e-06 at nodes 2.267e-06 | max|u| 2.6459e+00 | 6.8 s
+many    q 11 n -   p 6 t 1e-03 | leaves   7239 | ρ off 3.207e-06 at nodes 2.211e-06 | max|u| 2.6457e+00 | 7.4 s
+many    q 11 n -   p 8 t 1e-03 | leaves   7239 | ρ off 3.029e-06 at nodes 2.253e-06 | max|u| 2.6457e+00 | 10.1 s
+many    q 11 n 13  p 4 t 1e-03 | leaves   8513 | ρ off 2.565e-06 at nodes 2.011e-06 | max|u| 2.6459e+00 | 5.6 s
+many    q 11 n 13  p 6 t 1e-03 | leaves   8513 | ρ off 2.632e-06 at nodes 2.354e-06 | max|u| 2.6457e+00 | 6.2 s
+many    q 11 n 13  p 8 t 1e-03 | leaves   8513 | ρ off 3.018e-06 at nodes 1.684e-06 | max|u| 2.6457e+00 | 8.5 s
+tables of order 12: 5.5 s
+multi   q 12 n -   p 4 t 1e-03 | leaves   1464 | ρ off 3.116e-06 at nodes 1.057e-06 | max|u| 9.9988e-01 | 4.6 s
+multi   q 12 n -   p 6 t 1e-03 | leaves   1464 | ρ off 3.167e-06 at nodes 1.130e-06 | max|u| 9.9988e-01 | 4.5 s
+multi   q 12 n -   p 8 t 1e-03 | leaves   1464 | ρ off 3.298e-06 at nodes 1.225e-06 | max|u| 9.9988e-01 | 6.8 s
+multi   q 12 n 14  p 4 t 1e-03 | leaves   1464 | ρ off 2.525e-06 at nodes 1.028e-06 | max|u| 9.9988e-01 | 3.4 s
+multi   q 12 n 14  p 6 t 1e-03 | leaves   1464 | ρ off 1.761e-06 at nodes 1.147e-06 | max|u| 9.9988e-01 | 3.4 s
+multi   q 12 n 14  p 8 t 1e-03 | leaves   1464 | ρ off 1.484e-06 at nodes 1.310e-06 | max|u| 9.9988e-01 | 5.7 s
+packet  q 12 n -   p 4 t 1e-03 | leaves    120 | ρ off 3.678e-06 at nodes 1.986e-06 | max|u| 8.4521e-01 | 2.3 s
+packet  q 12 n -   p 6 t 1e-03 | leaves    120 | ρ off 3.693e-06 at nodes 1.985e-06 | max|u| 8.4518e-01 | 2.4 s
+packet  q 12 n -   p 8 t 1e-03 | leaves    120 | ρ off 3.684e-06 at nodes 1.978e-06 | max|u| 8.4518e-01 | 3.8 s
+packet  q 12 n 14  p 4 t 1e-03 | leaves    120 | ρ off 1.396e-06 at nodes 8.345e-07 | max|u| 8.4521e-01 | 1.7 s
+packet  q 12 n 14  p 6 t 1e-03 | leaves    120 | ρ off 1.314e-06 at nodes 9.794e-07 | max|u| 8.4518e-01 | 1.7 s
+packet  q 12 n 14  p 8 t 1e-03 | leaves    120 | ρ off 1.350e-06 at nodes 1.101e-06 | max|u| 8.4518e-01 | 3.3 s
+off     q 12 n -   p 4 t 1e-03 | leaves    232 | ρ off 3.444e-06 at nodes 1.687e-06 | max|u| 9.9948e-01 | 2.4 s
+off     q 12 n -   p 6 t 1e-03 | leaves    232 | ρ off 3.445e-06 at nodes 1.718e-06 | max|u| 9.9948e-01 | 2.8 s
+off     q 12 n -   p 8 t 1e-03 | leaves    232 | ρ off 3.445e-06 at nodes 1.721e-06 | max|u| 9.9948e-01 | 4.4 s
+off     q 12 n 14  p 4 t 1e-03 | leaves    232 | ρ off 1.065e-06 at nodes 9.520e-07 | max|u| 9.9948e-01 | 1.9 s
+off     q 12 n 14  p 6 t 1e-03 | leaves    232 | ρ off 1.378e-06 at nodes 9.527e-07 | max|u| 9.9948e-01 | 2.1 s
+off     q 12 n 14  p 8 t 1e-03 | leaves    232 | ρ off 1.644e-06 at nodes 9.527e-07 | max|u| 9.9948e-01 | 3.7 s
+aniso   q 12 n -   p 4 t 1e-03 | leaves   1142 | ρ off 3.605e-06 at nodes 2.030e-06 | max|u| 9.9260e-01 | 3.5 s
+aniso   q 12 n -   p 6 t 1e-03 | leaves   1142 | ρ off 3.675e-06 at nodes 1.944e-06 | max|u| 9.9283e-01 | 4.0 s
+aniso   q 12 n -   p 8 t 1e-03 | leaves   1142 | ρ off 3.513e-06 at nodes 1.977e-06 | max|u| 9.9284e-01 | 6.1 s
+aniso   q 12 n 14  p 4 t 1e-03 | leaves   1142 | ρ off 1.855e-06 at nodes 1.388e-06 | max|u| 9.9260e-01 | 2.6 s
+aniso   q 12 n 14  p 6 t 1e-03 | leaves   1142 | ρ off 2.479e-06 at nodes 1.157e-06 | max|u| 9.9283e-01 | 2.9 s
+aniso   q 12 n 14  p 8 t 1e-03 | leaves   1142 | ρ off 1.605e-06 at nodes 1.160e-06 | max|u| 9.9284e-01 | 4.9 s
+flow    q 12 n -   p 4 t 1e-03 | leaves    267 | ρ off 3.553e-06 at nodes 2.284e-06 | max|u| 9.8510e-01 | 2.5 s
+flow    q 12 n -   p 6 t 1e-03 | leaves    267 | ρ off 3.584e-06 at nodes 2.298e-06 | max|u| 9.8510e-01 | 2.9 s
+flow    q 12 n -   p 8 t 1e-03 | leaves    267 | ρ off 3.561e-06 at nodes 2.295e-06 | max|u| 9.8510e-01 | 4.4 s
+flow    q 12 n 14  p 4 t 1e-03 | leaves    365 | ρ off 1.119e-06 at nodes 8.218e-07 | max|u| 9.8510e-01 | 1.9 s
+flow    q 12 n 14  p 6 t 1e-03 | leaves    365 | ρ off 1.107e-06 at nodes 6.014e-07 | max|u| 9.8510e-01 | 2.2 s
+flow    q 12 n 14  p 8 t 1e-03 | leaves    365 | ρ off 8.704e-07 at nodes 5.242e-07 | max|u| 9.8510e-01 | 4.0 s
+many    q 12 n -   p 4 t 1e-03 | leaves   5769 | ρ off 3.708e-06 at nodes 2.000e-06 | max|u| 2.6408e+00 | 8.9 s
+many    q 12 n -   p 6 t 1e-03 | leaves   5769 | ρ off 3.695e-06 at nodes 2.119e-06 | max|u| 2.6407e+00 | 9.7 s
+many    q 12 n -   p 8 t 1e-03 | leaves   5769 | ρ off 4.116e-06 at nodes 2.077e-06 | max|u| 2.6407e+00 | 12.0 s
+many    q 12 n 14  p 4 t 1e-03 | leaves   7687 | ρ off 2.155e-06 at nodes 1.493e-06 | max|u| 2.6408e+00 | 7.5 s
+many    q 12 n 14  p 6 t 1e-03 | leaves   7687 | ρ off 1.960e-06 at nodes 1.548e-06 | max|u| 2.6407e+00 | 8.2 s
+many    q 12 n 14  p 8 t 1e-03 | leaves   7687 | ρ off 2.175e-06 at nodes 1.615e-06 | max|u| 2.6407e+00 | 11.0 s
+
+# (q, p) => ρ(Float32, q, p), the largest over the problems, trees and bases, made nondecreasing in q and p
+(6, 4) => 2.34e-06,   # measured 2.34e-06
+(7, 4) => 2.34e-06,   # measured 2.08e-06
+(8, 4) => 3.02e-06,   # measured 3.02e-06
+(9, 4) => 3.02e-06,   # measured 2.58e-06
+(10, 4) => 3.09e-06,   # measured 3.09e-06
+(11, 4) => 4.52e-06,   # measured 4.52e-06
+(12, 4) => 4.52e-06,   # measured 3.71e-06
+(6, 6) => 2.34e-06,   # measured 1.3e-06
+(7, 6) => 2.34e-06,   # measured 2.03e-06
+(8, 6) => 3.02e-06,   # measured 2.33e-06
+(9, 6) => 3.02e-06,   # measured 2.33e-06
+(10, 6) => 3.09e-06,   # measured 3.09e-06
+(11, 6) => 4.59e-06,   # measured 4.59e-06
+(12, 6) => 4.59e-06,   # measured 3.69e-06
+(6, 8) => 2.34e-06,   # measured 2.17e-06
+(7, 8) => 2.34e-06,   # measured 1.98e-06
+(8, 8) => 3.02e-06,   # measured 2.45e-06
+(9, 8) => 3.02e-06,   # measured 2.14e-06
+(10, 8) => 3.1e-06,   # measured 3.1e-06
+(11, 8) => 4.59e-06,   # measured 4.5e-06
+(12, 8) => 4.59e-06,   # measured 4.12e-06

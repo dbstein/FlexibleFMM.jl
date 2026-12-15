@@ -461,7 +461,8 @@ What a tolerance cannot do:
 
 `plan_boxcode(kernel, f; bbox, tol, device, eltype)` (`src/volume/plan.jl`)
 chooses the order, the basis (tensor, or total degree `q + 1` to `q + 3`), `p` and
-the refinement tolerance for `Laplace3D` and `Stokeslet3D` with the cube method.
+the refinement tolerance for `Laplace3D` and `Stokeslet3D`, with the cube method or
+the black box ("The planner takes the black box", in "The black box in 3D" below).
 `BoxCode(kernel, f; …, plan=:estimate)` builds its choice, and
 `DeviceBoxCode(plan)` builds a device plan. It refines `f` at each order, predicts
 each tree's error off the nodes as `E/S ≈ κ·η + (far(p) + ρ)·max|u|/S`, and predicts
@@ -919,8 +920,73 @@ the host's 63, whose pieces stay in cache. The small up and down products run at
 ("paper": best 15.6 ms, median 33) while its stages, timed with a synchronize after
 each, add up to 8.7.
 
-Not done: the black box's parent pairs on its compressed bases, and a planner for the
-black box.
+**The planner takes the black box** (2026-12-14). `plan_boxcode(…; methods)` chooses
+among `:cube` and `:bb`: by default both when the wisdom has the black box's costs, else
+the cube. For the black box it chooses `p` and the translations' cutoff as well, and
+`BoxCode(plan)` builds it with that cutoff as its floor.
+- **Its error:** `E/S ≈ κ·η + (far_bb(p) + comp·c + ρ)·max|u|/S`. The interpolation's
+  `far_bb(p)` and the compression's `comp` (2.0 for Laplace, 1.5 for the Stokeslet, the
+  error per unit cutoff) were measured against the cube at `p = 14`, and ρ on the A6000
+  (`bench/volume/error_model/README.md`, "The black box"). The black box needs one to
+  two more `p` than the cube for the same far field. Its Float32 rounding does not grow
+  with `p` (2–7e-6 of `max|u|`), where the cube's Stokeslet's reaches 3.65e-5 at
+  `p = 8`.
+- **Its cutoff:** the compression takes a share θ of `tol`,
+  `c = θ·tol/(comp·max|u|/S)` (at most 1e-2), with θ = 0.1, 0.3 and 0.6 each a
+  candidate. A looser cutoff is cheaper: on the A6000 the translations at `p = 8` cost
+  ten times as much at the method's own cutoff as at 1e-3.
+- **Its cost:** `calibrate_boxcode(method=:bb)` measures the black box's stages per `p`
+  and cutoff (`p` 4 to 8 in Float32, cutoffs 1e-3 to 1e-6 and the method's own), and its
+  build, into the wisdom with the cube's. On a device the passes are fitted as a fixed
+  part, a part per translation and a part per leaf; on the host as the cube's stages.
+  Between measured cutoffs the planner interpolates in `log c`. On the A6000 in Float32
+  it took 13.5 minutes for Laplace and 37.5 for the Stokeslet. A cube recalibration
+  keeps the black box's entries.
+
+On the A6000 in Float32, with the cube's wisdom of 2026-12-10 and the black box's
+costs added (`bench/volume/bench.jl device=cuda precision=float32
+plan=estimate:cube,estimate:bb,estimate`, `estimate` choosing between them;
+`bench/method_comparison/logs/boxcode_plan_bb_a6000.log`): the
+plan (order, degree, `p`), an application's time and the error off the nodes in
+`tol·scale`:
+
+| problem | `tol` | the cube | the black box | both: the choice |
+|---|---|---|---|---|
+| paper | `1e-3` | 8, 10, 6: 0.4 ms, 0.27 | 8, 10, 6: 0.4 ms, 0.27 | the cube, 0.4 ms |
+| paper | `1e-4` | 9, 12, 6: 0.6 ms, 0.12 | 9, 12, 8: 0.6 ms, 0.12 | the cube, 0.6 ms |
+| two | `1e-3` | 7, 8, 4: 0.6 ms, 0.31 | 7, 8, 6: 0.7 ms, 0.38 | the cube, 0.6 ms |
+| two | `1e-4` | 8, 9, 6: 1.1 ms, 0.43 | 8, 9, 6: 1.3 ms, 0.25 | the cube, 1.1 ms |
+| two | `1e-5` | 10, 12, 8: 2.8 ms, 0.25 | 9, 11, 8: 2.9 ms, 0.19 | the black box, 2.9 ms |
+| many | `1e-3` | 6, 7, 4: 4.4 ms, 0.53 | 6, 7, 6: 4.7 ms, 0.59 | the black box, 4.7 ms |
+| many | `1e-4` | 7, 9, 6: 13.3 ms, 0.40 | 6, 7, 6: 11.7 ms, 0.58 | the black box, 11.7 ms |
+| many | `1e-5` | 9, 11, 6: 20.9 ms, 0.28 | 9, 11, 8: 22.5 ms, 0.61 | the cube, 21.7 ms |
+| flow | `1e-3` | 9, 11, 6: 4.1 ms, 0.48 | 7, 9, 6: 3.1 ms, 0.26 | the black box, 3.1 ms |
+| flow | `1e-4` | 9, 11, 6: 7.1 ms, 0.25 | 9, 11, 8: 6.5 ms, 0.57 | the black box, 6.6 ms |
+| flowmany | `1e-3` | 7, 9, 6: 68.4 ms, 0.51 | 6, 7, 6: 32.4 ms, 0.46 | the black box, 33.1 ms |
+| flowmany | `1e-4` | 8, 10, 6: 115 ms, 0.35 | 8, 10, 7: 91.6 ms, 0.36 | the black box, 94.0 ms |
+| flowmany | `1e-5` | refused: the floor is 2.9e-5 of `S` | 8, 10, 8: 566 ms, 0.28 | the black box, 564 ms |
+
+"paper" and "flow" at `1e-5` are refused by both (floors 1.1e-5 and 1.16e-5 of `S` for
+the black box, 1.21e-5 and 3.5e-5 for the cube). Every plan is within `tol`. With both
+methods the planner chose within 7% of the faster one ("many 1e-3": the black box at
+4.7 ms against the cube's 4.4). It took the black box in 8 of the 13 cases, where it
+pays most on the Stokeslet's flows: 1.3 and 2.1 times faster than the cube at `1e-3`,
+1.1 and 1.2 at `1e-4`, and "flowmany" at `1e-5`, which the cube refuses in Float32. The predicted time over the measured was
+0.81–1.09 for the black box's plans and 0.89–1.11 for the cube's.
+
+- **The refinement's rungs are shared by the methods:** of two within `10^(1/8)` the
+  tighter is kept. So with both methods the cube's best tree can be a rung tighter
+  than with the cube alone ("many 1e-5": 21.7 against 20.9 ms; "two 1e-4": the same
+  time).
+- **Planning both** took about 5% longer than the cube alone (95 against 89 s on
+  "flowmany 1e-4"). "flowmany 1e-5" took 312 s to plan, for 64,331 leaves and 99 M
+  values, most of it in refining `f` at the orders it examines.
+- **The build** is longer with the black box, whose translations are compressed by
+  SVDs: 32 against 14 s for "flow 1e-4" (the Stokeslet at `p = 8`) and 37 against 23
+  for "flowmany 1e-4". The planner weighs the build only with a finite `solves`.
+
+Not done: the black box's parent pairs on its compressed bases; the black box's wisdom
+on the host and in Float64 on a GPU, and on Metal.
 
 ## On a device
 

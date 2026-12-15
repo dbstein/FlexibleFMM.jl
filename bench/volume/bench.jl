@@ -32,14 +32,16 @@
 # plan= the box codes, a list of:
 #   rule               BoxCode's default (`plan = :rule`): the method and order of the tolerance (circles in 2D, cubes in 3D)
 #   estimate           `plan_boxcode` (3D, Laplace and the flow's Stokeslet): the box code predicted fastest within tol
-#                      off the nodes
+#                      off the nodes, among the methods of the wisdom (the cube's; the black box's too once measured:
+#                      calibrate=bb, or a wisdom file with them)
+#   estimate:cube      the planner's choice among the cube's box codes alone; estimate:bb among the black box's
 #   q:p[:n]            order q, the cube (square) method with p, the total degree n (the tensor basis without)
 #   bb[:p]             (3D) the black box on estimate's box code: its order, degree and tree, the black box at p
 #                      (default the planned cube's p + 1, which reaches the cube's error); `plan` is the planner's
 #                      time, for the cube (its plan is reused when estimate is in the list too)
 #   bb:q:p[:n]         order q, the black box at p, the total degree n, on the rule's tree
 # The black box in a box code compresses its translations no finer than 0.3·tol (docs/boxcode.md, "The black box in
-# 3D"); there is no planner for it.
+# 3D"); planned (estimate, estimate:bb), at the planner's cutoff (shown as `cut`).
 # solves=, basis=any|tensor|degree, aggressive=true, orders=6,8,10:12: the planner's keywords (solves also gives the
 # column (plan + build)/solves + run, the time per solve of `solves` solves with one box code).
 #
@@ -55,7 +57,8 @@
 # Wisdom: the planner costs with this session's wisdom of the device, threads, precision and BLAS, else the shipped
 # one of the device and precision (with a warning). wisdom=<path> imports a file of `export_boxcode_wisdom`;
 # calibrate=true measures this machine's first (`calibrate_boxcode`, 10 to 15 minutes) and writes it to wisdom=<path>
-# if given.
+# if given; calibrate=bb measures the black box's costs and adds them to the session's wisdom (imported from
+# wisdom=<path>, or calibrate=true,bb), for the kernels of calibrate_kernels=laplace,stokes (default laplace).
 #
 # Columns: the box code (order q, basis: n the total degree or - the tensor one, the method's p or, for circles, its
 # equivalent points, the refinement's tolerance), the tree's levels L, leaves, N (the unknowns: nodes × leaves × components), then
@@ -274,19 +277,19 @@ function run_case(pname, K, F, ::Val{D}, tol, spec, cfg, (lo, hi); warm=false) w
     quiet(g) = Logging.with_logger(g, Logging.NullLogger())     # a forced depth leaves boxes unresolved: shown below
     pl = nothing
     tp = 0.0
-    function plan()
+    function plan(methods=nothing)
         orders = warm ? [something(cfg.orders, [6])[1]] : cfg.orders
-        key = (pname, typeof(K), objectid(F), tol, lo, hi, warm)
+        key = (pname, typeof(K), objectid(F), tol, lo, hi, warm, methods)
         haskey(PLANS, key) && return PLANS[key]
         t = @elapsed p = plan_boxcode(K, F; bbox=box, tol=tol, device=cfg.to, eltype=cfg.T, solves=cfg.solves,
                                       basis=cfg.basis, aggressive=cfg.aggressive, orders=orders, min_level=lo,
-                                      max_level=hi, threaded=cfg.threaded)
+                                      max_level=hi, threaded=cfg.threaded, methods=methods)
         return PLANS[key] = (p, t)
     end
     bbs = split(spec, ":")
     if bbs[1] == "bb" && length(bbs) <= 2
         D == 3 || error("bb[:p] takes the planner's box code, in 3D; bb:q:p[:n] takes the rule's tree")
-        pc, tp = plan()
+        pc, tp = plan([:cube])
         p = length(bbs) == 2 ? parse(Int, bbs[2]) : pc.p + 1
         tb = @elapsed bc = quiet(() -> BoxCode(BlackBox(K; p=p), F; bbox=box, tol=tol, order=pc.order, degree=pc.degree,
                                               refine_tol=pc.refine_tol, min_level=pc.min_level, max_level=pc.max_level,
@@ -302,8 +305,8 @@ function run_case(pname, K, F, ::Val{D}, tol, spec, cfg, (lo, hi); warm=false) w
     elseif spec == "rule"
         tb = @elapsed bc = quiet(() -> BoxCode(K, F; bbox=box, tol=tol, min_level=lo, max_level=hi, threaded=cfg.threaded))
         rt = FlexibleFMM._refinement_slack(Val(D)) * tol
-    elseif spec == "estimate"
-        pl, tp = plan()
+    elseif bbs[1] == "estimate"
+        pl, tp = plan(length(bbs) == 1 ? nothing : [Symbol(bbs[2])])
         cfg.verbose && !warm && (show(stdout, MIME("text/plain"), pl); println())
         tb = @elapsed bc = BoxCode(pl)
         rt = pl.refine_tol
@@ -341,7 +344,8 @@ function run_case(pname, K, F, ::Val{D}, tol, spec, cfg, (lo, hi); warm=false) w
             FlexibleFMM.nlevels(bc.fmm.tree), length(bc.leaves), N, tp, tb, t1, t, N / t / 1e6)
     cfg.to === nothing && @printf(" %6.3f /core", N / t / 1e6 / cfg.cores)
     isempty(errs) || print(" |", errs, " tol·scale")
-    pl === nothing || @printf(" | pred run %8.4f off %5.2f%s", pl.predicted.time, pl.predicted.error / tol, pl.shipped ? " (shipped)" : "")
+    pl === nothing || @printf(" | pred run %8.4f off %5.2f%s%s", pl.predicted.time, pl.predicted.error / tol,
+                              pl.method === :bb ? @sprintf(" cut %.1e", pl.cut) : "", pl.shipped ? " (shipped)" : "")
     isfinite(cfg.solves) && @printf(" | per solve %8.4f", (tp + tb) / cfg.solves + t)
     bc.unresolved > 0 && print(" | unresolved")
     println()
@@ -395,16 +399,23 @@ println(config_line())
             "levels $(trees[1][1]) to $(trees[1][2])" * (ringmin && any(startswith("ring"), problems) ? " (the ring's from 4)" : ""),
         cfg.mintime, cfg.rounds, cfg.cores)
 wpath = get(args, "wisdom", "")
-if get(args, "calibrate", "false") == "true"
+cal = String.(split(get(args, "calibrate", "false"), ","))
+calk = [k == "stokes" ? Stokeslet3D() : Laplace3D() for k in split(get(args, "calibrate_kernels", "laplace"), ",")]
+if "true" in cal
     println("calibrating (calibrate_boxcode) …"); flush(stdout)
-    tc = @elapsed calibrate_boxcode(; device=to, eltype=T)
+    tc = @elapsed foreach(k -> calibrate_boxcode(; kernel=k, device=to, eltype=T), calk)
     @printf("calibrated in %.0f s\n", tc)
-    isempty(wpath) || (export_boxcode_wisdom(wpath); println("wisdom written to ", wpath))
 elseif !isempty(wpath)
     import_boxcode_wisdom(wpath)
     println("wisdom imported from ", wpath)
 end
-if "estimate" in specs && dim == 3
+if "bb" in cal
+    println("calibrating the black box (calibrate_boxcode(method=:bb)) …"); flush(stdout)
+    tc = @elapsed foreach(k -> calibrate_boxcode(; kernel=k, device=to, eltype=T, method=:bb), calk)
+    @printf("calibrated in %.0f s\n", tc)
+end
+("true" in cal || "bb" in cal) && !isempty(wpath) && (export_boxcode_wisdom(wpath); println("wisdom written to ", wpath))
+if any(startswith("estimate"), specs) && dim == 3
     key = FlexibleFMM._session_key(to, T)
     for K in unique(first(problem(p, Val(dim))) for p in problems)
         w = try

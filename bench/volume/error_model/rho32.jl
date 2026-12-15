@@ -7,9 +7,13 @@
 # 7.3e-15 and 3.4e-14). Trees of more than `max_leaves` leaves are left out.
 #
 # device=cuda (bench/cuda's environment), metal (bench/gpu's) or ka_cpu (KernelAbstractions' CPU backend).
+# kernel=laplace: Laplace's problems (each flow's Laplacian of ψ). method=bb: the black box (`BlackBox`) at each p in
+# both, its cutoff that of a box code of tolerance `btol` (0.3·btol, or its interpolation error's hundredth), the
+# reference the host's black box at the same p and cutoff (its operators are the device's, in Float64).
 #
-#     julia --project=bench/cuda -t auto bench/volume/error_model/rho32.jl [device=cuda] [orders=6:12] [ps=4,6,8]
-#           [tols=1e-3] [problems=multi,packet,off,aniso,flow,many] [max_leaves=20000] [log=path]
+#     julia --project=bench/cuda -t auto bench/volume/error_model/rho32.jl [device=cuda] [kernel=stokes|laplace]
+#           [method=cube|bb] [btol=1e-6] [orders=6:12] [ps=4,6,8] [tols=1e-3]
+#           [problems=multi,packet,off,aniso,flow,many] [max_leaves=20000] [log=path]
 include(joinpath(@__DIR__, "problems.jl"))
 using Printf
 const FM = FlexibleFMM
@@ -26,8 +30,13 @@ max_leaves = parse(Int, get(args, "max_leaves", "20000"))
 tols = parse.(Float64, split(get(args, "tols", "1e-3"), ","))
 problems = String.(split(get(args, "problems", "multi,packet,off,aniso,flow,many"), ","))
 logpath = get(args, "log", "")
-const K = Stokeslet3D()
-const C = 3
+const STOKES = get(args, "kernel", "stokes") == "stokes"
+const BB = get(args, "method", "cube") == "bb"
+btol = parse(Float64, get(args, "btol", "1e-6"))
+const K = STOKES ? Stokeslet3D() : Laplace3D()
+const C = STOKES ? 3 : 1
+density(name) = STOKES ? FLOWS[name] : ((x...) -> lap(FLOWS[name].m, SVector{3,Float64}(x)))
+method(p) = BB ? BlackBox(K; p=p) : CubeKernelIndependent{3}(K; p=p)
 io = isempty(logpath) ? stdout : open(logpath, "a")
 
 # BoxCode's tree and densities at refine_tol t, without its tables (`BoxCode(m, f; …)`)
@@ -50,20 +59,20 @@ function offnode(bc)
     ref = vcat(FM.leaf_tensor_nodes(Val(3), bc.order; nodes=:chebyshev), [SVector{3}(2 .* rand(rng, 3) .- 1) for _ in 1:8])
     return vec([FM.center(tree, l) + (FM.width(tree, tree.level[l]) / 2) * t for t in ref, l in bc.leaves])
 end
-nodemax(U) = (n = size(U, 1) ÷ 3; maximum(sqrt(U[k, j]^2 + U[n+k, j]^2 + U[2n+k, j]^2) for j in axes(U, 2) for k in 1:n))
+nodemax(U) = (n = size(U, 1) ÷ C; maximum(sqrt(sum(U[a*n+k, j]^2 for a in 0:C-1)) for j in axes(U, 2) for k in 1:n))
 
 worst = Dict{Tuple{Int,Int},Float64}()
 for q in orders
     tt = @elapsed nt = FM.near_tables(K, Val(3), q)
     @printf(io, "tables of order %d: %.1f s\n", q, tt)
     for pname in problems, t in tols, b in (nothing, q + 2)
-        F = FLOWS[pname]
+        F = density(pname)
         tree, dens, mass, unres = tree_density(F, q, b, t)
         (unres > 0 || size(dens, 2) > max_leaves) && continue
         Y = nothing
         for p in ps
             tm = @elapsed begin
-                bc = FM._boxcode(CubeKernelIndependent{3}(K; p=p), tree, q, dens, 1e-6, mass, 0; degree=b, tables=nt)
+                bc = FM._boxcode(method(p), tree, q, dens, btol, mass, 0; degree=b, tables=nt)
                 U = volume_potential(bc)
                 d = DeviceBoxCode(bc, to; eltype=Float32)
                 fv = to(Float32.(bc.density))

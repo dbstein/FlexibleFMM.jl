@@ -30,9 +30,10 @@ function _best_time(g, sync, mintime::Real)
     return t
 end
 
-# The stages of the host box code: the basis's (near, dens, values) and the whole application (all); with `passes`
-# the passes (up, down); with `per_leaf` (a tree whose leaves are all on its last level) the leaf steps per leaf
-function _host_stage_times(bc::BoxCode, mintime::Real; passes::Bool, per_leaf::Bool)
+# The stages of the host box code: the basis's (near, dens, values) and the whole application (all), unless `basis`
+# is false; with `passes` the passes (up, down); with `per_leaf` (a tree whose leaves are all on its last level) the
+# leaf steps per leaf
+function _host_stage_times(bc::BoxCode, mintime::Real; passes::Bool, per_leaf::Bool, basis::Bool=true)
     ws = BoxWorkspace(bc)
     f = bc.fmm
     fv = bc.density
@@ -41,10 +42,13 @@ function _host_stage_times(bc::BoxCode, mintime::Real; passes::Bool, per_leaf::B
     v = VolumeS2M(bc, ws)
     none() = nothing
     t = Dict{String,Float64}()
-    t["all"] = _best_time(() -> volume_potential!(u, bc, fv, ws), none, mintime)
-    t["near"] = _best_time(() -> _near!(U, bc, ws), none, mintime)
-    t["dens"] = _best_time(() -> _set_densities!(ws, bc, fv), none, mintime)
-    bc.degree === nothing || (t["values"] = _best_time(() -> _by_component!(u, bc.V, ws.U, bc.ncomp), none, mintime))
+    _set_densities!(ws, bc, fv)
+    if basis
+        t["all"] = _best_time(() -> volume_potential!(u, bc, fv, ws), none, mintime)
+        t["near"] = _best_time(() -> _near!(U, bc, ws), none, mintime)
+        t["dens"] = _best_time(() -> _set_densities!(ws, bc, fv), none, mintime)
+        bc.degree === nothing || (t["values"] = _best_time(() -> _by_component!(u, bc.V, ws.U, bc.ncomp), none, mintime))
+    end
     if passes
         t["up"] = _best_time(() -> upward_pass!(ws.state, f, v), none, mintime)
         t["down"] = _best_time(() -> downward_pass!(ws.state, f), none, mintime)
@@ -59,10 +63,10 @@ function _host_stage_times(bc::BoxCode, mintime::Real; passes::Bool, per_leaf::B
     return t
 end
 # The stages of the device box code: io (values in and out, densities, the far field's copy), near and the whole
-# application (all); with `passes` the passes. Each stage is run as an application is (`_run_application!`): on CUDA
-# a graph's replay, without the host's launches, which timed directly put the stages' sum 14 to 15% above the
-# application on trees of 10⁵ values (an RTX A6000; 0 to 4% as replays)
-function _device_stage_times(d::DeviceBoxCode, fv, mintime::Real; passes::Bool)
+# application (all), unless `basis` is false; with `passes` the passes. Each stage is run as an application is
+# (`_run_application!`): on CUDA a graph's replay, without the host's launches, which timed directly put the stages'
+# sum 14 to 15% above the application on trees of 10⁵ values (an RTX A6000; 0 to 4% as replays)
+function _device_stage_times(d::DeviceBoxCode, fv, mintime::Real; passes::Bool, basis::Bool=true)
     be = get_backend(d.F)
     sync() = synchronize(be)
     stage(f) = (runs = Dict{Any,Any}(); () -> _run_application!(f, be, runs, ()))
@@ -70,6 +74,11 @@ function _device_stage_times(d::DeviceBoxCode, fv, mintime::Real; passes::Bool)
     U = d.co ? d.C : u
     F = d.co ? d.C : fv
     t = Dict{String,Float64}()
+    if !basis
+        volume_potential!(u, d, fv)          # the passes' multipoles from these densities
+        passes && (t["passes"] = _best_time(stage(() -> _device_volume_passes!(d; sync=false)), sync, mintime))
+        return t
+    end
     t["all"] = _best_time(() -> volume_potential!(u, d, fv), sync, mintime)
     t["io"] = (d.co ? _best_time(stage(() -> _to_coefficients!(d.C, d, fv)), sync, mintime) : 0.0) +
               _best_time(stage(() -> _device_volume_densities!(d, F, be)), sync, mintime) +
@@ -97,14 +106,26 @@ Each stage is timed on unit trees of up to `budget` values (leaves × rows, at l
 least three runs and `mintime` seconds, and the best of `rounds` rounds (after the first in a random order; default
 2 on the host, 3 on a device, where long passes have been seen to run at two speeds for seconds at a time), then
 fitted (`plan.jl`). `verbose`: a line per case, and per basis the model's time over the measured application on its
-trees.
+trees. The black box's costs of the session's wisdom (below) are kept.
+
+`method=:bb` measures the black box (`BlackBox`, its translations compressed) instead and adds its costs to this
+session's wisdom of the kernel, backend, threads, element type and BLAS, which must exist (this call's `method=:cube`
+first, or `import_boxcode_wisdom`): its basis costs (the near field, the densities) are the cube's. Per p of `bbps`
+(default 4 to 8 in `Float32`, else to 12, for the Stokeslet to 10) and per cutoff of `cuts` above the method's own
+(default 1e-3 to 1e-6 in `Float32`, else 1e-3 to 1e-11 by two decades) and at its own (a hundredth of its
+interpolation error), the passes on the trees of the lowest tensor order of the wisdom and of the one nearest 10, and
+its operators' build.
 """
-function calibrate_boxcode(; kernel=Laplace3D(), device=nothing, eltype::Type=Float64,
+function calibrate_boxcode(; kernel=Laplace3D(), device=nothing, eltype::Type=Float64, method::Symbol=:cube,
                            orders=kernel isa Laplace3D ? (6:14..., 16) : (6:12...,),
                            degrees=filter(d -> d[1] <= maximum(orders), ((6, 7), (6, 8), (8, 10), (10, 12), (12, 14), (14, 16), (16, 18))),
                            ps=eltype == Float32 ? (4, 6, 8) : kernel isa Laplace3D ? (4, 6, 8, 10, 12, 14) : (4, 6, 8, 10, 12),
+                           bbps=eltype == Float32 ? (4:8...,) : kernel isa Laplace3D ? (4:12...,) : (4:10...,),
+                           cuts=eltype == Float32 ? (1e-3, 1e-4, 1e-5, 1e-6) : (1e-3, 1e-5, 1e-7, 1e-9, 1e-11),
                            rounds::Integer=device === nothing ? 2 : 3, mintime::Real=0.1, budget::Integer=1 << 22,
                            verbose::Bool=false)
+    method in (:cube, :bb) || throw(ArgumentError("method must be :cube or :bb"))
+    method === :bb && return _calibrate_bb(kernel, device, eltype, bbps, cuts, rounds, mintime, budget, verbose)
     host = device === nothing
     host && eltype != Float64 && throw(ArgumentError("the host box code is calibrated in Float64"))
     (isempty(orders) || isempty(ps) || rounds < 1) && throw(ArgumentError("expected an order, a p and a round"))
@@ -166,6 +187,8 @@ function calibrate_boxcode(; kernel=Laplace3D(), device=nothing, eltype::Type=Fl
         end
     end
     w = _fit_wisdom(K, host, cal, sets, bases, ps, pm, lo, hi, T, tables_time, build_time, device, eltype)
+    old = _wisdom(_wisdom_key(w))
+    old === nothing || (w = _with_bb(w, old.bbs, old.bbperp))
     if verbose
         for b in bases
             x = [(c = host ? _host_counts(trees[i], CubeKernelIndependent{3}(K; p=pm), C * _basis_rows(b...)) :
@@ -237,4 +260,111 @@ function _fit_wisdom(K, host, cal, sets, bases, ps, pm, lo, hi, T, tables_time, 
     meta = Dict("machine" => strip(Sys.cpu_info()[1].model), "julia" => string(VERSION),
                 "version" => string(pkgversion(@__MODULE__)), "date" => Libc.strftime("%Y-%m-%d", time()))
     return BoxWisdom(_session_key(device, eltype)..., meta, shared, bases, basis, collect(ps), perp, _kernel_name(K))
+end
+
+# The black box's costs (`calibrate_boxcode(method=:bb)`), added to the session's wisdom of the kernel: per p and
+# cutoff its passes (the device's in r × leaves as well, from two orders) and its operators' build, the method's own
+# cutoff an entry of its own at the cutoff it takes (`BBCompression`'s)
+function _calibrate_bb(K, device, eltype::Type, bbps, cuts, rounds::Integer, mintime::Real, budget::Integer, verbose::Bool)
+    host = device === nothing
+    host && eltype != Float64 && throw(ArgumentError("the host box code is calibrated in Float64"))
+    _plan_model(K)
+    key = _session_key(device, eltype)
+    w0 = _wisdom((_kernel_name(K), key...))
+    w0 === nothing && throw(ArgumentError("calibrate_boxcode(method=:bb): no $(_kernel_name(K)) wisdom of this session for " *
+                                          "$(key[1]) in $(key[3]): `calibrate_boxcode` (the cube's) or `import_boxcode_wisdom` first"))
+    (isempty(bbps) || isempty(cuts) || rounds < 1) && throw(ArgumentError("expected a p, a cutoff and a round"))
+    C = ncomp(K, Val(3))
+    tq = sort!([b[1] for b in w0.bases if b[2] === nothing])
+    isempty(tq) && throw(ArgumentError("the wisdom has no tensor basis"))
+    orders = unique([tq[1], tq[argmin(abs.(tq .- 10))]])
+    cal = _calibration_trees()
+    trees = cal.trees
+    sets = Dict(q => _calibration_set(trees, C * q^3, budget) for q in orders)
+    # the entries (p, floor): the cutoffs above the method's own, and its own (a floor below any: kept by `_boxcode`)
+    caches = Dict{Tuple{Int,Float64},Any}()
+    cut_of = Dict{Tuple{Int,Float64},Float64}()
+    build_time = Dict{Tuple{Int,Float64},Float64}()
+    function operators!(p, fl)
+        m = _bb_with_floor(BlackBox(K; p=p), fl)
+        c = OperatorCache(m)
+        fit_box!(c, zero(SVector{3,Float64}), ones(SVector{3,Float64}), (zero(SVector{3,Float64}), 1.0))
+        tb = @elapsed (ops = level_operators(m, c.W0))
+        c.ops[0] = ops
+        build_time[(p, fl)] = min(get(build_time, (p, fl), Inf), tb)
+        cut_of[(p, fl)] = ops.extra.comp.tol
+        caches[(p, fl)] = c
+        return c
+    end
+    entries = Tuple{Int,Float64}[]
+    for p in sort!(unique(Int.(collect(bbps))))
+        own = operators!(p, 1e-300)
+        for c in sort!(unique(Float64.(collect(cuts))); rev=true)
+            c > cut_of[(p, 1e-300)] && push!(entries, (p, c))
+        end
+        push!(entries, (p, 1e-300))
+    end
+    T = Dict{Tuple{Int,Float64,Int,Int},Dict{String,Float64}}()
+    for rd in 1:rounds
+        qs = rd > 1 ? orders[sortperm(rand(length(orders)))] : orders
+        for q in qs
+            GC.gc()
+            tables = near_tables(K, Val(3), q)
+            es = rd > 1 ? entries[sortperm(rand(length(entries)))] : entries
+            for (p, fl) in es
+                # a round's first build of an entry rebuilds its operators: their time is the best of the rounds
+                c = q == qs[1] && rd > 1 ? operators!(p, fl) : get(() -> operators!(p, fl), caches, (p, fl))
+                for i in sets[q]
+                    host || GC.gc()
+                    tree = trees[i]
+                    dens = rand(C * q^3, count(tree.leaf))
+                    bc = _boxcode(c.method, tree, q, dens, 1e-6, 1.0, 0; tables=tables, cache=c)
+                    pl = host && i == cal.uniform
+                    t = host ? _host_stage_times(bc, mintime; passes=true, per_leaf=pl, basis=false) :
+                        _device_stage_times(DeviceBoxCode(bc, device; eltype=eltype), device(eltype.(dens)), mintime;
+                                            passes=true, basis=false)
+                    k = (p, fl, q, i)
+                    T[k] = haskey(T, k) ? mergewith(min, T[k], t) : t
+                    verbose && @info "calibrate_boxcode(method=:bb): round $rd, order $q, p $p, cutoff " *
+                                     "$(round(cut_of[(p, fl)]; sigdigits=3)), tree $i ($(count(tree.leaf)) leaves): " *
+                                     join(["$s $(round(v; sigdigits=3))" for (s, v) in sort!(collect(t))], ", ")
+                end
+            end
+            tables = nothing
+        end
+    end
+    # the fits, per entry
+    bbs = Tuple{Int,Float64}[]
+    bbperp = Dict{String,Vector{Float64}}[]
+    mat(xs) = permutedims(reduce(hcat, xs))
+    lo = orders[1]
+    for (p, fl) in entries
+        m = caches[(p, fl)].method
+        counts(q, i) = host ? _host_counts(trees[i], m, C * q^3) : _device_counts(trees[i], m, C * q^3, device)
+        e = Dict{String,Vector{Float64}}("build" => [build_time[(p, fl)]])
+        if host
+            for s in ("s2m", "l2t")
+                pts = [(Float64(C * q^3), T[(p, fl, q, cal.uniform)][s]) for q in orders]
+                e[s] = length(pts) == 1 ? [pts[1][2], 0.0] : _fit([1 pts[1][1]; 1 pts[2][1]], [pts[1][2], pts[2][2]])
+            end
+            s0 = e["s2m"][1] + e["s2m"][2] * C * lo^3
+            ns = [counts(lo, i) for i in sets[lo]]
+            ts = [T[(p, fl, lo, i)] for i in sets[lo]]
+            e["m2m"] = _nnls(mat([[1.0, n.nonleaf] for n in ns]), [t["up"] - s0 * n.leaves for (n, t) in zip(ns, ts)])
+            e["down"] = _fit(mat([[1, n.boxes3, n.m2l] for n in ns]), [t["down"] for t in ts])
+        else
+            xs = Vector{Float64}[]
+            y = Float64[]
+            for q in orders, i in sets[q]
+                n = counts(q, i)
+                push!(xs, [1.0, n.m2l, C * q^3 * n.leaves])
+                push!(y, T[(p, fl, q, i)]["passes"])
+            end
+            e["pass"] = _fit(mat(xs), y)
+        end
+        push!(bbs, (p, cut_of[(p, fl)]))
+        push!(bbperp, e)
+    end
+    w = _with_bb(w0, bbs, bbperp)
+    return _register_wisdom!(w)
 end

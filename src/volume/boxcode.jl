@@ -644,7 +644,7 @@ end
 # `tables`, the near kernel's `near_tables` of order q on these nodes, are shared by the box codes of one order
 function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf}, tol::Float64, mass::Real,
                   unresolved::Int; degree::Union{Nothing,Int}=nothing, nodes::Symbol=:legendre,
-                  tables::Union{Nothing,NearTables{Float64}}=nothing) where {D,T,Tf}
+                  tables::Union{Nothing,NearTables{Float64}}=nothing, cache::Union{Nothing,OperatorCache}=nothing) where {D,T,Tf}
     D == dimension(m) || throw(ArgumentError("a $(D)-dimensional tree with a $(dimension(m))-dimensional method"))
     (all(tree.has_source) && !any(tree.ghost)) ||
         throw(ArgumentError("the tree of a box code is built by `Tree(refine, origin, W0; ghosts=false)`"))
@@ -652,13 +652,15 @@ function _boxcode(m::AbstractMethod, tree::Tree{D,T}, q::Int, density::Matrix{Tf
     # seven planned cases (Laplace and the Stokeslet, 1e-3 to 1e-5), every error at the fastest p within tol stayed
     # below 0.83·tol·scale and the applications took 0.88 to 0.97 of their time at the method's own cutoff, where
     # 1·tol went over (to 1.47·tol·scale); errors held so on a Blackwell (Float32) and an H100 (Float64, to 1e-9)
-    # (`docs/boxcode.md`, "The black box in 3D")
-    m isa BlackBox && isnan(m.tol) && (m = _bb_with_floor(m, _BB_CUT * tol))
+    # (`docs/boxcode.md`, "The black box in 3D"); a floor already set (the planner's: `_plan_method`) is kept
+    m isa BlackBox && isnan(m.tol) && m.floor == 0 && (m = _bb_with_floor(m, _BB_CUT * tol))
     K = near_kernel(m)
     L = nlevels(tree)
     nc = 1 << D
     ncol = 3^D
-    cache = OperatorCache(m)
+    # a cache given (the calibration's, its operators shared by the box codes of one method) is of this method
+    cache === nothing ? (cache = OperatorCache(m)) : cache.method == m ||
+        throw(ArgumentError("the operator cache is of another method"))
     _, _, e0 = fit_box!(cache, tree.origin, tree.origin .+ tree.W0, (tree.origin, tree.W0))
     ops = [get_operators!(cache, e0 + 1 - l) for l in 1:L]
     s2m_nodes = [[i for i in tree.level_range[l] if !has_children(tree, i)] for l in 1:L]

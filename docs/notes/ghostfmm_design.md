@@ -200,7 +200,8 @@ The device then runs real GEMMs only.
 FlexibleFMM's box code runs the cube method in 3D on devices, with parent-pair
 translations and a planner. Its black box box code runs in 2D and 3D, on the host and
 on devices (`DeviceBoxCode` with the particle FMM's compressed black box translations
-and tensor passes); there is no planner for it.
+and tensor passes), and the planner chooses between it and the cube (its `p` and
+cutoff too; calibrated on the A6000 in Float32 only).
 
 **On a device the black box ties the cube** (`docs/boxcode.md`, "The black box in 3D").
 A box code now compresses the black box's translations no finer than 0.3·`tol` (the
@@ -232,9 +233,12 @@ is within reach of the host on a CPU for large problems. For GhostFMM:
   down to about 1e-6, two to about 1e-8, and stall below. On a GPU an FFT prototype tied
   the compressed translations, its products bound by L1 at 5–7 TFLOP/s on an A6000
   (`docs/boxcode.md`, "FFT translations on a device");
-- a planner for the black box box code: with the floor its error saturates near
-  0.3·`tol·scale` from the `p` that reaches the tolerance, and a higher `p` costs
-  little (on the A6000, "many 1e-5" at `p = 9` takes 1.06 times `p = 7`).
+- the planner's black box (done in FlexibleFMM, 2026-12-14): its error as the
+  interpolation's at `p` plus the compression's (about 2 times the cutoff), the
+  cutoff a share of `tol`, its costs per `p` and cutoff. On the A6000 in Float32 it
+  chose the black box in 8 of 13 bench cases, 1.1–2.1 times faster than the cube on
+  the Stokes flows, and within 7% of the faster method throughout
+  (`docs/boxcode.md`, "The black box in 3D").
 
 **Where the time goes.** On the A6000, in Float32, on the planned bench cases:
 - the near field takes 55–62% of an application;
@@ -250,8 +254,10 @@ translates.
 - **The tables and quadrature carry over.** For a user kernel without a scaling law
   the near tables are needed per level, which is new.
 - **The planner** (`plan_boxcode`: an error model, measured machine costs, wisdom
-  files) has to be redone for the black box: its error tables and a calibration per
-  backend.
+  files) takes the black box in FlexibleFMM: its error tables
+  (`bench/volume/error_model`) and its calibration (`calibrate_boxcode(method=:bb)`)
+  carry over. A user kernel would need its far field and compression measured, or a
+  rule from the black box's own error estimate.
 - **Parent-pair translations against compressed ones:** in FlexibleFMM's box code the
   parent pairs were 0.72–1.08 times as fast as the compressed translations at
   `p = 4`–`8` (`docs/boxcode.md`). The black box's ranks fall further below its
