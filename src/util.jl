@@ -28,7 +28,8 @@ threading functions up by name at every call of `BLAS.get_num_threads` and `set_
 a call on an M3 Max with OpenBLAS and 131 µs with Accelerate forwarded (about 7 µs a hold and
 release on Linux), and a hold in every loop made the host box code there 1.1 to 5.3 times slower
 under Accelerate (`paper` at tol 1e-3: 4.6 → 24 ms), most of it in the near field's per-piece
-gathers and adds (two loops a class and piece), which call no BLAS.
+gathers and adds (two loops a class and piece), which call no BLAS. On one Julia thread no loop
+holds (`_blas_hold`).
 """
 macro _threads(args...)
     (length(args) == 1 || (length(args) == 2 && args[1] === :blas)) || error("usage: @_threads [blas] for … end")
@@ -59,8 +60,11 @@ macro _threads(args...)
         end
     end)
 end
-# BLAS on one thread for a threaded loop: the count it had, restored by `_blas_release`
-_blas_hold() = (n = _blas_threads(); n > 1 && _blas_set!(1); n)
+# BLAS on one thread for a threaded loop: the count it had, restored by `_blas_release`. On one Julia thread none:
+# nothing shares BLAS's threads there, and the holds a pass makes unconditionally (the black box's and the harmonic
+# methods' M2L) kept their products on one: a particle FMM's application at -t 1 under OpenBLAS took 1.3 to 3.5
+# times as long on an M3 Max (the black box uncompressed, 50 000 points: 1.33 s against 0.38), under Accelerate the same
+_blas_hold() = Threads.nthreads() == 1 ? 1 : (n = _blas_threads(); n > 1 && _blas_set!(1); n)
 _blas_release(n::Int) = (n > 1 && _blas_set!(n); nothing)
 
 # BLAS's count of threads, asked once an operation: `@_blas_scope ex` runs `ex` with a cell for the count,

@@ -82,21 +82,29 @@ end
                 @test _blas_threads() == nb
                 BLAS.set_num_threads(nb)
             end
-            n = _blas_hold()
-            @test n == nb && BLAS.get_num_threads() == 1 && _blas_threads() == 1
-            @test _blas_hold() == 1                             # a hold inside a hold changes nothing
-            seen = zeros(Int, 4 * Threads.nthreads())           # the loop's tasks and a scope inside share the count
-            Threads.@threads for i in eachindex(seen)
-                seen[i] = _blas_threads()
+            seen = zeros(Int, 4 * Threads.nthreads())
+            if Threads.nthreads() == 1                          # one Julia thread: no hold, BLAS keeps its threads
+                @test _blas_hold() == 1 && BLAS.get_num_threads() == nb
+                @_threads blas for i in eachindex(seen)
+                    seen[i] = BLAS.get_num_threads()
+                end
+                @test all(==(nb), seen)
+            else
+                n = _blas_hold()
+                @test n == nb && BLAS.get_num_threads() == 1 && _blas_threads() == 1
+                @test _blas_hold() == 1                         # a hold inside a hold changes nothing
+                Threads.@threads for i in eachindex(seen)       # the loop's tasks and a scope inside share the count
+                    seen[i] = _blas_threads()
+                end
+                @test all(==(1), seen)
+                @_blas_scope @test _blas_cell() === c && _blas_threads() == 1
+                _blas_release(n)
+                @test BLAS.get_num_threads() == nb && _blas_threads() == nb
+                @_threads blas for i in eachindex(seen)
+                    seen[i] = _blas_threads()
+                end
+                @test all(==(1), seen) && BLAS.get_num_threads() == nb && _blas_threads() == nb
             end
-            @test all(==(1), seen)
-            @_blas_scope @test _blas_cell() === c && _blas_threads() == 1
-            _blas_release(n)
-            @test BLAS.get_num_threads() == nb && _blas_threads() == nb
-            @_threads blas for i in eachindex(seen)
-                seen[i] = _blas_threads()
-            end
-            @test all(==(1), seen) && BLAS.get_num_threads() == nb && _blas_threads() == nb
             @_threads for i in eachindex(seen)                  # no hold without `blas`
                 seen[i] = BLAS.get_num_threads()
             end
