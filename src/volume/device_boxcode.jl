@@ -36,9 +36,12 @@
 # 2.5e-5 of the potential against the host's 1.3e-6). A batch keeps each sum to q^D
 # and adds the 3^D partial products in the scatter. `_batched_mul!` is a loop of
 # GEMMs; a backend with a batched GEMM supplies its own (Metal: the package
-# extension). A backend whose GEMM sums its inner dimension in blocks, as BLAS does on
-# the CPU, takes one GEMM over the stacked slots instead (`_near_concatenated`), which
-# writes and reads a column's products once rather than once per slot.
+# extension). In Float64, where the longer sum's rounding is far below any tolerance,
+# the CPU and CUDA take one GEMM over the stacked slots instead (`_near_concatenated`),
+# which writes and reads a column's products once rather than once per slot. In
+# Float32 the slots stay on every backend: cuBLAS's GEMM over the stack rounded the
+# near field at 1.0e-5 of max|u| at order 8 in the tensor basis (6.3e-6 at 10), and
+# at 7e-7 to 1e-6 per slot (an RTX A6000, 2026-12-14).
 #
 # A kernel of C components (the Stokeslet): the columns hold C·q^D values, component
 # major, the stacks end in one row of ω per component, and the permutations of the
@@ -221,7 +224,7 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     for ch in chunks, k in eachindex(ch)
         push!(lens, (nc, _fine_len(pair_chunk, ch, k)))
     end
-    cat = _near_concatenated(get_backend(plan.multipoles))      # the products of one slice (`_near_products!`)
+    cat = _near_concatenated(get_backend(plan.multipoles), TO)  # the products of one slice (`_near_products!`)
     for (ns, len) in lens
         get!(() -> mk3(nq + nk, len, cat ? 1 : ns), Y, (ns, len))
         get!(() -> mk3(nq, len, ns), X, (ns, len))
@@ -415,10 +418,11 @@ end
 # write them once per slot, and the scatter reads them so: on the CPU the colleagues' stack (gather, products and
 # scatter) took 1.1 to 1.4 times less (16 cores of a Cascade Lake workstation, Float64, 512 leaves a chunk: "many"
 # 371 → 267 ms, "flow" 196 → 175), and 1.5 to 1.8 with the CPU's longer chunks (`_near_values`: 239 and 111); CUDA
-# takes it too (its extension). Metal's GEMM sums its inner dimension a term at a time, 3^D·nq terms in a row at one
-# product, so there the slots stay (`_batched_mul!`).
-_near_concatenated(backend) = false
-_near_concatenated(::CPU) = true
+# takes it too (its extension). In Float64 only: in Float32 a GEMM's sum over the stack, 3^D·nq terms, rounds at up to
+# 15 times a slot's (cuBLAS, above), and Metal's GEMM sums its inner dimension a term at a time, so the slots stay
+# there in any precision (`_batched_mul!`).
+_near_concatenated(backend, ::Type) = false
+_near_concatenated(::CPU, ::Type{Float64}) = true
 # the products of a chunk of the near field: per slot (Y of the slots' size), or of the slots concatenated (Y of one)
 function _near_products!(Y, A, X, cat::Bool)
     cat || return _batched_mul!(Y, A, X)
@@ -684,7 +688,7 @@ function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
     gv = min(nq, 256)                            # the work-items of a workgroup: along a column of X
     gu = min(Int(nn), 256)                       # along a component's rows of u
     nrb = _split_rows(backend) ? cld(Int(nn), gu) : 1     # workgroups along them (`_split_rows`)
-    cat = _near_concatenated(backend)
+    cat = _near_concatenated(backend, eltype(dbc.F))
     for a in 1:ch:dbc.nleaves
         n = min(ch, dbc.nleaves - a + 1)
         len = _near_len(ch, dbc.nleaves - a + 1)

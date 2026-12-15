@@ -78,7 +78,7 @@ for (name, tol, bc) in stage_cases(names)
     t["far"] = best(() -> (_device_volume_far!(U, dbc, be); synchronize(be)))
     t["near"] = best(() -> (_device_volume_near!(U, dbc, be); synchronize(be)))
     t["values"] = dbc.co ? best(() -> _to_values!(u, dbc, U)) : 0.0
-    cat = _near_concatenated(be)
+    cat = _near_concatenated(be, eltype(dbc.F))
     np3 = (Y, A, X) -> _near_products!(Y, A, X, cat)
     f = near_products!(dbc, np3, _gemm!)
     t["prod"] = best(() -> near_products!(dbc, np3, _gemm!))

@@ -38,7 +38,7 @@ function near_parts!(u, dbc, be)
     gv = min(nq, 256)
     gu = min(Int(nn), 256)
     nrb = _split_rows(be) ? cld(Int(nn), gu) : 1
-    cat = _near_concatenated(be)
+    cat = _near_concatenated(be, eltype(dbc.F))
     for a in 1:ch:dbc.nleaves
         n = min(ch, dbc.nleaves - a + 1)
         len = _near_len(ch, dbc.nleaves - a + 1)

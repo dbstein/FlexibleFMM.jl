@@ -59,11 +59,12 @@ FlexibleFMM._gemm_reads_output(::CuArray) = false
 FlexibleFMM._near_values(::Type{<:CuArray}) = 1 << 24
 
 # The near field's slots in one GEMM (`_near_concatenated`), not a strided-batched one with the scatter summing the
-# slots: cuBLAS sums the inner dimension in blocks, so the longer sum keeps Float32's error (it was the same or
-# smaller against the host's Float64). On an RTX A6000, the planned cases' applications: "paper 1e-3" 0.410 → 0.348
-# ms, "two 1e-5" 2.12 → 1.95, "many 1e-5" 22.1 → 21.8, "flow 1e-5" 19.1 both
-# (`bench/method_comparison/cuda_near_cat.jl`, `logs/cuda_near_cat_a6000.log`).
-FlexibleFMM._near_concatenated(::CUDABackend) = true
+# slots, in Float64. On an RTX A6000 in Float32, the planned cases' applications: "paper 1e-3" 0.410 → 0.348 ms, "two
+# 1e-5" 2.12 → 1.95, "many 1e-5" 22.1 → 21.8, "flow 1e-5" 19.1 both (`bench/method_comparison/cuda_near_cat.jl`,
+# `logs/cuda_near_cat_a6000.log`), but the near field's rounding 10 to 15 times larger on the planner's problems in
+# the tensor basis (1.0e-5 of max|u| at order 8, against 7e-7 per slot: the stack's sum is 27 times longer); that
+# check had taken random densities, whose potentials cancel little. So Float32 keeps the slots.
+FlexibleFMM._near_concatenated(::CUDABackend, ::Type{Float64}) = true
 
 # The particle plans' translations in GEMMs of up to 16384 pairs, four times the default: at 4096 a GEMM of the cube
 # method at p = 8 (296 × 296 by 296 × 4096) is about one tile per SM of an RTX PRO 6000 Blackwell (188 SMs) and runs
