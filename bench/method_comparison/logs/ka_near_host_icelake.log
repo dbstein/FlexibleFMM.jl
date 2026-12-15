@@ -1,0 +1,16 @@
+# ka_near_host.jl on worker6012 (Icelake, 64 cores), three runs: the first with the host's near field put in by a method override (the same computation), the second flow and two again, the third with host_near=true
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 32 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | leaves    120 nq  256 | host     6.11 | KA    42.51 (near   14.00) | KA + host near     9.39 (near    1.04) ms | KA/host 6.96 → 1.54 | diff 9.1e-16, vs host 1.5e-15
+two    tol 1e-05 | leaves   1016 nq  425 | host    25.00 | KA    57.62 (near   24.35) | KA + host near    37.53 (near    7.70) ms | KA/host 2.31 → 1.50 | diff 1.2e-15, vs host 1.9e-15
+many   tol 1e-05 | leaves  15800 nq  334 | host   214.01 | KA   293.88 (near  151.02) | KA + host near   214.08 (near   83.49) ms | KA/host 1.37 → 1.00 | diff 9.5e-16, vs host 1.6e-15
+flow   tol 1e-05 | leaves    890 nq 1275 | host   180.82 | KA   246.90 (near   89.89) | KA + host near   263.93 (near   69.64) ms | KA/host 1.37 → 1.46 | diff 1.2e-15, vs host 6.9e-14
+# run 2
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 32 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THRE
+two    tol 1e-05 | leaves   1016 nq  425 | host    24.76 | KA    71.36 (near   23.40) | KA + host near    36.07 (near    7.71) ms | KA/host 2.88 → 1.46 | diff 1.1e-15, vs host 1.6e-15
+flow   tol 1e-05 | leaves    890 nq 1275 | host   181.99 | KA   243.34 (near   94.06) | KA + host near   197.32 (near   63.26) ms | KA/host 1.34 → 1.08 | diff 1.6e-15, vs host 8.1e-14
+# run 3
+CPU icelake-server (64 hardware threads, code for native), Julia threads 64, GC threads 64, BLAS threads 32 (OpenBLAS core SkylakeX), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | leaves    120 nq  256 | host     6.06 | KA    49.70 (near   16.90) | KA + host near    12.85 (near    1.01) ms | KA/host 8.21 → 2.12 | diff 1.3e-15, vs host 9.3e-16
+two    tol 1e-05 | leaves   1016 nq  425 | host    26.41 | KA    55.52 (near   23.27) | KA + host near    39.79 (near    7.54) ms | KA/host 2.10 → 1.51 | diff 1.3e-15, vs host 1.5e-15
+many   tol 1e-05 | leaves  15800 nq  334 | host   210.39 | KA   277.11 (near  179.56) | KA + host near   214.31 (near   71.92) ms | KA/host 1.32 → 1.02 | diff 1.1e-15, vs host 1.9e-15
+flow   tol 1e-05 | leaves    890 nq 1275 | host   178.42 | KA   219.04 (near  101.24) | KA + host near   190.84 (near   67.04) ms | KA/host 1.23 → 1.07 | diff 9.7e-16, vs host 6.1e-14

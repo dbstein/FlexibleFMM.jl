@@ -751,3 +751,19 @@ the host to 1e-12.
   synchronized runs). Metal's batched GEMM is the open question: if it is slow at
   these shapes (`8ru × 8rv` by `8rv × lb`, 26 in a batch, `lb` up to 128 or a multiple
   of it), set `pairs=false` as Metal's default.
+
+## 17. The host's near field in the device box code on the CPU backend (`ka-cpu-perf`)
+
+`DeviceBoxCode(bc; host_near=true)` runs the host box code's near field (`_near!`) on
+the device box code's densities in place of the device's, on the CPU backend in
+Float64 only (`docs/boxcode.md`, "On the CPU backend"). It's off by default: it's the
+measurement for GhostFMM's question of what a CPU method of the near field gains,
+and most of the device box code's tests run on the CPU backend, where they test the
+device's near field. On 96 Genoa cores and 64 Icelake cores the near field took 1.3 to
+17 times less than the device's through POCL, and an application 0.9–2.1 times the
+host box code's time (1.2–8 with the device's).
+
+**What to check on the Mac:** `bench/method_comparison/ka_near_host.jl` on the Mac's
+CPU backend (POCL under KernelAbstractions 0.10, with Metal.jl 1.12.1 or later), with
+OpenBLAS and with Accelerate, where the host's near field takes its per-piece path
+(BLAS's threads on the matrix units) instead of its threads.

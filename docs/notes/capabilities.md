@@ -96,6 +96,9 @@ The package has two solvers on one tree and one set of translation passes:
 - **On a device:** Float32, Float64, complex and dual densities; Metal in Float32.
   Translations by parent pairs; `DeviceBoxCode(…; compress=true)` takes the particle
   FMM's compressed ones instead, 0.72–1.08 times as fast on CUDA (`docs/boxcode.md`).
+  On the CPU backend, `host_near=true` takes the host's near field in place of the
+  device's (Float64; 1.3–17 times faster there, the application 0.9–2.1 times the
+  host box code's).
 
 | method | host | GPU |
 |---|---|---|

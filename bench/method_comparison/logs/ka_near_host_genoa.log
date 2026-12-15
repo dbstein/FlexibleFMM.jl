@@ -1,0 +1,12 @@
+# ka_near_host.jl on worker7217 (Genoa, 96 cores), two runs: the first with the host's near field put in by a method override (the same computation), the second with host_near=true
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | leaves    120 nq  256 | host     4.48 | KA    19.66 (near    4.22) | KA + host near     4.11 (near    0.77) ms | KA/host 4.39 → 0.92 | diff 7.8e-16, vs host 1.2e-15
+two    tol 1e-05 | leaves   1016 nq  425 | host    26.29 | KA    38.11 (near   18.06) | KA + host near    24.11 (near    8.27) ms | KA/host 1.45 → 0.92 | diff 9.7e-16, vs host 1.7e-15
+many   tol 1e-05 | leaves  15800 nq  334 | host   141.73 | KA   260.84 (near  102.78) | KA + host near   175.67 (near   56.25) ms | KA/host 1.84 → 1.24 | diff 1.5e-15, vs host 1.6e-15
+flow   tol 1e-05 | leaves    890 nq 1275 | host   145.82 | KA   222.10 (near   98.52) | KA + host near   185.03 (near   70.53) ms | KA/host 1.52 → 1.27 | diff 1.1e-15, vs host 8.3e-14
+# run 2
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | leaves    120 nq  256 | host     4.38 | KA    16.51 (near    7.79) | KA + host near     4.01 (near    0.79) ms | KA/host 3.77 → 0.92 | diff 1.0e-15, vs host 1.7e-15
+two    tol 1e-05 | leaves   1016 nq  425 | host    26.28 | KA    41.29 (near   19.20) | KA + host near    24.72 (near    7.50) ms | KA/host 1.57 → 0.94 | diff 1.1e-15, vs host 2.0e-15
+many   tol 1e-05 | leaves  15800 nq  334 | host   133.92 | KA   217.69 (near  101.86) | KA + host near   155.54 (near   48.47) ms | KA/host 1.63 → 1.16 | diff 9.7e-16, vs host 1.5e-15
+flow   tol 1e-05 | leaves    890 nq 1275 | host   130.93 | KA   214.85 (near   95.91) | KA + host near   215.45 (near   70.45) ms | KA/host 1.64 → 1.65 | diff 1.5e-15, vs host 6.4e-14

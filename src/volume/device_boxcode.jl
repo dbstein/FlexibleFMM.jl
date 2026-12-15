@@ -61,7 +61,7 @@
 
 """
     DeviceBoxCode(bc::BoxCode, to=identity; eltype, chunk=32768, merge_levels=true, near_chunk, compress=false, cut=0,
-                  pairs=true)
+                  pairs=true, host_near=false)
 
 The data of `bc` on a device (`to` moves arrays: `MtlArray`, `CuArray`; `identity`
 runs on KernelAbstractions' CPU backend): a `DevicePlan` of its tree and method (a
@@ -82,15 +82,20 @@ pairs, and `cut` their relative cutoff (0: the method's default, far below a box
 code's tolerance; the black box's is its own `tol`). `pairs`: the compressed translations (the black box's, or the
 cube's with `compress`) by pairs of parents, each pair of colleagues translating all their children at once, where
 their slots have 16 pairs each on average (`_BB_PAIR_MIN`) and their operators fit; else, and with `pairs=false`,
-by sibling groups and lists. `DeviceBoxCode(plan)` builds the box code of a `plan_boxcode` for a device, on its
-device and in its element type.
+by sibling groups and lists. `host_near`: on KernelAbstractions' CPU backend, the host box code's near field
+(`_near!`: each Julia thread its own target leaves, in blocks of 32 to 256 columns that stay in cache, the symmetry
+classes' tables, BLAS on one thread) in place of the device's, on the same densities; for an element type of the
+host's tables only (`Float64`), and without building the device's near tables and buffers. On 96 cores of a Genoa
+node and 64 of an Icelake one it took an application from 1.2–8 times the host box code's time to 0.9–2.1
+(`docs/boxcode.md`, "On the CPU backend"). `DeviceBoxCode(plan)` builds the box code of a `plan_boxcode` for a
+device, on its device and in its element type.
 
     volume_potential!(u, dbc, fv)
 
 `u` and `fv` are device matrices of `eltype`, `order^D × nleaves`, as on the host
 (with a degree too: values at the nodes in and out).
 """
-struct DeviceBoxCode{PL,M,B,VI,MI,V,BL}
+struct DeviceBoxCode{PL,M,B,VI,MI,V,BL,H}
     plan::PL
     nq::Int                               # rows per leaf: its nodes (with a degree its coefficients), for each component
     ncomp::Int
@@ -130,11 +135,13 @@ struct DeviceBoxCode{PL,M,B,VI,MI,V,BL}
     C::M                                  # with a degree: the leaves' coefficients, of the densities, then of the potentials
     blocks::BL                            # the translations by parent pairs (`BlockM2L`), or nothing: the plan's own
     runs::Dict{Any,Any}                   # the backend's replays of applications (`_run_application!`)
+    host::H                               # `host_near`: (the host box code, a workspace on `F`), or nothing
 end
 
 function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_eltype(bc.fmm.method), chunk::Integer=32768,
                        merge_levels::Bool=true, near_chunk::Integer=_near_chunk(Val(D), _leaf_rows(bc), to),
-                       block_m2l::Bool=true, compress::Bool=false, cut::Real=0, pairs::Bool=true) where {D,T}
+                       block_m2l::Bool=true, compress::Bool=false, cut::Real=0, pairs::Bool=true,
+                       host_near::Bool=false) where {D,T}
     near_chunk >= 1 || throw(ArgumentError("near_chunk must be positive"))
     cut >= 0 || throw(ArgumentError("cut must be nonnegative"))
     f = bc.fmm
@@ -183,12 +190,17 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         return A
     end
     nt = bc.tables
+    if host_near
+        get_backend(plan.multipoles) isa CPU && TO === Base.eltype(first(nt.reps)) ||
+            throw(ArgumentError("host_near: on the CPU backend in the element type of the host's tables only"))
+    end
     sc = _slot_classes(near_kernel(f.method), Val(D))
     ncl = length(sc.rep)
-    (; same_src, ft, ff, fs, fp, cr) = _device_near_lists(tree, bc.leaves, sc)
+    # with the host's near field, none of the device's: its lists empty, its tables and buffers unbuilt
+    (; same_src, ft, ff, fs, fp, cr) = _device_near_lists(tree, host_near ? bc.leaves[1:0] : bc.leaves, sc)
     ωr = kron(Matrix{T}(I, nk, nk), reshape(bc.ω, 1, :))        # a row of ω per component
     table!(S, t, ω) = (S[1:nq, :] .= expand_table(nt, t); S[nq+1:end, :] .= ω; S)     # [T̂ₜ; ω]
-    same = up3((S, k) -> table!(S, k, ωr), nq + nk, nq, ncol)
+    same = host_near ? mk3(nq + nk, nq, 0) : up3((S, k) -> table!(S, k, ωr), nq + nk, nq, ncol)
     used = [cl for cl in 1:ncl if !isempty(ft[cl])]
     ωf = ωr ./ nc
     fine = [up3((S, j) -> table!(S, ncol + (j - 1) * ncol + sc.rep[cl], ωf), nq + nk, nq, nc) for cl in used]
@@ -224,7 +236,7 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     B = typeof(mk3(1, 1, 1))
     X = Dict{Tuple{Int,Int},B}()
     Y = Dict{Tuple{Int,Int},B}()
-    lens = [(ncol, _near_len(near_chunk, nleaves - a + 1)) for a in 1:near_chunk:nleaves]
+    lens = host_near ? Tuple{Int,Int}[] : [(ncol, _near_len(near_chunk, nleaves - a + 1)) for a in 1:near_chunk:nleaves]
     for ch in chunks, k in eachindex(ch)
         push!(lens, (nc, _fine_len(pair_chunk, ch, k)))
     end
@@ -240,8 +252,10 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         get!(() -> mk(nc * (nq + nk), len), Yc, len)
     end
     idx(v) = to(Int32.(v))
-    return DeviceBoxCode{typeof(plan),M,B,typeof(idx(Int[])),typeof(to(same_src)),typeof(to(R[])),typeof(bm)}(
-        plan, nq, nk, nleaves, bc.level_columns, mk(nq, nnodes(tree)), idx(bc.leaves),
+    Fn = mk(nq, nnodes(tree))
+    host = host_near ? (bc, _host_near_workspace(bc, Fn)) : nothing
+    return DeviceBoxCode{typeof(plan),M,B,typeof(idx(Int[])),typeof(to(same_src)),typeof(to(R[])),typeof(bm),typeof(host)}(
+        plan, nq, nk, nleaves, bc.level_columns, Fn, idx(bc.leaves),
         [l >= 3 ? up(bc.S2M[l]) : mk(1, 1) for l in 1:L],   # the pseudo-inverse folded in (`_fold_s2m`)
         [l >= 3 ? up(plan.pinv ? _fold_l2t(f.ops[l].extra, bc.L2T[l]) : bc.L2T[l]) : mk(1, 1) for l in 1:L],
         [mk(nq, size(plan.pM[l], 2)) for l in 1:L], [mk(nq, size(plan.pLq[l], 2)) for l in 1:L],
@@ -253,7 +267,20 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         to(R.(w .^ bc.wpow)), to(R.(bc.clog .* log.(w))), Int(near_chunk), X, Y, Xc, Yc,
         nk * length(bc.xhat), co, co ? up(_component_block(bc.A, nk)) : mk(0, 0), co ? up(_component_block(bc.V, nk)) : mk(0, 0),
         co ? mk(nq, nleaves) : mk(0, 0),
-        bm, Dict{Any,Any}())
+        bm, Dict{Any,Any}(), host)
+end
+# The host's near field on the device box code's densities by node `F` (the CPU backend's arrays are the host's): a
+# `BoxWorkspace` of the near field's buffers alone, the host's for its threads (`_near_threads!`) and for its pieces
+# (one thread, or Accelerate), sharing `F`
+function _host_near_workspace(bc::BoxCode, F::Matrix{S}) where {S}
+    nq = size(F, 1)
+    longest = maximum(nl -> length(nl.tgt), bc.near; init=1)
+    ncols = _box_chunk(nq, nq, longest)
+    nth = Threads.nthreads()
+    tcols = nth > 1 ? _near_thread_columns(bc, nth) : [1, length(bc.leaves) + 1]
+    nbt = _near_thread_chunk(nq)
+    return BoxWorkspace{S,Nothing}(nothing, F, Matrix{S}(undef, nq, ncols), Matrix{S}(undef, nq, ncols), Matrix{S}(undef, 0, 0),
+                                   Matrix{S}(undef, nq, nth > 1 ? 2nbt * nth : 0), nbt, tcols)
 end
 # the rows of a leaf in every stage: its values, or with a degree its coefficients (the host's `BoxWorkspace`)
 _leaf_rows(bc::BoxCode) = bc.degree === nothing ? bc.ncomp * length(bc.xhat) : size(bc.A, 1)
@@ -685,6 +712,7 @@ function _device_volume_far!(u, dbc::DeviceBoxCode, backend)
     return u
 end
 function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
+    dbc.host === nothing || return _near!(u, dbc.host...)
     nq = dbc.nq
     nn = Int32(nq ÷ dbc.ncomp)
     ch = dbc.near_chunk

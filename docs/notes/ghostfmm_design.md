@@ -418,6 +418,19 @@ From FlexibleFMM's measurements, in rough order of importance:
      the rest it needs fewer launches (stages fused across classes and levels), a way
      to keep a product's operands in cache across the gather, product and scatter, and
      translations whose cost on a CPU competes with FFTs.
+   - **A CPU method for the near field closes most of it** (2026-12-15;
+     `DeviceBoxCode(…; host_near=true)`, `docs/boxcode.md`, "On the CPU backend"). The
+     host box code's near field, run on the device box code's densities, takes 1.3 to
+     17 times less than the device's through POCL: each Julia thread owns its target
+     leaves and goes class by class with the symmetry classes' tables, in blocks of 32
+     to 256 columns that stay in cache, BLAS on one thread. With it and the rest through
+     KernelAbstractions an application took 0.92–1.24 times the host's on the Genoa node
+     and 1.0–1.5 on the Icelake node, but for the smallest case on the Icelake node
+     (1.5–2.1, its launches) and the Stokeslet at `p = 8` (up to 1.65, its translations).
+     So GhostFMM's box code wants a CPU method of its near field: the host's arrangement
+     on the same tables, plain Julia threads and BLAS, about 200 lines, with the
+     symmetry classes' tables in place of a table per slot and child (22 tables against
+     75 in 3D). The rest can stay KernelAbstractions.
 
    The Mac, OpenBLAS on both paths (the box code on Accelerate, as bench/volume runs
    it), with KernelAbstractions 0.9's CPU backend (no local-memory tiles) for comparison:
@@ -550,7 +563,9 @@ From FlexibleFMM's measurements, in rough order of importance:
    particle FMM: POCL costs 0.7–1.4 times the host's time on 64 and 96 cores after fixes
    to both paths (1.1–1.9 on 16 cores before them) and 0.9–1.3 times on the Mac in 3D,
    so no host path. The box code through KernelAbstractions costs 1.0–2.3 times the
-   host's on Linux (1.5–5 before its CPU changes); what is left is in open problem 1.
+   host's on Linux (1.5–5 before its CPU changes), 0.9–1.7 with a CPU method for its
+   near field but for the smallest case on the Icelake node; what is left is in open
+   problem 1.
 2. **The particle FMM core** on KernelAbstractions:
    - the ghost-cell tree, the black box operators and their compression, the passes
      with their transposed mode, the near field;

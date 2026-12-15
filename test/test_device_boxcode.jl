@@ -39,6 +39,11 @@ box_poly(x, y) = 1 + x * y - 0.5 * y            # resolved by any tree of order 
     dpl = DeviceBoxCode(bc; merge_levels=false)
     @test !dpl.plan.merged
     @test mrd(volume_potential!(u, dpl, g), v0) < 1e-13
+    # the host's near field on the device's densities (`host_near`): none of the device's near tables or lists
+    dhn = DeviceBoxCode(bc; host_near=true)
+    @test dhn.host !== nothing && dbc.host === nothing
+    @test size(dhn.same, 3) == 0 && isempty(dhn.fine) && isempty(dhn.coarse) && isempty(dhn.X)
+    @test mrd(volume_potential!(u, dhn, g), v0) < 1e-13
 end
 
 @testset "device box code: a tolerance in, that accuracy out" begin
@@ -110,6 +115,8 @@ end
     @test_throws ArgumentError DeviceBoxCode(sh)
     @test_throws ArgumentError DeviceBoxCode(bc; near_chunk=0)
     @test_throws ArgumentError DeviceBoxCode(bc; cut=-1)
+    # the host's near field in the element type of its tables only
+    @test_throws ArgumentError DeviceBoxCode(bc; eltype=Float32, host_near=true)
 end
 
 @testset "the classes of the colleague slots, D = $D" for D in (2, 3)
@@ -216,6 +223,7 @@ end
     dch = DeviceBoxCode(bc; chunk=64, near_chunk=16)
     @test all(length(c) > 1 for c in dch.fine_chunks) && all(length(c) > 1 for c in dch.coarse_chunks)
     @test mrd(volume_potential!(u, dch, g), v0) < 1e-13
+    @test mrd(volume_potential!(u, DeviceBoxCode(bc; host_near=true), g), v0) < 1e-13
     volume_potential!(u, dbc, bc.density)
     @test maximum(abs, u - nodal(uex, box_nodes(bc))) < bc.tol * bc.scale
 end
@@ -237,6 +245,8 @@ end
     @test mrd(volume_potential!(u, dbc, g), v0) < 1e-12
     dch = DeviceBoxCode(bc; chunk=64, near_chunk=16)
     @test mrd(volume_potential!(u, dch, g), v0) < 1e-12
+    # the host's near field (with a degree, on the coefficients)
+    @test mrd(volume_potential!(u, DeviceBoxCode(bc; host_near=true), g), v0) < 1e-12
     # a Float64 plan in single precision on the device
     d32 = DeviceBoxCode(bc; eltype=Float32)
     u32 = volume_potential!(Matrix{Float32}(undef, size(u0)), d32, Float32.(bc.density))

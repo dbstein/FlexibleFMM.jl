@@ -1471,6 +1471,34 @@ Tried and left: the compressed translations (`compress=true`), whose passes took
 1.2 to 2.7 times as long here; translation chunks of 4 and 16 times the pairs (the
 same or slower on both nodes); near chunks twice as long (above).
 
+**The host's near field in the device box code** (`DeviceBoxCode(…; host_near=true)`,
+2026-12-15). On the CPU backend the device's near field takes 1.3 to 17 times the
+host's on the same densities: its chunks gather blocks far larger than the caches, its
+products run on BLAS's threads or split per product, and each chunk costs launches.
+With `host_near` the host's runs in its place, on the device box code's densities by
+node: each Julia thread its own target leaves, class by class with the symmetry
+classes' tables, in blocks of 32 to 256 columns that stay in cache, BLAS on one thread
+(`_near_threads!`). The device's near tables and buffers are then not built. In
+Float64 only, the host tables' type; in the tests the potentials agree with the host's
+to 1e-13.
+The application's time over the host box code's, over two or three runs, and the near
+field alone, device's / host's (`bench/method_comparison/ka_near_host.jl`,
+`logs/ka_near_host_genoa.log`, `logs/ka_near_host_icelake.log`; `OPENBLAS_THREAD_TIMEOUT=4`):
+
+| case | Genoa, 96 cores: KA | KA + host near | near, ms | Icelake, 64 cores: KA | KA + host near | near, ms |
+|---|---|---|---|---|---|---|
+| paper 1e-3 | 3.8–4.4 | 0.92 | 4.2–7.8 / 0.8 | 7.0–8.2 | 1.5–2.1 | 14–17 / 1.0 |
+| two 1e-5 | 1.45–1.57 | 0.92–0.94 | 18–19 / 7.5–8.3 | 2.1–2.9 | 1.46–1.51 | 23–24 / 7.5–7.7 |
+| many 1e-5 | 1.63–1.84 | 1.16–1.24 | 102 / 48–56 | 1.32–1.37 | 1.00–1.02 | 151–180 / 72–83 |
+| flow 1e-5 | 1.52–1.64 | 1.27–1.65 | 96–99 / 70 | 1.23–1.37 | 1.07–1.46 | 89–101 / 63–70 |
+
+So with the near field done the host's way, the rest through KernelAbstractions comes
+within 0.92–1.24 of the host on the Genoa node and 1.0–1.5 on the Icelake node, but for
+"paper" on the Icelake node, where its launches cost most, and "flow" (the Stokeslet at
+`p = 8`), whose translations by dense parent pairs take about twice the host's
+downward pass by FFTs. These nodes vary from run to run: "flow" on the Genoa node took
+185 and 215 ms with the same near field.
+
 ### FFT translations on a device (a prototype)
 
 The host's cube translates by FFTs on its surface lattice (`spectral_m2l.jl`); a
