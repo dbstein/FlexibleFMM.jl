@@ -2,7 +2,8 @@
 
 As of 2026-12-15 (`ka-cpu-perf`: the KernelAbstractions CPU path, the host's threaded
 loops, the host box code's products on Julia threads and the device box code's on the
-CPU backend, on top of `boxcode-cuda`).
+CPU backend, BLAS held through the device box code's application there, on top of
+`boxcode-cuda`).
 Kept up to date as capabilities change.
 Where no test covered a combination, it was run once on an RTX A6000 on 2026-12-11
 and is marked "checked".
@@ -98,7 +99,8 @@ The package has two solvers on one tree and one set of translation passes:
   FMM's compressed ones instead, 0.72–1.08 times as fast on CUDA (`docs/boxcode.md`).
   On the CPU backend, `host_near=true` takes the host's near field in place of the
   device's (Float64; 1.3–17 times faster there, the application 0.9–2.1 times the
-  host box code's).
+  host box code's; on the Genoa node 0.86–1.26 since the application holds BLAS at
+  one thread, the Icelake node not rerun).
 
 | method | host | GPU |
 |---|---|---|
@@ -167,7 +169,8 @@ The package has two solvers on one tree and one set of translation passes:
   black box particle FMM at 0.63–0.95 times the host's time, its self evaluation on
   Julia threads with the host's loops (`_evaluate_leaves_threads!`, the default there,
   also on KernelAbstractions 0.9; 0.7–1.4 times through POCL's kernel before it),
-  and the box code at 1.0–2.3 times (`docs/boxcode.md`, "On the CPU backend";
+  and the box code at 1.0–2.3 times (1.2–1.7 on the Genoa node with BLAS held through
+  its application and the scatters split by rows; `docs/boxcode.md`, "On the CPU backend";
   `docs/notes/ghostfmm_design.md`, open problem 1). `OPENBLAS_THREAD_TIMEOUT=4` helps
   both there. The host box code runs its products as single-threaded GEMMs on Julia
   threads under OpenBLAS (not under Accelerate; `FLEXIBLEFMM_PRODUCTS=blas` turns it
@@ -194,4 +197,6 @@ The package has two solvers on one tree and one set of translation passes:
   Stokes planner): `docs/notes/boxcode_cuda_to_metal.md` lists what to check.
 - **Failing tests:** Yukawa 2D on the device (compile); two "POCLBackend" naming
   checks in `test_plan.jl`; `test_fmm_laplace.jl:154`, a tolerance on the locals
-  too tight for OpenBLAS (the potentials agree to 1e-16).
+  too tight for OpenBLAS (the potentials agree to 1e-16); `test_boxcode.jl:882` on
+  96 threads of the Genoa node, the host application's allocations from level 3 to 4
+  3.1–3.6 times against a bound of 3 (its threaded loops' tasks).

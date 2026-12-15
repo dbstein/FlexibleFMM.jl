@@ -763,8 +763,19 @@ function volume_potential!(u::AbstractMatrix, dbc::DeviceBoxCode, fv::AbstractMa
     eltype(u) == eltype(dbc.F) == eltype(fv) ||
         throw(ArgumentError("the densities and potentials of this DeviceBoxCode are $(eltype(dbc.F))"))
     backend = get_backend(dbc.F)
-    @_blas_scope _run_application!(() -> _volume_stages!(u, dbc, fv, backend), backend, dbc.runs, (u, fv))
-    synchronize(backend)
+    # On the CPU backend BLAS on one thread for the whole application, as the host box code's (`_threads_ok`): the
+    # large products go over Julia threads (`_split_gemm!`), the small ones on the calling thread, and BLAS's own
+    # threads never wake to compete with the Julia and POCL threads (Genoa, 96 cores: "two" at tol 1e-5 31.7 → 23.4
+    # ms, the median of 21 applications, "many" 180 → 154)
+    @_blas_scope begin
+        nblas = backend isa CPU && Threads.nthreads() > 1 && _host_by_threads(:auto) ? _blas_hold() : 1
+        try
+            _run_application!(() -> _volume_stages!(u, dbc, fv, backend), backend, dbc.runs, (u, fv))
+            synchronize(backend)
+        finally
+            _blas_release(nblas)
+        end
+    end
     return u
 end
 # the launches of one application, without waiting for the device

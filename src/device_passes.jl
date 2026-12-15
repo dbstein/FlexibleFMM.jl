@@ -656,8 +656,13 @@ end
 # small launches of the column moves 2-3 times slower, and a workgroup per column left
 # most of the device idle when a chunk has few columns (the parent pairs' scatter 4 times
 # slower on a tree of 876 leaves), the sums of every entry in the same order either way.
+# The CPU backend takes the split too: the parent pairs' scatter of the Stokeslet at p = 8
+# ("flow", 126 target parents, rows of 7112 entries) ran a workgroup per parent on 96
+# threads of a Genoa node in 0.5 to 8.5 ms after the GEMM before it, which leaves its
+# output in 96 cores' caches, and split in 0.55 to 0.6.
 _tile_per(backend) = 8
 _split_rows(backend) = false
+_split_rows(::CPU) = true
 # a work-item's first column and its first row
 @inline function _tile_start(G, l, tl::ColumnTiles)
     l0 = l % Int32 - Int32(1)
@@ -832,10 +837,17 @@ function _zero!(A::Array{T}) where {T}
     end
     return A
 end
+# With BLAS held at one thread (the device box code's application on the CPU backend, as the host box code's), a
+# product of `_SPLIT_HELD` flops or more splits, and one thread takes the rest: at the box code's shapes on 96
+# threads of a Genoa node a product of 6 to 24 MFlop took 0.08 to 0.4 ms on one thread, 0.35 split (a threaded loop
+# there costs 0.3 ms however few its tasks, waking the threads), 0.12 to 0.38 on 48 of BLAS's threads, which in an
+# application stalled at times for 2 to 29 ms (a thread of theirs descheduled among the Julia and POCL threads).
+const _SPLIT_HELD = Ref(1 << 24)
 function _split_gemm_ok(C, A)
     nt = Threads.nthreads()
-    return nt > 1 && 2.0 * size(C, 1) * size(A, 2) * size(C, 2) >= nt * _SPLIT_FLOPS[] &&
-           ccall(:jl_in_threaded_region, Cint, ()) == 0 && _host_by_threads(:auto)
+    nt > 1 && ccall(:jl_in_threaded_region, Cint, ()) == 0 && _host_by_threads(:auto) || return false
+    f = 2.0 * size(C, 1) * size(A, 2) * size(C, 2)
+    return f >= (_blas_threads() == 1 ? _SPLIT_HELD[] : nt * _SPLIT_FLOPS[])
 end
 # The blocks: rb row blocks × cb column blocks, at most a task a thread. By columns, at least 8 a task; by rows too
 # where A exceeds 64 MB (about √threads blocks of at least 256 rows: its blocks then fit the caches better: flow's

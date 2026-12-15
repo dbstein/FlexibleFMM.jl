@@ -10,3 +10,9 @@ paper  tol 1e-03 | leaves    120 nq  256 | host     4.38 | KA    16.51 (near    
 two    tol 1e-05 | leaves   1016 nq  425 | host    26.28 | KA    41.29 (near   19.20) | KA + host near    24.72 (near    7.50) ms | KA/host 1.57 → 0.94 | diff 1.1e-15, vs host 2.0e-15
 many   tol 1e-05 | leaves  15800 nq  334 | host   133.92 | KA   217.69 (near  101.86) | KA + host near   155.54 (near   48.47) ms | KA/host 1.63 → 1.16 | diff 9.7e-16, vs host 1.5e-15
 flow   tol 1e-05 | leaves    890 nq 1275 | host   130.93 | KA   214.85 (near   95.91) | KA + host near   215.45 (near   70.45) ms | KA/host 1.64 → 1.65 | diff 1.5e-15, vs host 6.4e-14
+# run 3 (2026-12-15), after the application held BLAS at one thread on the CPU backend, the products split from 2^24 flops under that hold, and the CPU backend's scatters split by rows (_split_rows); a fresh process, numactl --interleave=all
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | leaves    120 nq  256 | host     4.81 | KA     7.94 (near   10.73) | KA + host near     4.31 (near    0.77) ms | KA/host 1.65 → 0.89 | diff 1.2e-15, vs host 1.9e-15
+two    tol 1e-05 | leaves   1016 nq  425 | host    26.83 | KA    33.48 (near   18.70) | KA + host near    24.40 (near    8.01) ms | KA/host 1.25 → 0.91 | diff 7.1e-16, vs host 1.4e-15
+many   tol 1e-05 | leaves  15800 nq  334 | host   145.19 | KA   206.79 (near  102.32) | KA + host near   165.19 (near   64.51) ms | KA/host 1.42 → 1.14 | diff 9.1e-16, vs host 1.3e-15
+flow   tol 1e-05 | leaves    890 nq 1275 | host   135.23 | KA   198.47 (near   89.15) | KA + host near   155.59 (near   60.96) ms | KA/host 1.47 → 1.15 | diff 1.2e-15, vs host 8.4e-14

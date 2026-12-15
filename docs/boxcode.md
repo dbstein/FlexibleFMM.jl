@@ -1499,6 +1499,44 @@ within 0.92–1.24 of the host on the Genoa node and 1.0–1.5 on the Icelake no
 downward pass by FFTs. These nodes vary from run to run: "flow" on the Genoa node took
 185 and 215 ms with the same near field.
 
+**BLAS held through the application, and the scatters split by rows** (2026-12-15).
+Each launch timed inside the passes (`ka_boxcode_parts.jl`'s pieces, every launch
+kept) showed that the slow pieces on the Genoa node were stalls, not rates: an L2L
+product of 0.3 GFlop took 0.3 to 1.6 ms in most applications and 7 to 29 ms in some,
+on 48 of BLAS's threads among the Julia and POCL threads (a descheduled BLAS thread
+holds up the call); and the parent pairs' scatter of "flow" (126 target parents, rows
+of 7112 entries, a workgroup per parent) took 0.5 ms alone and 8.4 ms after the GEMM
+before it, which leaves its output in the caches of 96 cores. A threaded loop costs
+0.3 ms there however few its tasks (waking the threads, about 3 μs each; free tasks
+20 ms). Three changes:
+
+- **BLAS on one thread for the whole application** on the CPU backend, as the host box
+  code's (`volume_potential!` of a `DeviceBoxCode`): BLAS's threads never wake.
+- **Under that hold, products of 2^24 flops or more split over Julia threads**
+  (`_split_gemm_ok`, `_SPLIT_HELD`), the rest on the calling thread: at the box code's
+  shapes 6 to 24 MFlop took 0.08 to 0.4 ms on one thread against 0.35 split and 0.12
+  to 0.38 on BLAS's threads. With BLAS's own threads (the particle FMM) the threshold is
+  unchanged.
+- **The CPU backend splits the scatters' rows** (`_split_rows`), as CUDA: "flow"'s
+  scatter 0.55 to 0.6 ms after its GEMM, the same sums in the same order.
+
+The application's time, before → after, the median of 30 applications in blocks of 15
+on one session (`jlrepl`, the same plans), and its ratio to the host's; and one fresh
+process of `ka_near_host.jl` (best of ≥ 3, `logs/ka_near_host_genoa.log`, run 3):
+
+| case | KA, ms | ratio | fresh | KA + host near, ms | ratio | fresh |
+|---|---|---|---|---|---|---|
+| paper 1e-3 | 51 → 8.8 | 10 → 1.7 | 1.65 | 4.3 → 4.5 | 0.85 → 0.90 | 0.89 |
+| two 1e-5 | 51 → 35 | 1.8 → 1.2 | 1.25 | 38 → 24 | 1.37 → 0.86 | 0.91 |
+| many 1e-5 | 238 → 195 | 1.7 → 1.4 | 1.42 | 198 → 149 | 1.41 → 1.06 | 1.14 |
+| flow 1e-5 | 233 → 216 | 1.7 → 1.6 | 1.47 | 181 → 172 | 1.32 → 1.26 | 1.15 |
+
+The potentials are unchanged (the device box code's tests; to 1e-15 of the host's, 1e-13
+for "flow"). What is left in "flow": the translations' products, 175 GFlop of dense
+parent pairs at 2.9 TFlop/s (60 ms); POCL's first launch after a product, 2.2 ms
+where it reads the product's output (the scatter) or writes over what the product read
+(the next gather); and the near field (61 ms, the host's 70).
+
 ### FFT translations on a device (a prototype)
 
 The host's cube translates by FFTs on its surface lattice (`spectral_m2l.jl`); a
