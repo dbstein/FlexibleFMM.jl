@@ -133,6 +133,34 @@ density, or several densities at once are all extra columns through the same GEM
 Several right-hand sides a plan should be a first-class operation. It is also how
 dual numbers should reach the device (below).
 
+### BLAS's thread count passed down, not looked up
+
+On the CPU the passes ask BLAS's thread count in two places. A product splits over Julia
+threads only when BLAS has one thread. A threaded loop whose body calls BLAS holds BLAS
+at one thread for the loop. libblastrampoline looks the libraries' threading functions up
+by name at every `BLAS.get_num_threads` and `set_num_threads`: 32 µs a call on an M3 Max
+with OpenBLAS, 131 µs with Accelerate, about 7 µs a hold and release on Linux. FlexibleFMM
+asked at every product and held BLAS around every loop. An application of its host box
+code then made 48 to 84 gets and 84 to 144 sets, and ran 1.1 to 5.3 times slower under
+Accelerate. Its fix holds only in loops marked `@_threads blas` and asks once an
+operation. The count lives in a scoped value, `@_blas_scope` in `src/util.jl`, because
+the places that read it sit under interfaces already fixed (`apply!`, `m2m_apply!`,
+`column_blocks`). A scoped value is state the signatures do not show. A lookup costs
+about 30 ns. Each operation allocates a scope. Julia 1.10 has none, and there every call
+asks.
+
+GhostFMM should pass the count down from the start:
+- **One context argument.** The execute calls take a CPU context: BLAS's thread count,
+  asked once by the entry point or given by the caller. Every pass, product helper and
+  threaded loop that decides by the count takes the context as an argument. Device
+  backends carry no count: Metal and CUDA never ask.
+- **A hold makes a new context.** BLAS is set to one thread and restored in one place,
+  and the context passed below says 1, so a hold nested inside it costs nothing.
+- **Hold at the coarsest valid scope.** Each hold still costs two calls. Hold once an
+  application where the products run on Julia threads, not once a loop.
+- **Two operations at once still race.** Operations on different tasks share BLAS's
+  global count, and the context does not change that.
+
 ## Differentiation
 
 ### Reverse mode
