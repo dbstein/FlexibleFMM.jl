@@ -767,3 +767,27 @@ host box code's time (1.2–8 with the device's).
 CPU backend (POCL under KernelAbstractions 0.10, with Metal.jl 1.12.1 or later), with
 OpenBLAS and with Accelerate, where the host's near field takes its per-piece path
 (BLAS's threads on the matrix units) instead of its threads.
+
+## 18. The particle FMM's self evaluation on Julia threads on the CPU backend (`ka-cpu-perf`)
+
+On the CPU backend the device particle FMM's self evaluation (near field and far field
+at the sources) no longer goes through the kernel by tiles: `_evaluate_leaves!` runs the
+same work items (`_eval_items`: a leaf's targets 128 at a time, costliest first) on Julia
+threads, each thread taking one item at a time from a shared counter and running the
+host's loops (`_evaluate_leaves_threads!`, `src/device.jl`; four targets at a time by
+`_direct_range4`, the far field by `_leaf_far`, the cube's large surface as a near
+field). `FlexibleFMM._CPU_LEAVES[] = false` restores the kernel. On 96 Genoa cores and 64
+Icelake cores the whole matvec took 0.69–0.93 of its time through POCL, and the black
+box through KernelAbstractions 0.63–0.95 of the host black box's
+(`docs/notes/ghostfmm_design.md`, open problem 1). GPUs are unchanged.
+
+**What reaches the Mac:** on KernelAbstractions 0.9 the CPU backend took the evaluation
+by targets (`evaluate_at_sources!`, no local memory there); it now takes the threaded
+items too, under both 0.9 and 0.10.
+
+**What to check on the Mac:** the CPU backend's device tests (`test_device_passes.jl`,
+`test_device_harmonics.jl`, `test_stokes.jl`; they compare the device with the host to
+1e-12 and so cover the new path), and `bench/method_comparison/ka_cpu_leaves_ab.jl`
+(the matvec and the self evaluation alone, both ways, alternating) at `-t auto`, for
+Laplace and the Stokeslet, black box and cube. Under 0.9 its "POCL kernel" rows are the
+evaluation by targets.

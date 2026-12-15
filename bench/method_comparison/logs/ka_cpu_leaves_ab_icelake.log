@@ -1,0 +1,14 @@
+# ka_cpu_leaves_ab.jl on worker6012 (Icelake, 64 threads), 2026-12-15
+laplace bb uniform p=6 ppl=400 N=1000000, 64 threads, 10 rounds
+  Julia threads  matvec min   199.7 median   230.1 | self alone min  168.1 median  179.6 ms
+  POCL kernel    matvec min   235.1 median   246.6 | self alone min  182.5 median  183.5 ms
+laplace bb clustered p=6 ppl=400 N=1000000, 64 threads, 10 rounds
+  Julia threads  matvec min   259.8 median   275.8 | self alone min  149.2 median  153.0 ms
+  POCL kernel    matvec min   314.4 median   323.4 | self alone min  182.6 median  187.3 ms
+laplace cube uniform p=6 ppl=400 N=1000000, 64 threads, 10 rounds
+  Julia threads  matvec min   253.0 median   278.5 | self alone min  171.0 median  174.9 ms
+  POCL kernel    matvec min   319.2 median   338.8 | self alone min  202.8 median  204.2 ms
+stokes bb uniform p=6 ppl=400 N=1000000, 64 threads, 10 rounds
+  Julia threads  matvec min   386.9 median   419.9 | self alone min  247.6 median  251.6 ms
+  POCL kernel    matvec min   468.0 median   489.5 | self alone min  316.4 median  319.0 ms
+exit 0

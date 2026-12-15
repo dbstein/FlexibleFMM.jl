@@ -1,0 +1,56 @@
+# ka_cpu_leaves_matvec.sh on worker6012 (Icelake, 64 threads), OPENBLAS_THREAD_TIMEOUT=4, 2026-12-15
+=== host, laplace
+Laplace fast BB6 / uniform           ppl=400  N=1000000   5 lev | tree   210.0 | first   349.4 | up     8.3 | down    35.0 | self   171.5 | matvec   214.8 ms (   73 kpts/s/core) | with tree   424.8 ms (   37)
+Laplace fast Cube6 d=0.1 / uniform   ppl=400  N=1000000   5 lev | tree    74.8 | first   335.9 | up    26.5 | down    24.7 | self   187.0 | matvec   238.2 ms (   66 kpts/s/core) | with tree   313.0 ms (   50)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    51.5 | first   266.2 | up     6.5 | down    34.1 | self   172.2 | matvec   212.8 ms (   73 kpts/s/core) | with tree   264.3 ms (   59)
+Laplace fast Cube6 d=0.1 / uniform   ppl=800  N=1000000   5 lev | tree    85.1 | first   275.5 | up    35.8 | down    25.5 | self   186.7 | matvec   248.0 ms (   63 kpts/s/core) | with tree   333.1 ms (   47)
+Laplace fast BB6 / clustered         ppl=400  N=1000000   9 lev | tree   256.8 | first   523.0 | up    50.0 | down   141.1 | self   176.9 | matvec   368.0 ms (   42 kpts/s/core) | with tree   624.8 ms (   25)
+Laplace fast Cube6 d=0.1 / clustered ppl=400  N=1000000   9 lev | tree   145.8 | first   682.5 | up   100.9 | down   167.6 | self   192.0 | matvec   460.5 ms (   34 kpts/s/core) | with tree   606.3 ms (   26)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   208.0 | first   511.4 | up    44.5 | down   118.7 | self   256.4 | matvec   419.6 ms (   37 kpts/s/core) | with tree   627.6 ms (   25)
+Laplace fast Cube6 d=0.1 / clustered ppl=800  N=1000000   9 lev | tree   142.9 | first   702.4 | up    88.6 | down   135.9 | self   269.5 | matvec   494.1 ms (   32 kpts/s/core) | with tree   637.0 ms (   25)
+=== KernelAbstractions, Julia threads, laplace
+Laplace fast BB6 / uniform           ppl=400  N=1000000   5 lev | tree   180.2 | plan   415.5 | first   270.4 | matvec   199.5 ms (  5012 kpts/s) | with tree   379.8 ms | vs direct 1.4e-05
+Laplace fast Cube6 d=0.1 / uniform   ppl=400  N=1000000   5 lev | tree   123.8 | plan   177.7 | first   431.5 | matvec   261.0 ms (  3832 kpts/s) | with tree   384.8 ms | vs direct 2.3e-06
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    90.6 | plan    97.8 | first   200.5 | matvec   202.0 ms (  4949 kpts/s) | with tree   292.6 ms | vs direct 8.7e-06
+Laplace fast Cube6 d=0.1 / uniform   ppl=800  N=1000000   5 lev | tree    49.6 | plan   148.2 | first   257.7 | matvec   265.0 ms (  3773 kpts/s) | with tree   314.7 ms | vs direct 2.3e-06
+Laplace fast BB6 / clustered         ppl=400  N=1000000   9 lev | tree   153.6 | plan   423.4 | first   317.5 | matvec   249.1 ms (  4014 kpts/s) | with tree   402.7 ms | vs direct 7.7e-06
+Laplace fast Cube6 d=0.1 / clustered ppl=400  N=1000000   9 lev | tree   149.0 | plan   519.8 | first   381.2 | matvec   370.0 ms (  2703 kpts/s) | with tree   519.0 ms | vs direct 2.0e-06
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   183.4 | plan   326.9 | first   317.3 | matvec   317.7 ms (  3148 kpts/s) | with tree   501.1 ms | vs direct 7.9e-06
+Laplace fast Cube6 d=0.1 / clustered ppl=800  N=1000000   9 lev | tree   179.7 | plan   462.8 | first   419.8 | matvec   409.2 ms (  2444 kpts/s) | with tree   588.9 ms | vs direct 1.5e-06
+=== KernelAbstractions, POCL, laplace
+Laplace fast BB6 / uniform           ppl=400  N=1000000   5 lev | tree   186.3 | plan   436.9 | first   304.9 | matvec   245.6 ms (  4072 kpts/s) | with tree   431.9 ms | vs direct 1.4e-05
+Laplace fast Cube6 d=0.1 / uniform   ppl=400  N=1000000   5 lev | tree   105.7 | plan   144.1 | first   416.3 | matvec   326.8 ms (  3060 kpts/s) | with tree   432.6 ms | vs direct 2.3e-06
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    88.9 | plan   120.4 | first   250.8 | matvec   230.8 ms (  4333 kpts/s) | with tree   319.7 ms | vs direct 8.7e-06
+Laplace fast Cube6 d=0.1 / uniform   ppl=800  N=1000000   5 lev | tree    51.0 | plan   132.0 | first   371.6 | matvec   348.1 ms (  2873 kpts/s) | with tree   399.1 ms | vs direct 2.3e-06
+Laplace fast BB6 / clustered         ppl=400  N=1000000   9 lev | tree   155.4 | plan   515.5 | first   372.1 | matvec   312.8 ms (  3196 kpts/s) | with tree   468.2 ms | vs direct 7.7e-06
+Laplace fast Cube6 d=0.1 / clustered ppl=400  N=1000000   9 lev | tree   150.0 | plan   515.8 | first   494.5 | matvec   477.4 ms (  2095 kpts/s) | with tree   627.3 ms | vs direct 2.0e-06
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   172.4 | plan   360.6 | first   413.4 | matvec   391.5 ms (  2554 kpts/s) | with tree   564.0 ms | vs direct 7.9e-06
+Laplace fast Cube6 d=0.1 / clustered ppl=800  N=1000000   9 lev | tree   131.5 | plan   437.2 | first   549.6 | matvec   510.3 ms (  1960 kpts/s) | with tree   641.7 ms | vs direct 1.5e-06
+=== host, stokes
+Stokes fast BB6 / uniform            ppl=400  N=1000000   5 lev | tree   170.1 | first   554.0 | up    22.8 | down   182.3 | self   246.2 | matvec   451.3 ms (   35 kpts/s/core) | with tree   621.5 ms (   25)
+Stokes fast Cube6 d=0.1 / uniform    ppl=400  N=1000000   5 lev | tree    91.0 | first   533.7 | up    54.2 | down   142.0 | self   255.5 | matvec   451.7 ms (   35 kpts/s/core) | with tree   542.7 ms (   29)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    52.7 | first   469.0 | up    23.9 | down   176.7 | self   254.8 | matvec   455.4 ms (   34 kpts/s/core) | with tree   508.1 ms (   31)
+Stokes fast Cube6 d=0.1 / uniform    ppl=800  N=1000000   5 lev | tree    49.9 | first   543.3 | up    54.5 | down   169.3 | self   256.1 | matvec   479.8 ms (   33 kpts/s/core) | with tree   529.6 ms (   30)
+Stokes fast BB6 / clustered          ppl=400  N=1000000   9 lev | tree   179.9 | first  1104.0 | up   180.1 | down   584.6 | self   244.6 | matvec  1009.4 ms (   15 kpts/s/core) | with tree  1189.3 ms (   13)
+Stokes fast Cube6 d=0.1 / clustered  ppl=400  N=1000000   9 lev | tree   151.8 | first  1527.8 | up   228.0 | down   797.4 | self   258.7 | matvec  1284.2 ms (   12 kpts/s/core) | with tree  1435.9 ms (   11)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   176.7 | first  1123.4 | up   150.2 | down   497.3 | self   361.3 | matvec  1008.8 ms (   15 kpts/s/core) | with tree  1185.5 ms (   13)
+Stokes fast Cube6 d=0.1 / clustered  ppl=800  N=1000000   9 lev | tree   164.1 | first  1422.6 | up   191.6 | down   612.6 | self   369.5 | matvec  1173.7 ms (   13 kpts/s/core) | with tree  1337.8 ms (   12)
+=== KernelAbstractions, Julia threads, stokes
+Stokes fast BB6 / uniform            ppl=400  N=1000000   5 lev | tree   159.7 | plan   501.7 | first   483.5 | matvec   363.6 ms (  2751 kpts/s) | with tree   523.2 ms | vs direct 3.2e-05
+Stokes fast Cube6 d=0.1 / uniform    ppl=400  N=1000000   5 lev | tree    56.7 | plan   402.9 | first   639.8 | matvec   639.2 ms (  1564 kpts/s) | with tree   695.9 ms | vs direct 1.5e-05
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    48.7 | plan   185.9 | first   376.5 | matvec   380.5 ms (  2628 kpts/s) | with tree   429.2 ms | vs direct 4.4e-05
+Stokes fast Cube6 d=0.1 / uniform    ppl=800  N=1000000   5 lev | tree    58.0 | plan   359.0 | first   663.7 | matvec   649.6 ms (  1539 kpts/s) | with tree   707.6 ms | vs direct 1.7e-05
+Stokes fast BB6 / clustered          ppl=400  N=1000000   9 lev | tree   156.5 | plan   931.6 | first   704.3 | matvec   678.0 ms (  1475 kpts/s) | with tree   834.5 ms | vs direct 3.3e-05
+Stokes fast Cube6 d=0.1 / clustered  ppl=400  N=1000000   9 lev | tree   150.3 | plan  1341.8 | first  1501.4 | matvec  1462.2 ms (   684 kpts/s) | with tree  1612.5 ms | vs direct 1.7e-05
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   163.5 | plan   756.2 | first   652.0 | matvec   633.2 ms (  1579 kpts/s) | with tree   796.7 ms | vs direct 4.1e-05
+Stokes fast Cube6 d=0.1 / clustered  ppl=800  N=1000000   9 lev | tree   150.8 | plan   982.1 | first  1284.2 | matvec  1235.9 ms (   809 kpts/s) | with tree  1386.6 ms | vs direct 1.7e-05
+=== KernelAbstractions, POCL, stokes
+Stokes fast BB6 / uniform            ppl=400  N=1000000   5 lev | tree   220.5 | plan   512.8 | first   503.4 | matvec   478.2 ms (  2091 kpts/s) | with tree   698.7 ms | vs direct 3.2e-05
+Stokes fast Cube6 d=0.1 / uniform    ppl=400  N=1000000   5 lev | tree    54.5 | plan   442.6 | first   866.0 | matvec   866.5 ms (  1154 kpts/s) | with tree   921.0 ms | vs direct 1.5e-05
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    56.7 | plan   197.1 | first   493.2 | matvec   489.3 ms (  2044 kpts/s) | with tree   546.0 ms | vs direct 4.4e-05
+Stokes fast Cube6 d=0.1 / uniform    ppl=800  N=1000000   5 lev | tree    47.7 | plan   280.0 | first   872.3 | matvec   875.5 ms (  1142 kpts/s) | with tree   923.2 ms | vs direct 1.7e-05
+Stokes fast BB6 / clustered          ppl=400  N=1000000   9 lev | tree   150.2 | plan   873.9 | first   903.7 | matvec   834.0 ms (  1199 kpts/s) | with tree   984.1 ms | vs direct 3.3e-05
+Stokes fast Cube6 d=0.1 / clustered  ppl=400  N=1000000   9 lev | tree   143.0 | plan  1291.6 | first  1791.6 | matvec  1730.4 ms (   578 kpts/s) | with tree  1873.4 ms | vs direct 1.7e-05
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   141.7 | plan   788.7 | first   843.8 | matvec   870.8 ms (  1148 kpts/s) | with tree  1012.6 ms | vs direct 4.1e-05
+Stokes fast Cube6 d=0.1 / clustered  ppl=800  N=1000000   9 lev | tree   135.6 | plan  1047.2 | first  1626.2 | matvec  1573.9 ms (   635 kpts/s) | with tree  1709.6 ms | vs direct 1.7e-05
+exit 0

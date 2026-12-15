@@ -504,7 +504,10 @@ for a group whose output is not wanted, and one output type per group.
     out of the loop (the densities scaled as they are staged). The inner loop issues
     8.6 instructions per interaction, about the floor of the `rsqrt` unit. One
     work-item per target, reading its colleagues' sources from global memory
-    (`evaluate_at_sources!`), takes 2.6–4× as long.
+    (`evaluate_at_sources!`), takes 2.6–4× as long. On the CPU backend the same
+    items run on Julia threads, each thread taking one at a time with the host's
+    loops (`_evaluate_leaves_threads!`): the kernel through POCL took 1.25–2.4 times
+    as long on 64 and 96 cores (`docs/notes/ghostfmm_design.md`, open problem 1).
   - *The translations by parent pairs* (`BlockM2L`, `src/volume/device_m2l.jl`, as
     the box code's): a pair of colleague parents P, Q whose children have points
     and sources enough (the product of their counts 32 at least of 64,

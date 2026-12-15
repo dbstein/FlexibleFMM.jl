@@ -436,3 +436,46 @@ end
         @test all(h2.M2Lc[3] .=== h1.M2Lc[3]) && all(l -> h2.M2M[l] === h1.M2M[l] && h2.L2L[l] === h1.L2L[l], 1:h1.nlevels)
     end
 end
+
+# On the CPU backend the self evaluation runs the work items on Julia threads with the
+# host's loops (`_evaluate_leaves_threads!`, the default there); the kernel by tiles
+# (`_CPU_LEAVES[] = false`; on KernelAbstractions 0.9 the evaluation by targets) gives
+# the same values to rounding: the black box, the cube's large surface, a harmonic
+# method, Stokes densities with stresslets, the gradient and the pressure, and two
+# groups, the targets apart (1e-15 measured)
+@testset "device self evaluation on Julia threads against the kernel" begin
+    N = 3000
+    pts = mixed_points3(rng, N)
+    box = (zero(eltype(pts)), 1.0)
+    stokes(n) = [(randn(rng, P3), Stresslet(randn(rng, P3), normalize(randn(rng, P3)))) for _ in 1:n]
+    cases = (("black box, Laplace", BlackBox(Laplace3D(); p=5), randn(rng, N), Potential(), zeros(N)),
+             ("black box, Laplace gradient", BlackBox(Laplace3D(); p=5), randn(rng, N), Gradient(), zeros(P3, N)),
+             ("cube, Laplace gradient", CubeKernelIndependent{3}(Laplace3D(); p=5), randn(rng, N), Gradient(), zeros(P3, N)),
+             ("cube, Stokes with stresslets", CubeKernelIndependent{3}(Stokeslet3D(); p=5), stokes(N), Potential(), zeros(P3, N)),
+             ("black box, Stokes pressure", BlackBox(Stokeslet3D(); p=4, stresslets=true, pressure=true), stokes(N),
+              Pressure(), zeros(N)),
+             ("spherical harmonics, Laplace", SphericalHarmonics(Laplace3D(); p=6), randn(rng, N), Potential(), zeros(N)))
+    old = FlexibleFMM._CPU_LEAVES[]
+    try
+        for (name, m, τ, output, o) in cases
+            plan = DevicePlan(m, pts; ppl=40, bbox=box)
+            ds = (sources=pts, τ=τ)
+            FlexibleFMM._CPU_LEAVES[] = true
+            u1 = device_matvec!(copy(o), plan, ds; output=output)
+            FlexibleFMM._CPU_LEAVES[] = false
+            u0 = device_matvec!(copy(o), plan, ds; output=output)
+            @test mrd(u1, u0) < 1e-13
+        end
+        # two groups: the sources, and targets apart with zero densities (as one type)
+        tg = mixed_points3(rng, 1000)
+        plan = DevicePlan(BlackBox(Laplace3D(); p=5), (pts, tg); ppl=40, bbox=box)
+        ds = (sources=(pts, tg), τ=(randn(rng, N), zeros(length(tg))))
+        FlexibleFMM._CPU_LEAVES[] = true
+        u1 = device_matvec!((zeros(N), zeros(length(tg))), plan, ds)
+        FlexibleFMM._CPU_LEAVES[] = false
+        u0 = device_matvec!((zeros(N), zeros(length(tg))), plan, ds)
+        @test mrd(u1[1], u0[1]) < 1e-13 && mrd(u1[2], u0[2]) < 1e-13
+    finally
+        FlexibleFMM._CPU_LEAVES[] = old
+    end
+end

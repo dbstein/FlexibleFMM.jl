@@ -1,0 +1,14 @@
+# ka_cpu_leaves_ab.jl on worker7217 (Genoa, 96 threads), 2026-12-15
+laplace bb uniform p=6 ppl=400 N=1000000, 96 threads, 10 rounds
+  Julia threads  matvec min    81.7 median    90.3 | self alone min   51.9 median   53.0 ms
+  POCL kernel    matvec min    98.9 median   101.6 | self alone min   70.4 median   71.0 ms
+laplace bb clustered p=6 ppl=400 N=1000000, 96 threads, 10 rounds
+  Julia threads  matvec min   129.2 median   140.5 | self alone min   42.1 median   44.6 ms
+  POCL kernel    matvec min   158.1 median   174.9 | self alone min   71.7 median   71.7 ms
+laplace cube uniform p=6 ppl=400 N=1000000, 96 threads, 10 rounds
+  Julia threads  matvec min   123.1 median   156.9 | self alone min   57.9 median   59.5 ms
+  POCL kernel    matvec min   138.9 median   169.3 | self alone min   78.8 median   79.6 ms
+stokes bb uniform p=6 ppl=400 N=1000000, 96 threads, 10 rounds
+  Julia threads  matvec min   201.9 median   211.8 | self alone min   83.6 median   84.9 ms
+  POCL kernel    matvec min   317.4 median   327.0 | self alone min  196.1 median  196.7 ms
+exit 0

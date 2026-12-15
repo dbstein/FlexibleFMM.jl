@@ -359,7 +359,53 @@ From FlexibleFMM's measurements, in rough order of importance:
      against 105–111 ms). Its workgroup size and targets per work-item move it by 3–6%
      at best (`ka_cpu_leaf.jl`), and a work-item per target without local memory is
      slower. The likely cause is how POCL compiles the kernel's per-work-item state
-     across its barriers, which was not investigated. Second, the large GEMMs of the
+     across its barriers, which was not investigated. **A CPU method closes it** (2026-12-15,
+     `bench/method_comparison/ka_cpu_leaf_threads.jl`, `logs/ka_cpu_leaf_threads_*.log`):
+     the kernel's own items (a leaf's targets 128 at a time, by cost) on Julia threads,
+     each thread taking one item at a time from a shared counter and running the host's
+     loops on the device's arrays (four targets at a time, sources in order under
+     `@simd`, the sums reassociated; `_direct_range4`), at the black box's `p = 6`, 10⁶
+     points, Float64:
+
+     | | Genoa, 96 cores | Icelake, 64 cores |
+     |---|---|---|
+     | Laplace: POCL / threads / host | 70–98 / 45–66 / 57–91 ms | 174–252 / 115–175 / 166–275 ms |
+     | Stokes: POCL / threads / host | 200–281 / 83–117 / 105–156 ms | 326–455 / 206–315 / 278–415 ms |
+
+     That is 0.41–0.48 of POCL's time for Stokes on the Genoa node and 0.62–0.80
+     elsewhere, and 0.62–0.92 of the host's own `evaluate_at_sources`, with the same
+     results to 6e-15. Handing out contiguous chunks instead (`@threads :dynamic`) was
+     2–3 times slower on clustered points, the items coming costliest first. The same items
+     and data, so what POCL loses is in how it compiles the source loops (not checked:
+     likely not vectorized across sources); GhostFMM's near field wants this CPU
+     method, about 50 lines on the same data, as its box code does (below).
+
+     **It is now FlexibleFMM's default on the CPU backend** (`_evaluate_leaves_threads!`,
+     `src/device.jl`; `_CPU_LEAVES[] = false` restores the kernel), and on
+     KernelAbstractions 0.9 it replaces the evaluation by targets. The whole matvec, 10⁶
+     points, `p = 6`, `fast=true`, 400 and 800 points a leaf, uniform and clustered
+     (`ka_cpu_leaves_matvec.sh`, `ka_cpu_leaves_ab.jl`, `logs/ka_cpu_leaves_*.log`), ms,
+     host / KA with the CPU method / KA through POCL (on the Genoa node the black box's
+     uniform Laplace cases from two reruns, below):
+
+     | | Genoa, 96 threads | Icelake, 64 threads |
+     |---|---|---|
+     | Laplace, black box | 107–201 / 83–149 / 100–179 | 213–420 / 200–318 / 231–392 |
+     | Laplace, cube | 91–220 / 134–248 / 177–283 | 238–494 / 261–409 / 327–510 |
+     | Stokes, black box | 306–674 / 215–557 / 311–704 | 451–1009 / 364–678 / 478–871 |
+     | Stokes, cube | 203–584 / 449–1150 / 631–1370 | 452–1284 / 639–1462 / 867–1730 |
+
+     The CPU method takes 0.69–0.93 of POCL's matvec in 30 of the 32 cases and 0.72–0.89
+     in the reruns of the other two, and alternating the two in one session (10 rounds,
+     the best of each) gave 0.64–0.89 on the Genoa node and 0.79–0.85 on the Icelake one.
+     The black box through KernelAbstractions now takes 0.63–0.95 of the host black box's
+     time. Each at its best leaf size, it beats the host's fastest method everywhere but
+     uniform Stokes on the Genoa node, where the host cube, with its FFT translations, is
+     6% faster (203 against 215 ms). CPU timings on the Genoa node vary by up to 1.7 times
+     between runs: the first run gave the KA black box 146 and 185 ms on the uniform
+     Laplace cases, POCL 110 and 136, and two reruns 83–90 and 100–116.
+
+     Second, the large GEMMs of the
      sibling groups run on BLAS's threads, where the host spreads its translations over
      all cores: 24 BLAS threads leave cores idle.
    - **An earlier misreading:** single passes of the staged timer (`pocl_stages.jl`)
@@ -562,10 +608,11 @@ From FlexibleFMM's measurements, in rough order of importance:
    box (open problem 1). This decides whether GhostFMM needs a host path. Done for the
    particle FMM: POCL costs 0.7–1.4 times the host's time on 64 and 96 cores after fixes
    to both paths (1.1–1.9 on 16 cores before them) and 0.9–1.3 times on the Mac in 3D,
-   so no host path. The box code through KernelAbstractions costs 1.0–2.3 times the
-   host's on Linux (1.5–5 before its CPU changes), 0.9–1.7 with a CPU method for its
-   near field but for the smallest case on the Icelake node; what is left is in open
-   problem 1.
+   so no host path; with a CPU method for its near field (Julia threads on the same
+   items) the black box takes 0.63–0.95 of the host black box's time on 64 and 96
+   cores. The box code through KernelAbstractions costs 1.0–2.3 times the host's on
+   Linux (1.5–5 before its CPU changes), 0.9–1.7 with a CPU method for its near field
+   but for the smallest case on the Icelake node; what is left is in open problem 1.
 2. **The particle FMM core** on KernelAbstractions:
    - the ghost-cell tree, the black box operators and their compression, the passes
      with their transposed mode, the near field;

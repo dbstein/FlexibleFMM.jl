@@ -366,8 +366,8 @@ end
 end
 
 # The self evaluation of a plan's group g: by leaves where its groups' sources and densities are arrays of one
-# type each (`_evaluate_leaves_kernel!`, over the work items `items = (ileaf, iq0)` of `_eval_items`), else by
-# targets (`evaluate_at_sources!`)
+# type each (`_evaluate_leaves_kernel!`, over the work items `items = (ileaf, iq0)` of `_eval_items`; on the CPU
+# backend the same items on Julia threads, `_evaluate_leaves_threads!`), else by targets (`evaluate_at_sources!`)
 # whether the groups' sources and densities are arrays of one type each, as the kernels by tiles take them
 _homogeneous_groups(sources::Tuple, τ::Tuple) =
     all(x -> typeof(x) === typeof(sources[1]), sources) && all(x -> typeof(x) === typeof(τ[1]), τ) && τ[1] isa AbstractVector
@@ -388,6 +388,8 @@ function _evaluate_leaves!(out::AbstractVector, dev::DeviceEvaluator{D}, items, 
     sources = _group_tuple(ds.sources)
     τ = _group_tuple(ds.τ)
     backend = get_backend(out)
+    backend isa CPU && _CPU_LEAVES[] && _homogeneous_groups(sources, τ) && !(dev.far isa DeviceHarmonic && D != 3) &&
+        return _evaluate_leaves_threads!(out, dev, items, sources, τ, ds.locals, g, output)
     (_local_tiles(backend) && _homogeneous_groups(sources, τ) && !(dev.far isa DeviceHarmonic && D != 3)) ||
         return evaluate_at_sources!(out, dev, ds, g; output=output)
     n = length(sources[g])
@@ -401,6 +403,81 @@ function _evaluate_leaves!(out::AbstractVector, dev::DeviceEvaluator{D}, items, 
         ndrange=_LEAF_WG * length(ileaf))
     return out
 end
+
+# On the CPU backend the same work items on Julia threads, with the host's loops: each thread takes an item at a time
+# (the items come by cost, largest first, so contiguous chunks, `@threads :dynamic`, put the costliest together: 2 to
+# 3 times slower on clustered points), four targets at a time, the near field by `_direct_range4` (sources in order,
+# `@simd`, the sums reassociated). Through POCL the kernel by tiles compiles to loops over the work-items around its
+# barriers, a source staged in memory for each tile; on 96 cores of a Genoa node and 64 of an Icelake one, 10⁶ points,
+# the black box at p = 6, this took 0.41–0.48 of its time for the Stokeslet on the Genoa node and 0.62–0.80 elsewhere,
+# and 0.62–0.92 of the host's `evaluate_at_sources` (`bench/method_comparison/ka_cpu_leaf_threads.jl`); the whole
+# matvec, black box and cube, 0.69–0.93 (`ka_cpu_leaves_matvec.sh`). `_CPU_LEAVES[] = false` restores the kernel (or,
+# on KernelAbstractions 0.9, the evaluation by targets).
+const _CPU_LEAVES = Ref(true)
+function _evaluate_leaves_threads!(out::AbstractVector, dev::DeviceEvaluator{D}, items, sources, τ, locals, g::Int,
+                                   output) where {D}
+    n = length(sources[g])
+    length(out) == n || throw(DimensionMismatch("expected $n outputs for group $g"))
+    ileaf, iq0 = items
+    nc = dev.far isa DeviceHarmonic ? dev.far.nb : ncomp(dev.kernel, Val(D))
+    W = _LEAF_WG * _LEAF_TPT
+    m = length(ileaf)
+    next = Threads.Atomic{Int}(1)
+    @sync for _ in 1:min(Threads.nthreads(), m)
+        Threads.@spawn while true
+            b = Threads.atomic_add!(next, 1)
+            b > m && break
+            @inbounds _leaf_item_threads!(out, dev, locals, sources, τ, g, Int(ileaf[b]), Int(iq0[b]), W, output,
+                                          Val(D), Val(nc))
+        end
+    end
+    return out
+end
+# the targets q0 … q0 + W - 1 of leaf i (to its last); past the last, its last point with itself skipped, not stored
+function _leaf_item_threads!(out::AbstractVector{Tz}, dev, locals, sources, τ, g, i, q0, W, output, ::Val{D},
+                             ::Val{nc}) where {Tz,D,nc}
+    tg = sources[g]
+    oidx = dev.gperm[g]
+    K = dev.kernel
+    @inbounds begin
+        hi = Int(dev.gphi[g, i])
+        for qa in q0:4:min(q0 + W - 1, hi)
+            qs = (qa, qa + 1, qa + 2, qa + 3)
+            xs = _leaf_points(tg, qs, hi)
+            own = map(q -> min(q, hi), qs)
+            accs = _leaf_far_threads(dev.far, locals, i, dev.level, dev.centers, xs, _leaf_zeros(Tz, Val(4)), K, output,
+                                     Val(D), Val(nc))
+            for c in 1:3^D
+                node = Int(dev.colleagues[c, i])
+                node == 0 && continue
+                for h in eachindex(sources)
+                    r = Int(dev.gplo[h, node]):Int(dev.gphi[h, node])
+                    accs = _direct_range4(K, sources[h], τ[h], xs, r, h == g && node == i ? own : (0, 0, 0, 0), accs, output)
+                end
+            end
+            for a in 1:4
+                qs[a] <= hi && (out[oidx[qs[a]]] = accs[a])
+            end
+        end
+    end
+    return nothing
+end
+# the far field: of the kernel-independent methods the leaf's local densities on its level's large surface, as a near
+# field relative to the leaf's center; of the others as the kernel's (`_leaf_far`)
+@inline function _leaf_far_threads(far::DeviceSurface, locals, i, level, centers, xs, accs, K, output, ::Val{D},
+                                   ::Val{nc}) where {D,nc}
+    @inbounds begin
+        l = Int(level[i])
+        xr = _leaf_relative(xs, centers[i])
+        N = size(far.ysoa, 1)
+        for k in 1:N
+            accs = _near_one(accs, K, _far_point(far.ysoa, k, l, Val(D)), xr, _load_col(locals, k, i, N, Val(nc)), output)
+        end
+    end
+    return accs
+end
+@inline _leaf_far_threads(far, locals, i, level, centers, xs, accs, K, output, ::Val{D}, ::Val{nc}) where {D,nc} =
+    _leaf_far(far, locals, i, level, centers, xs, accs, K, output, Val(D), Val(nc))
 
 # the harmonic methods: the local expansion through the folds of harmonics.jl
 @inline _harmonic_far(L, x̂, s, p, tb, ::Potential, ::Val{1}) = _harmonic_potential(L, x̂, p, tb)

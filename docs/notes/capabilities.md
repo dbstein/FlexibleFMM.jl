@@ -164,7 +164,9 @@ The package has two solvers on one tree and one set of translation passes:
 - **Many-core CPUs:** the host's threaded loops take the session's faster schedule,
   measured on the first one (`FLEXIBLEFMM_THREADS=static` or `dynamic` overrides it;
   `docs/framework.md`). On 64 and 96 cores, KernelAbstractions' CPU backend runs the
-  black box at 0.7–1.4 times the host's time, its Stokes near field the slowest part,
+  black box particle FMM at 0.63–0.95 times the host's time, its self evaluation on
+  Julia threads with the host's loops (`_evaluate_leaves_threads!`, the default there,
+  also on KernelAbstractions 0.9; 0.7–1.4 times through POCL's kernel before it),
   and the box code at 1.0–2.3 times (`docs/boxcode.md`, "On the CPU backend";
   `docs/notes/ghostfmm_design.md`, open problem 1). `OPENBLAS_THREAD_TIMEOUT=4` helps
   both there. The host box code runs its products as single-threaded GEMMs on Julia

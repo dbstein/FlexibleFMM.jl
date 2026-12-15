@@ -1,0 +1,33 @@
+# ka_cpu_leaf_threads.jl on worker7217 (Genoa, 96 cores), the black box at p = 6, 10^6 points, Float64; the items handed out one at a time
+N=1000000 ppl=400 p=6 laplace uniform, 96 threads
+  KA by leaves (POCL), WG 32 TPT 4:    70.5 ms
+  the same items on Julia threads, the host's loops:    52.5 ms  (3.8e-15)
+  host evaluate_at_sources:    56.8 ms
+N=1000000 ppl=800 p=6 laplace uniform, 96 threads
+  KA by leaves (POCL), WG 32 TPT 4:    70.5 ms
+  the same items on Julia threads, the host's loops:    52.5 ms  (3.8e-15)
+  host evaluate_at_sources:    64.2 ms
+N=1000000 ppl=400 p=6 laplace clustered, 96 threads
+  KA by leaves (POCL), WG 32 TPT 4:    71.8 ms
+  the same items on Julia threads, the host's loops:    44.9 ms  (5.6e-15)
+  host evaluate_at_sources:    72.5 ms
+N=1000000 ppl=800 p=6 laplace clustered, 96 threads
+  KA by leaves (POCL), WG 32 TPT 4:    97.6 ms
+  the same items on Julia threads, the host's loops:    65.5 ms  (6.1e-15)
+  host evaluate_at_sources:    90.7 ms
+N=1000000 ppl=400 p=6 stokes uniform, 96 threads
+  KA by leaves (POCL), WG 32 TPT 4:   199.7 ms
+  the same items on Julia threads, the host's loops:    95.7 ms  (2.9e-15)
+  host evaluate_at_sources:   124.1 ms
+N=1000000 ppl=800 p=6 stokes uniform, 96 threads
+  KA by leaves (POCL), WG 32 TPT 4:   200.7 ms
+  the same items on Julia threads, the host's loops:    94.8 ms  (2.9e-15)
+  host evaluate_at_sources:   105.3 ms
+N=1000000 ppl=400 p=6 stokes clustered, 96 threads
+  KA by leaves (POCL), WG 32 TPT 4:   204.7 ms
+  the same items on Julia threads, the host's loops:    83.1 ms  (4.0e-15)
+  host evaluate_at_sources:   109.3 ms
+N=1000000 ppl=800 p=6 stokes clustered, 96 threads
+  KA by leaves (POCL), WG 32 TPT 4:   280.7 ms
+  the same items on Julia threads, the host's loops:   117.3 ms  (4.0e-15)
+  host evaluate_at_sources:   155.8 ms
