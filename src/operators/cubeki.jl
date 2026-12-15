@@ -89,8 +89,11 @@ function m2l_level!(pL::AbstractMatrix, m::CubeKernelIndependent{D}, ops::LevelO
     nl = size(pL, 2)
     rp = _real_parts(S) && operator_eltype(m) <: Real       # real-input transforms
     key = (:spectral, R, D, ops.extra.p, nc * np, nl, rp)
+    # the workspace's concrete type (its constructor infers): asserted, the translation below is a static call, whose
+    # arguments a dynamic one boxed at every level
+    WS = Base.promote_op(SpectralWorkspace, Type{R}, Val{D}, Int, Int, Int, Val{rp})
     ws = get!(state.scratch, key) do
         SpectralWorkspace(R, Val(D), ops.extra.p, nc * np, nl, Val(rp))
-    end::SpectralWorkspace{R,D}
+    end::WS
     return spectral_m2l_level!(pL, ops, Mp, il, off, ws, ops.m2l_scale, N, nc, symmetric_kernel(m.kernel))
 end

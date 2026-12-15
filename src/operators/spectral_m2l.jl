@@ -475,8 +475,8 @@ Real expansions of a real kernel go through real-input transforms on the half
 spectrum (a workspace built with `Val(true)`); `sym` says the kernel's component
 tables are symmetric.
 """
-function spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::AbstractMatrix{S}, il::InteractionList,
-                             off::Int, ws::SpectralWorkspace{R,D}, α, N::Int, nc::Int, sym::Bool=false) where {S,R,D}
+@inline function spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::AbstractMatrix{S}, il::InteractionList,
+                                     off::Int, ws::SpectralWorkspace{R,D}, α, N::Int, nc::Int, sym::Bool=false) where {S,R,D}
     return _spectral_m2l_level!(pL, ops, Mp, il, off, ws, α, N, Val(nc), Val(sym))
 end
 function _spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::AbstractMatrix{S}, il::InteractionList,
@@ -516,7 +516,12 @@ function _spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::Abstr
         _to_blocked_box!(Sb, Z, B, j, ncp)
     end
     # 2. Hadamard products in the blocked layout: every pair of the level
-    _hadamard_level!(Ub, Sb, il, ops.M2L, off, B, np, NC, SYM, Val(min(_hadamard_width(nc), B)), Val(RP))
+    W = _hadamard_width(nc)
+    if B >= W                                   # a static call (B ≥ 8 in 3D); a dynamic one boxes its arguments
+        _hadamard_level!(Ub, Sb, il, ops.M2L, off, B, np, NC, SYM, Val(W), Val(RP))
+    else
+        _hadamard_level!(Ub, Sb, il, ops.M2L, off, B, np, NC, SYM, Val(B), Val(RP))
+    end
     # 3. every target of the level: its sums out of the blocked layout, the dense
     #    corrections of its pairs (the pinned pressure and the point-source column),
     #    the backward transform (unnormalised: divided by the lattice size) and the
@@ -533,12 +538,12 @@ function _spectral_m2l_level!(pL::AbstractMatrix, ops::LevelOperators, Mp::Abstr
             Y = ws.lat[t]
             mul!(Y, ws.bwd, Z)
             @inbounds for a in 1:nc, i in 1:N
-                pL[(a - 1) * N + i, j] += β * _cassemble(S, ntuple(k -> Y[((a - 1) * np + k - 1) * nlat + embed[i]], np))
+                pL[(a - 1) * N + i, j] += β * _cassemble(S, ntuple(k -> Y[((a - 1) * np + k - 1) * nlat + embed[i]], Val(_nparts(S))))
             end
         else
             ws.bwd * Z
             @inbounds for a in 1:nc, i in 1:N
-                pL[(a - 1) * N + i, j] += β * _cassemble(S, ntuple(k -> Z[((a - 1) * np + k - 1) * nlat + embed[i]], np))
+                pL[(a - 1) * N + i, j] += β * _cassemble(S, ntuple(k -> Z[((a - 1) * np + k - 1) * nlat + embed[i]], Val(_nparts(S))))
             end
         end
     end

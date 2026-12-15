@@ -76,13 +76,22 @@ mutable struct _BlasCount
     @atomic n::Int                          # 0: not asked yet
 end
 @static if isdefined(Base, :ScopedValues)
-    const _BLAS_COUNT = Base.ScopedValues.ScopedValue{Union{Nothing,_BlasCount}}(nothing)
-    _blas_cell() = _BLAS_COUNT[]
+    # outside a scope the sentinel (a lookup of a `Union{Nothing,_BlasCount}` allocates, one of a concrete type
+    # outside a scope does not); a scope allocates, so none on one thread, where `_blas_threads`'s callers do not
+    # ask (the holds ask as outside a scope), nor inside another, whose cell it shares
+    const _NO_COUNT = _BlasCount(-1)
+    const _BLAS_COUNT = Base.ScopedValues.ScopedValue{_BlasCount}(_NO_COUNT)
+    @inline _blas_cell() = (c = _BLAS_COUNT[]; c === _NO_COUNT ? nothing : c)
     macro _blas_scope(ex)
         M = @__MODULE__
-        return esc(:(Base.ScopedValues.@with $M._BLAS_COUNT => $M._blas_scope_cell() $ex))
+        return esc(quote
+            if Threads.nthreads() == 1 || $M._blas_cell() !== nothing
+                $ex
+            else
+                Base.ScopedValues.@with $M._BLAS_COUNT => $M._BlasCount(0) $ex
+            end
+        end)
     end
-    _blas_scope_cell() = (c = _blas_cell(); c === nothing ? _BlasCount(0) : c)
 else
     _blas_cell() = nothing
     macro _blas_scope(ex)

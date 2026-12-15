@@ -73,8 +73,9 @@ end
     try
         @test _blas_cell() === nothing && _blas_threads() == nb
         @_blas_scope begin
-            c = _blas_cell()
-            if isdefined(Base, :ScopedValues)
+            c = _blas_cell()                                    # none on one thread (`@_blas_scope`)
+            @test (c === nothing) == (!isdefined(Base, :ScopedValues) || Threads.nthreads() == 1)
+            if c !== nothing
                 @test (@atomic c.n) == 0                        # not asked yet
                 @test _blas_threads() == nb && (@atomic c.n) == nb
                 BLAS.set_num_threads(1)                         # not through a hold: the operation keeps its count

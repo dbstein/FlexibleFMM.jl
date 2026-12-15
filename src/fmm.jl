@@ -67,10 +67,11 @@ struct FMMState{S,P<:SVector,TT<:Tuple}
     plocals::Matrix{S}     # partial locals (check data) of every node: what L2L consumes
     sources::Vector{Vector{P}}   # per group, in the group's sorted numbering
     τ::TT                        # per group its densities (a vector, or `nothing` for a target-only group)
-    partial::Matrix{S}     # partial expansions of the level being processed, addressed as
+    partial::Vector{S}     # partial expansions of the level being processed, addressed as
                            # flat storage (reshape of a linear-range view): the sibling-group
                            # reshape of a two-range view is not a StridedMatrix and would
-                           # send the M2M/L2L products to the generic matmul
+                           # send the M2M/L2L products to the generic matmul. A vector: a
+                           # linear view of a matrix allocates a vector at every use
     work1::Matrix{S}
     work2::Matrix{S}
     scratch::Dict{Any,Any} # method-specific workspaces (spectral translation)
@@ -89,7 +90,7 @@ function FMMState(f::FMM{D,T}, ::Type{S}, ::Type{Tp}, Tτs::Tuple) where {D,T,S,
     return FMMState{S,SVector{D,Tp},typeof(τ)}(zeros(S, multipole_length(m), n), zeros(S, local_length(m), n),
                                               zeros(S, partial_local_length(m), n),
                                               [Vector{SVector{D,Tp}}(undef, sz) for sz in sizes], τ,
-                                              Matrix{S}(undef, rows, nc), Matrix{S}(undef, rows, nc),
+                                              Vector{S}(undef, rows * nc), Matrix{S}(undef, rows, nc),
                                               Matrix{S}(undef, rows, nc), Dict{Any,Any}())
 end
 ngroups(st::FMMState) = length(st.sources)
@@ -268,6 +269,7 @@ function _point_lists(state::FMMState, f::FMM)
     end::Tuple{Vector{InteractionList},Vector{Vector{Int}},Vector{Int}}
 end
 
+const _NO_NODES = Int[]                 # never written (an `Int[]` at every pass allocates)
 # `empty_leaves=false`: no translations to the leaves without points, whose locals get a NaN (`build_expansions!`)
 downward_pass!(state::FMMState, f::FMM; empty_leaves::Bool=true) = @_blas_scope _downward_pass!(state, f, empty_leaves)
 function _downward_pass!(state::FMMState{S}, f::FMM{D}, empty_leaves::Bool) where {S,D}
@@ -281,7 +283,7 @@ function _downward_pass!(state::FMMState{S}, f::FMM{D}, empty_leaves::Bool) wher
     fill!(Lc, zero(S))
     fill!(Pl, zero(S))
     pll = partial_local_length(m)
-    lists, leaf_nodes, nopts = empty_leaves ? (tree.ilists, f.leaf_nodes, Int[]) : _point_lists(state, f)
+    lists, leaf_nodes, nopts = empty_leaves ? (tree.ilists, f.leaf_nodes, _NO_NODES) : _point_lists(state, f)
     for l in 3:L
         lr = tree.level_range[l]
         nl = length(lr)

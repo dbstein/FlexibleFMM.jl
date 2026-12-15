@@ -864,6 +864,25 @@ end
     @test maximum(abs, u6 - nodal(stokes3_u, box_nodes(b6))) < 1e-3 * b6.scale
 end
 
+# An application with a workspace allocates nothing on one thread; on more, its threaded loops' tasks, as many on a
+# tree of 8 times the leaves (the spectral M2L boxed a tuple at every entry of every target, 44 MB an application of
+# bench/volume's `many` at tol 1e-5 on one thread)
+function boxcode_application_allocations(bc)
+    ws = BoxWorkspace(bc)
+    u = similar(bc.density)
+    volume_potential!(u, bc, bc.density, ws)
+    return minimum(@allocated(volume_potential!(u, bc, bc.density, ws)) for _ in 1:3)
+end
+@testset "3D: an application's allocations: $(nameof(typeof(K)))" for (K, f) in ((Laplace3D(), box3_f), (Stokeslet3D(), stokes3_f))
+    a = [boxcode_application_allocations(BoxCode(CubeKernelIndependent{3}(K; p=4), f; bbox=UNIT_CUBE, tol=1e-2, order=4,
+                                                 min_level=L, max_level=L)) for L in (3, 4)]
+    if Threads.nthreads() == 1
+        @test a == [0, 0]
+    else
+        @test a[2] < 3 * a[1]
+    end
+end
+
 # The truncated basis (`degree = n`): the result is the projection of the tensor box
 # code's on the projected density, P·bc(P f), with P = V·A the projection onto the
 # Chebyshev coefficients of total degree ≤ n, to rounding: on adaptive trees with

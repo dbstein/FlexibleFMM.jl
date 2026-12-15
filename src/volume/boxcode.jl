@@ -1359,7 +1359,7 @@ end
 `u[j, c]` = the volume potential at node `j` of leaf `c` (`box_nodes`) of the
 density with values `fv` at those nodes (for a kernel of `C` components, row
 `(a-1)·order^D + j` is component `a` at node `j`, in both). With a workspace,
-allocation free.
+allocation free on one thread; on more, the threaded loops' tasks allocate.
 """
 function volume_potential!(u::AbstractMatrix, bc::BoxCode, fv::AbstractMatrix=bc.density,
                            ws::BoxWorkspace=BoxWorkspace(bc, eltype(fv)))
