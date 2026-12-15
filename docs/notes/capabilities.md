@@ -1,6 +1,6 @@
 # What is implemented: methods, kernels, devices, planning
 
-As of 2026-12-13 (`ka-cpu-perf`: the KernelAbstractions CPU path, the host's threaded
+As of 2026-12-15 (`ka-cpu-perf`: the KernelAbstractions CPU path, the host's threaded
 loops, the host box code's products on Julia threads and the device box code's on the
 CPU backend, on top of `boxcode-cuda`).
 Kept up to date as capabilities change.
@@ -39,8 +39,10 @@ The package has two solvers on one tree and one set of translation passes:
 - **Translations:** the square and cube methods translate by FFT on the host
   (`spectral_m2l.jl`). The black box compresses its translations (shared bases, a
   hundredth of the interpolation error) on the host and on devices; on a device,
-  dense sibling groups as one GEMM and the rest by offset in batched GEMMs, and its
-  M2M/L2L by tensor products (`docs/bbfmm.md`). Its bases come from Gram matrices
+  dense sibling groups as one GEMM and the rest by offset in batched GEMMs (in the
+  device box code by pairs of parents where the tree has about 16 per slot, 0.85–1.00
+  times the groups' time), and its M2M/L2L by tensor products (`docs/bbfmm.md`,
+  `docs/boxcode.md`). Its bases come from Gram matrices
   split by the coefficients' parities, deflated below a cutoff of `1e-8` (Float64 at
   `p ≥ 10`), which builds Laplace at `p = 10`, 12 and 14 in 6, 15 and 42 s on an
   H100 node's 8 cores, 5–8 times faster than the QR it replaces; the cube and the
@@ -110,13 +112,17 @@ The package has two solvers on one tree and one set of translation passes:
   refinement, from an error model and measured machine costs (`docs/boxcode.md`).
   - 3D only, `Laplace3D` and `Stokeslet3D`, the cube method and the black box
     (`methods`; the black box's `p` and translation cutoff too). The black box needs
-    its costs in the wisdom (`calibrate_boxcode(method=:bb)`: 13.5 minutes for
-    Laplace and 37.5 for the Stokeslet on an A6000 in Float32; measured there only).
-    On the A6000 with both it chose within 7% of the faster method, the black box
-    1.1–2.1 times faster on the Stokes flows (`docs/boxcode.md`, "The black box in
-    3D").
+    its costs in the wisdom (`calibrate_boxcode(method=:bb)`: 14 minutes for
+    Laplace and 41 for the Stokeslet on an A6000 in Float32). Measured on the A6000
+    and an RTX PRO 6000 Blackwell in Float32 and an H100 in Float64 (the wisdom files
+    are not in the repository). On the A6000 with both it chose within 5% of the
+    faster method, the black box 1.2–2.2 times faster on the Stokes flows; on the
+    Blackwell it took the black box in 10 of 13 cases; on the H100 in Float64, at
+    1e-6 to 1e-10, within 10%, the black box measured to `p = 12` for Laplace and
+    `p = 10` for the Stokeslet, so refused below about 1e-9 and 4e-7 of `S`
+    (`docs/boxcode.md`, "The black box in 3D").
   - The host in Float64, GPUs in Float32. Float64 on a GPU is accepted but refused
-    until that backend is calibrated in Float64 (checked on CUDA).
+    until that backend is calibrated in Float64 (done on an H100).
   - Wisdom shipped: Apple M3 Max, host Float64 and Metal Float32, Laplace only (the
     Stokeslet's is scaled from it). Other machines run `calibrate_boxcode`: 23
     minutes for Laplace and 41 for the Stokeslet on an A6000.

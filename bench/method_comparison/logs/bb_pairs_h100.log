@@ -1,0 +1,16 @@
+CUDA Float64 NVIDIA H100 PCIe
+paper    1e-07: q 13 n 16 bb9 cut 3.0e-08 | leaves 120
+   pairs  all    1.050  passes    0.347  translations    0.226 ms | error 3.33e-15 | pairs: none
+   groups all    1.023  passes    0.346  translations    0.222 ms | error 3.33e-15 | groups 0, list pairs 6192
+two      1e-07: q 12 n 15 bb10 cut 3.0e-08 | leaves 1037
+   pairs  all    3.285  passes    1.105  translations    0.681 ms | error 3.78e-15 | pairs 1966
+   groups all    3.444  passes    1.293  translations    0.864 ms | error 3.67e-15 | groups 110, list pairs 15456
+flow     1e-07: q 11 n 13 bb11 cut 3.0e-08 | leaves 1632
+   pairs  all   31.351  passes   17.146  translations   10.610 ms | error 3.31e-15 | pairs 3418
+   groups all   31.475  passes   17.027  translations   10.370 ms | error 3.97e-15 | groups 182, list pairs 22389
+paper    1e-09: q 16 n 19 bb12 cut 3.0e-10 | leaves 288
+   pairs  all    3.776  passes    1.547  translations    1.162 ms | error 7.88e-15 | pairs 472
+   groups all    4.042  passes    1.837  translations    1.448 ms | error 7.88e-15 | groups 32, list pairs 3096
+two      1e-09: q 13 n 16 bb12 cut 3.0e-10 | leaves 1457
+   pairs  all    8.107  passes    3.761  translations    2.336 ms | error 3.67e-15 | pairs 3086
+   groups all    9.078  passes    4.653  translations    3.237 ms | error 3.67e-15 | groups 174, list pairs 14988

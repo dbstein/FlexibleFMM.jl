@@ -180,6 +180,27 @@ struct BBList{VI}
     counts::Vector{Int}     # per offset its pairs (host)
 end
 
+# A box code's pairs of parents (`pairs`): every far pair of children is a pair of children of P and of a colleague Q
+# of P (P the target's parent), so per pair of colleagues with children L̃[children of P] += S_κ·M̃[children of Q],
+# S_κ (2^D·ru × 2^D·rv) the group operator's slot κ (the blocks C_d between the children, zero where two are
+# neighbours: 19 of 208 in 3D). The children of a node are consecutive, so a pair gathers one stretch of 2^D·rv and
+# its product is one stretch of 2^D·ru. The pairs slot-major, the slots in the order of their pairs' counts (most
+# first, the operators permuted alike): per batch (pairs b0:b0+lb−1 of each slot) a gather, one strided-batched GEMM
+# of the slots that have pairs there, and per target parent the sum of its products (its slots' in order: the same
+# every run). Against the sibling groups it multiplies no colleague without children, and leaves no pair to the
+# lists. It needs a tree whose nodes all have sources, without ghosts: a box code's.
+struct BBPairs{VI}
+    np::Int                 # pairs
+    lmax::Int               # the most pairs of a slot
+    lb::Int                 # columns per slot of a batch
+    kb::Vector{Int}         # per batch the slots with pairs there: a prefix of the order
+    src::VI                 # per pair, slot-major in the order, the first child of its source parent
+    first::VI               # per slot (in the order) its first pair, and np + 1
+    tcf::VI                 # per target parent (one with pairs) its first child
+    trank::VI               # slots × targets: the target's pair in each slot (in the order), its place there (from 0; −1: none)
+    counts::Vector{Int}     # per slot (in the order) its pairs (host)
+end
+
 struct BBCompressedM2L{M,M3,V,VI}
     merged::Bool
     nb::Int                              # scalar expansions per box (4: the Stokes harmonic method's), each its own columns
@@ -195,7 +216,8 @@ struct BBCompressedM2L{M,M3,V,VI}
     elists::Vector{Union{Nothing,BBList{VI}}}   # with points and without
     Mt::M; Lt::M                         # rv × nb·nodes, ru × nb·nodes: the compressed multipoles and sums, block-major
     Bg::M; Yg::M; gcap::Int              # the groups' gather and products (nb columns a group), `gcap` groups a GEMM
-    G::V; Y::V                           # the lists' gather and products (rv, ru × nb·lb × offsets)
+    G::V; Y::V                           # the lists' (or the pairs') gather and products (rv, ru × nb·lb × offsets)
+    pairs::Vector{Union{Nothing,BBPairs{VI}}}   # per level (merged: level 3's): the pairs of parents, or nothing
 end
 _zero_gemm_outputs!(b::BBCompressedM2L) = (foreach(A -> fill!(A, zero(eltype(A))), (b.Mt, b.Lt, b.Yg, b.Y)); b)
 
@@ -458,10 +480,70 @@ function _bb_batches(li::BBList, slab::Vector{Int})
                   li.counts)
 end
 
+# The pairs of the parents p0:p0+np−1 with children and their colleagues with children (`BBPairs`), and the order of
+# the slots (host-built, from the tree's colleagues and first children); nothing without pairs. `cap`: the most
+# pairs of a slot in a batch.
+# The pairs of a slot in a batch: as many as the most of a slot, within `cap` (`_BB_LIST_ENTRIES`), past 128 a multiple
+# of 128. A batch reads every slot's operator (the Stokeslet's at p = 8 in Float32: 160 MB of 26 slots), so batches
+# are few and wide: on an RTX A6000 1024 pairs a slot took "many 1e-4" in 3.9 ms, 128 in 6.8. But cuBLAS's tiles
+# are 128 wide: "two 1e-5" (at most 140 a slot) took 1.11 ms in one batch of 144, 0.87 in two of 128 (the second of
+# the slots past 128). One GEMM per slot, each of its own pairs, was no faster on large trees and 3 times slower on
+# small ones. (`_BB_PAIR_LB`: a setting for the tests and benches.)
+const _BB_PAIR_LB = Ref(0)
+_bb_pair_width(lmax::Int, cap::Int) = _BB_PAIR_LB[] > 0 ? _BB_PAIR_LB[] :
+    lmax <= 128 ? min(_pad_cols(lmax), cap >= 16 ? prevpow(2, cap) : max(1, cap)) :
+    cap >= 128 ? min(128 * (lmax ÷ 128), prevpow(2, cap)) : cap >= 16 ? prevpow(2, cap) : max(1, cap)
+# The pairs of parents go where their slots have 16 pairs each on average (`_BB_PAIR_MIN`, a setting for the tests): a
+# box code of 120 leaves ("paper", 4 a slot) took 0.18 ms in its translations by pairs on an RTX A6000, against 0.12
+# by the lists (whose operators of a child pair take a fifth of the bytes), and 0.41 against 0.22 on an H100 in
+# Float64; at 18 a slot ("paper 1e-9" on the H100) the pairs won, 1.16 against 1.45 ms.
+const _BB_PAIR_MIN = Ref(16)      # the pairs of a slot in a batch (0: as many as the most of a slot, within `cap`)
+function _bb_pairs(dt::DeviceTree{D}, p0::Int, np::Int, cap::Int) where {D}
+    np <= 0 && return nothing, Int[]
+    col = Array(dt.colleagues); cf = Array(dt.child_first)
+    self = self_colleague_slot(Val(D)); nslot = 3^D - 1
+    srcs = [Int32[] for _ in 1:nslot]; tgts = [Int[] for _ in 1:nslot]
+    tcf = Int32[]
+    for P in p0:p0+np-1
+        cf[P] == 0 && continue
+        t = length(tcf) + 1
+        κ = 0; has = false
+        for k in axes(col, 1)
+            k == self && continue
+            κ += 1
+            Q = Int(col[k, P])
+            (Q == 0 || cf[Q] == 0) && continue
+            push!(srcs[κ], cf[Q]); push!(tgts[κ], t); has = true
+        end
+        has && push!(tcf, cf[P])
+    end
+    counts = length.(srcs)
+    npairs = sum(counts)
+    npairs == 0 && return nothing, Int[]
+    ord = sortperm(counts; rev=true)                        # (stable)
+    trank = fill(Int32(-1), nslot, length(tcf))
+    for (j, κ) in enumerate(ord), (r, t) in enumerate(tgts[κ])
+        trank[j, t] = Int32(r - 1)
+    end
+    lmax = counts[ord[1]]
+    lb = _bb_pair_width(lmax, cap)
+    kb = [count(>(b0), counts) for b0 in 0:lb:lmax-1]
+    up(x) = (y = similar(dt.parent, length(x)); copyto!(y, Int32.(x)); y)
+    first = cumsum(vcat(1, counts[ord]))
+    return BBPairs(npairs, lmax, lb, kb, up(reduce(vcat, srcs[ord])), up(first), up(tcf), up(vec(trank)), counts[ord]), ord
+end
+# the operators of the slots of a compression in the order `ord`: the group operator's slots, 2^D·ru × 2^D·rv each
+function _bb_pair_stack(comp::BBCompression, ::Val{D}, ::Type{TO}, ru::Int, rv::Int, ord::Vector{Int}) where {D,TO}
+    nch = 1 << D
+    B = reshape(_bb_group_operator(comp, Val(D), TO, ru, rv), nch * ru, nch * rv, 3^D - 1)
+    return B[:, :, ord]
+end
+
 # the compressed translations of a plan: its bases and operators on the device, the groups (with `groups`) and
-# the lists of the other pairs, by level or merged
+# the lists of the other pairs, by level or merged; with `pairs` (a box code's tree, nb = 1) the pairs of parents
+# instead (`BBPairs`), where their operators fit (`_bb_group_budget`)
 function _bb_compressed_m2l(dt::DeviceTree{D}, keys::Vector, set::Vector{Int}, merged::Bool, to, ::Type{TO}, cache;
-                            groups::Bool=true, nb::Int=1) where {D,TO}
+                            groups::Bool=true, nb::Int=1, pairs::Bool=false) where {D,TO}
     L = nlevels(dt)
     n = nnodes(dt)
     nch = 1 << D
@@ -478,11 +560,37 @@ function _bb_compressed_m2l(dt::DeviceTree{D}, keys::Vector, set::Vector{Int}, m
     proto = to(zeros(TO, 1, 1))
     mk(r, c) = fill!(similar(proto, r, c), zero(TO))
     VI = typeof(to(Int32[]))
-    # the groups: all levels' parents (merged) or each level's
-    groups = groups && L >= 3
     lo = [first(dt.level_range[l]) for l in 1:L]
     nl = [length(dt.level_range[l]) for l in 1:L]
     parts = [l for l in 3:L if !merged || l == 3]
+    M3 = typeof(to(zeros(TO, 1, 1, 1)))
+    # the pairs of parents: of all levels' parents (merged) or each level's, where every compression's operators fit and
+    # every level's slots have `_BB_PAIR_MIN` pairs on average
+    built = nothing
+    if pairs && nb == 1 && L >= 3 && !isempty(parts) &&
+       length(unique(set[parts])) * nch * ru * K * sizeof(TO) <= _bb_group_budget(get_backend(proto))
+        cap = _BB_LIST_ENTRIES[] ÷ (nslot * nch * (ru + rv))
+        built = [(l, _bb_pairs(dt, lo[l-1], merged ? n - lo[l-1] + 1 : nl[l-1], cap)...) for l in parts]
+        all(pr === nothing || pr.np >= _BB_PAIR_MIN[] * nslot for (_, pr, _) in built) || (built = nothing)
+    end
+    if built !== nothing
+        prs = Union{Nothing,BBPairs{VI}}[nothing for _ in 1:L]
+        pstack = M3[to(zeros(TO, 0, 0, 0)) for _ in 1:L]
+        gmax = ymax = 1
+        for (l, pr, ord) in built
+            pr === nothing && continue
+            prs[l] = pr
+            pstack[l] = to(_bb_pair_stack(keys[set[l]], Val(D), TO, ru, rv, ord))
+            gmax = max(gmax, nch * rv * pr.lb * pr.kb[1]); ymax = max(ymax, nch * ru * pr.lb * pr.kb[1])
+        end
+        none() = [similar(dt.parent, 0) for _ in 1:L]
+        nolist() = Union{Nothing,BBList{VI}}[nothing for _ in 1:L]
+        return BBCompressedM2L(merged, nb, dt.child_first, set, Vt, U, [similar(proto, 0, 0) for _ in keys], pstack, none(),
+                               none(), none(), nolist(), nolist(), mk(rv, nb * n), mk(ru, nb * n), mk(1, 1), mk(1, 1), 1,
+                               vec(mk(gmax, 1)), vec(mk(ymax, 1)), prs)
+    end
+    # the groups: all levels' parents (merged) or each level's
+    groups = groups && L >= 3
     grp = [similar(dt.parent, 0) for _ in 1:L]
     bl = fill!(similar(dt.ghost, UInt8, 2, n), 0x00)        # the lists' exclusions: the groups' parents
     keep = falses(length(keys))
@@ -527,7 +635,6 @@ function _bb_compressed_m2l(dt::DeviceTree{D}, keys::Vector, set::Vector{Int}, m
     cap = _BB_LIST_ENTRIES[] ÷ (nfar * (ru + rv) * nb)        # pairs per offset of a batch
     lists = Union{Nothing,BBList{VI}}[nothing for _ in 1:L]
     elists = Union{Nothing,BBList{VI}}[nothing for _ in 1:L]
-    M3 = typeof(to(zeros(TO, 1, 1, 1)))
     stack = M3[to(zeros(TO, 0, 0, 0)) for _ in 1:L]
     order = [similar(dt.parent, 0) for _ in 1:L]; slab = [similar(dt.parent, 0) for _ in 1:L]
     for l in parts
@@ -553,7 +660,8 @@ function _bb_compressed_m2l(dt::DeviceTree{D}, keys::Vector, set::Vector{Int}, m
     lb = maximum(lbs; init=1)
     return BBCompressedM2L(merged, nb, dt.child_first, set, Vt, U, fat, stack, order, slab, grp, lists, elists, mk(rv, nb * n),
                            mk(ru, nb * n), mk(groups ? K : 1, groups ? nb * gcap : 1), mk(groups ? nch * ru : 1, groups ? nb * gcap : 1),
-                           gcap, vec(mk(rv * lb * nfar * nb, 1)), vec(mk(ru * lb * nfar * nb, 1)))
+                           gcap, vec(mk(rv * lb * nfar * nb, 1)), vec(mk(ru * lb * nfar * nb, 1)),
+                           Union{Nothing,BBPairs{VI}}[nothing for _ in 1:L])
 end
 
 # gather the compressed multipoles of the colleagues' children of the groups g1:g1+nc−1 (parents grp), each
@@ -687,6 +795,74 @@ end
         end
     end
 end
+# the pairs b0:b0+lb−1 of each slot of a batch: the compressed multipoles of their sources' children (a workgroup
+# per column; zero past a slot's pairs)
+@kernel function _bb_pair_gather!(G, @Const(Mt), @Const(src), @Const(first), b0::Int32, lb::Int32, ::Val{nch}) where {nch}
+    g = @index(Group, Linear) % Int32 - Int32(1)
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
+    @inbounds begin
+        rv = size(Mt, 1)
+        blk = nch * rv
+        j = g ÷ lb
+        pos = first[j+Int32(1)] + b0 + (g - j * lb)
+        s = pos < first[j+Int32(2)] ? Int(src[pos]) : 0
+        o = Int(g) * blk
+        m0 = (s - 1) * rv
+        i = l
+        while i <= blk
+            G[o+i] = s == 0 ? zero(eltype(G)) : Mt[m0+i]
+            i += gs
+        end
+    end
+end
+# L̃[children of P] += scale·Σ (the products of P's pairs in the batch, its slots' in order): a workgroup per target
+@kernel function _bb_pair_sum!(Lt, @Const(Y), @Const(tcf), @Const(trank), @Const(level), @Const(scale), kb::Int32, b0::Int32,
+                               lb::Int32, ::Val{nch}, ::Val{nslot}) where {nch,nslot}
+    t = @index(Group, Linear)
+    l = @index(Local, Linear)
+    gs = @groupsize()[1]
+    @inbounds begin
+        ru = size(Lt, 1)
+        blk = nch * ru
+        c0 = Int(tcf[t])
+        sc = scale[Int(level[c0])]
+        r0 = (t - 1) * nslot
+        i = l
+        while i <= blk
+            acc = zero(eltype(Lt))
+            for j in 1:Int(kb)
+                r = trank[r0+j]
+                (r >= b0 && r < b0 + lb) || continue
+                acc += Y[i+((j-1)*Int(lb)+Int(r - b0))*blk]
+            end
+            Lt[(c0-1)*ru+i] += sc * acc
+            i += gs
+        end
+    end
+end
+# the translations of the pairs of parents of level l (merged: of all levels), batch by batch
+function _bb_pairs!(b::BBCompressedM2L, pr::BBPairs, l::Int, plan::DevicePlan{D}, backend) where {D}
+    nch = 1 << D
+    rv, ru = size(b.Mt, 1), size(b.Lt, 1)
+    lb = pr.lb
+    st = b.stack[l]
+    gv = clamp(32 * cld(nch * rv, 32), 32, 256)
+    gu = clamp(32 * cld(nch * ru, 32), 32, 256)
+    nt = length(pr.tcf)
+    for (ib, b0) in enumerate(0:lb:pr.lmax-1)
+        k = pr.kb[ib]
+        k == 0 && continue
+        G = reshape(view(b.G, 1:nch*rv*lb*k), nch * rv, lb, k)
+        Y = reshape(view(b.Y, 1:nch*ru*lb*k), nch * ru, lb, k)
+        A = reshape(view(vec(st), 1:nch*ru*nch*rv*k), nch * ru, nch * rv, k)
+        _bb_pair_gather!(backend, gv)(b.G, b.Mt, pr.src, pr.first, Int32(b0), Int32(lb), Val(nch); ndrange=gv * lb * k)
+        _batched_mul!(Y, A, G)
+        _bb_pair_sum!(backend, gu)(b.Lt, b.Y, pr.tcf, pr.trank, plan.dev.level, plan.m2l_scale, Int32(k), Int32(b0), Int32(lb),
+                                   Val(nch), Val(3^D - 1); ndrange=gu * nt)
+    end
+    return b
+end
 # the sums of batch ib (its pairs b0:b0+lb−1 of each offset) into the compressed locals
 function _bb_list_batch_sum!(b::BBCompressedM2L, li::BBList, l::Int, plan::DevicePlan, backend, ib::Int)
     e0 = li.eptr[ib]; ne = li.eptr[ib+1] - e0
@@ -721,6 +897,7 @@ function _block_m2l!(b::BBCompressedM2L, plan::DevicePlan{D}, backend, l::Int) w
             fill!(view(b.Lt, :, (a-1)*n+lo:(a-1)*n+hi), zero(eltype(b.Lt)))
         end
     end
+    b.pairs[l] === nothing || _bb_pairs!(b, b.pairs[l], l, plan, backend)
     grp = b.groups[l]
     ng = length(grp)
     ng == 0 && return plan

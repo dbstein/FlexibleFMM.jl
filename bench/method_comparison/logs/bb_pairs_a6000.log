@@ -1,0 +1,31 @@
+CUDA Float32 NVIDIA RTX A6000
+paper    1e-04: q 9 n 12 bb8 cut 4.3e-06 | leaves 120
+   pairs  all    0.618  passes    0.200  translations    0.123 ms | error 5.03e-07 | pairs: none
+   groups all    0.612  passes    0.197  translations    0.122 ms | error 5.03e-07 | groups 0, list pairs 6192
+two      1e-03: q 7 n 8 bb6 cut 1.9e-04 | leaves 890
+   pairs  all    0.609  passes    0.206  translations    0.088 ms | error 7.70e-07 | pairs 1652
+   groups all    0.713  passes    0.313  translations    0.205 ms | error 7.70e-07 | groups 92, list pairs 13683
+two      1e-05: q 9 n 11 bb8 cut 3.2e-07 | leaves 1289
+   pairs  all    2.435  passes    1.113  translations    0.873 ms | error 7.08e-07 | pairs 2604
+   groups all    2.823  passes    1.532  translations    1.300 ms | error 7.08e-07 | groups 141, list pairs 18294
+many     1e-03: q 6 n 7 bb6 cut 7.0e-05 | leaves 14330
+   pairs  all    4.720  passes    2.104  translations    1.483 ms | error 8.21e-07 | pairs 35198
+   groups all    4.750  passes    2.061  translations    1.545 ms | error 8.09e-07 | groups 1769, list pairs 106833
+many     1e-04: q 6 n 7 bb6 cut 2.1e-05 | leaves 30892
+   pairs  all   10.512  passes    4.907  translations    3.933 ms | error 1.05e-06 | pairs 77462
+   groups all   11.676  passes    6.025  translations    5.102 ms | error 1.11e-06 | groups 3872, list pairs 243198
+many     1e-05: q 9 n 11 bb8 cut 6.9e-07 | leaves 15905
+   pairs  all   21.364  passes    7.535  translations    6.022 ms | error 1.68e-06 | pairs 39058
+   groups all   22.729  passes    8.962  translations    7.598 ms | error 2.22e-06 | groups 1949, list pairs 133740
+flow     1e-03: q 7 n 9 bb6 cut 2.1e-04 | leaves 883
+   pairs  all    2.700  passes    0.742  translations    0.522 ms | error 9.99e-07 | pairs 1638
+   groups all    3.071  passes    1.113  translations    0.891 ms | error 9.99e-07 | groups 90, list pairs 14316
+flow     1e-04: q 9 n 11 bb8 cut 4.3e-05 | leaves 883
+   pairs  all    6.152  passes    1.710  translations    1.142 ms | error 1.45e-06 | pairs 1638
+   groups all    6.432  passes    1.959  translations    1.412 ms | error 1.45e-06 | groups 90, list pairs 14316
+flowmany 1e-03: q 6 n 7 bb7 cut 2.6e-04 | leaves 20805
+   pairs  all   30.991  passes   12.507  translations    9.114 ms | error 9.24e-07 | pairs 50948
+   groups all   33.001  passes   14.383  translations   10.946 ms | error 1.10e-06 | groups 2585, list pairs 163002
+flowmany 1e-04: q 8 n 10 bb7 cut 2.6e-05 | leaves 16990
+   pairs  all   84.853  passes   23.808  translations   18.929 ms | error 1.15e-06 | pairs 41462
+   groups all   94.820  passes   32.623  translations   27.504 ms | error 1.19e-06 | groups 2085, list pairs 142386

@@ -60,7 +60,8 @@
 # translations of all levels as one list, `merge_levels`).
 
 """
-    DeviceBoxCode(bc::BoxCode, to=identity; eltype, chunk=32768, merge_levels=true, near_chunk, compress=false, cut=0)
+    DeviceBoxCode(bc::BoxCode, to=identity; eltype, chunk=32768, merge_levels=true, near_chunk, compress=false, cut=0,
+                  pairs=true)
 
 The data of `bc` on a device (`to` moves arrays: `MtlArray`, `CuArray`; `identity`
 runs on KernelAbstractions' CPU backend): a `DevicePlan` of its tree and method (a
@@ -78,8 +79,11 @@ two dimensions), and `near_chunk` the leaves per GEMM of the near field (by defa
 about 4·10⁶ gathered values). `compress`: the cube method's translations compressed
 as the particle FMM's (sibling groups and lists by offset) in place of the parent
 pairs, and `cut` their relative cutoff (0: the method's default, far below a box
-code's tolerance; the black box's is its own `tol`). `DeviceBoxCode(plan)` builds the box code of a
-`plan_boxcode` for a device, on its device and in its element type.
+code's tolerance; the black box's is its own `tol`). `pairs`: the compressed translations (the black box's, or the
+cube's with `compress`) by pairs of parents, each pair of colleagues translating all their children at once, where
+their slots have 16 pairs each on average (`_BB_PAIR_MIN`) and their operators fit; else, and with `pairs=false`,
+by sibling groups and lists. `DeviceBoxCode(plan)` builds the box code of a `plan_boxcode` for a device, on its
+device and in its element type.
 
     volume_potential!(u, dbc, fv)
 
@@ -130,7 +134,7 @@ end
 
 function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_eltype(bc.fmm.method), chunk::Integer=32768,
                        merge_levels::Bool=true, near_chunk::Integer=_near_chunk(Val(D), _leaf_rows(bc), to),
-                       block_m2l::Bool=true, compress::Bool=false, cut::Real=0) where {D,T}
+                       block_m2l::Bool=true, compress::Bool=false, cut::Real=0, pairs::Bool=true) where {D,T}
     near_chunk >= 1 || throw(ArgumentError("near_chunk must be positive"))
     cut >= 0 || throw(ArgumentError("cut must be nonnegative"))
     f = bc.fmm
@@ -150,7 +154,7 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     plan = _device_plan(DeviceTree(tree, to, R), f.method, f.ops, [to(Int32.(f.s2m_nodes[l])) for l in 1:nlevels(tree)],
                         [to(Int32.(f.leaf_nodes[l])) for l in 1:nlevels(tree)], to; cache=f.cache, eltype=TO, real=R,
                         tol=cut, chunk=chunk, merge_levels=merge_levels, class_lists=!blocks, compress=compress,
-                        block_m2l=block_m2l)
+                        block_m2l=block_m2l, pairs=pairs)
     plan.pinv || f.method isa BlackBox ||
         throw(ArgumentError("the device box code is written for the kernel-independent methods and the black box"))
     blocks && (plan.merged || error("the translations by parent pairs need the levels' merged"))

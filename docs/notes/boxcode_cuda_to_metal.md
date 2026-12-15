@@ -720,3 +720,34 @@ now runs per slot.
   orders=6,8,10,12`), against the A6000's tables in `plan.jl`; the planner takes the
   larger where they differ;
 - then `bench/volume/bench.jl device=metal … plan=estimate:cube,estimate:bb,estimate`.
+
+## 16. The black box's translations by parent pairs (`ka-cpu-perf`)
+
+**On a device the black box's box code translates by pairs of parents** (`BBPairs`
+in `src/device_bbfmm.jl`; `docs/boxcode.md`, "Parent pairs for the black box"). A
+pair is a parent P and a colleague Q, both with children; Q's 8 children's compressed
+multipoles go to P's 8 children's compressed locals in one product, by the operator of
+Q's slot around P: the slot's block of the sibling groups' wide operator, so no new
+operators. Per batch: a gather of the source blocks (`_bb_pair_gather!`), one
+`_batched_mul!` over the 26 slots (MPS's batched GEMM on Metal), and a per-target sum
+of its slots in a fixed order (`_bb_pair_sum!`, no atomics). It's the default of
+`DeviceBoxCode` (`pairs=true`) where every level part has about 16 pairs per slot
+(`_BB_PAIR_MIN`); smaller trees, and `pairs=false`, keep the sibling groups and lists.
+The cube's compressed translations (`compress=true`) take the same path. The particle
+FMM's plans don't use it.
+
+On CUDA an application took 0.85–0.99 times the groups' time (A6000 and Blackwell,
+Float32) and 0.89–1.00 on an H100 in Float64; on the CPU backend the tests agree with
+the host to 1e-12.
+
+**What to check on the Mac:**
+- `test/test_device_boxcode.jl` on the CPU backend (its new testsets force the pairs
+  both ways with `_BB_PAIR_MIN`, and a small batch width with `_BB_PAIR_LB`);
+- on Metal, the black box device box code against the host, with the pairs forced
+  (`FlexibleFMM._BB_PAIR_MIN[] = 0`) and off (`pairs=false`): Float32 within 1e-5 of
+  `max|u|`;
+- `bench/method_comparison/bb_pairs_vs_groups.jl` with `device=metal` (it's written
+  for CUDA: swap `CUDA.cu`/`CuArray` for Metal's and the CUDA graph timing for plain
+  synchronized runs). Metal's batched GEMM is the open question: if it is slow at
+  these shapes (`8ru × 8rv` by `8rv × lb`, 26 in a batch, `lb` up to 128 or a multiple
+  of it), set `pairs=false` as Metal's default.

@@ -1,0 +1,16 @@
+# bb_m2l_parts.jl on the RTX A6000 (ccblin013), Float32, the A6000 wisdom recalibrated with the pairs (cube and black box), 2026-12-15
+CUDA Float32 NVIDIA RTX A6000
+two      1e-05: q 9 n 11 bb8 cut 3.2e-07 | leaves 1289 nodes 1464 | rv 155 ru 155 (N 512) | groups 141 fill 0.62, list pairs 18294 (12.5% of the groups' far pairs)
+   all    2.892  passes    1.553  M2L    1.327 ms = Vt  0.026 ( 8.8 TF) + gather  0.042 + GEMM   0.809 (13.9 TF, 38% on zero colleagues) + store  0.007 + lists  0.423 + U  0.027 ( 8.6 TF)
+many     1e-04: q 6 n 7 bb6 cut 2.1e-05 | leaves 30892 nodes 35296 | rv 70 ru 70 (N 216) | groups 3872 fill 0.73, list pairs 243198 (5.2% of the groups' far pairs)
+   all   12.136  passes    6.044  M2L    5.102 ms = Vt  0.101 (10.6 TF) + gather  0.415 + GEMM   3.498 (18.1 TF, 27% on zero colleagues) + store  0.035 + lists  0.946 + U  0.096 (11.2 TF)
+many     1e-05: q 9 n 11 bb8 cut 6.9e-07 | leaves 15905 nodes 18168 | rv 133 ru 133 (N 512) | groups 1949 fill 0.72, list pairs 133740 (5.7% of the groups' far pairs)
+   all   24.592  passes    9.013  M2L    7.582 ms = Vt  0.198 (12.5 TF) + gather  0.434 + GEMM   5.699 (20.1 TF, 28% on zero colleagues) + store  0.034 + lists  1.050 + U  0.140 (17.6 TF)
+flow     1e-03: q 7 n 9 bb6 cut 2.1e-04 | leaves 883 nodes 1000 | rv 144 ru 144 (N 648) | groups 90 fill 0.59, list pairs 14316 (16.2% of the groups' far pairs)
+   all    3.027  passes    1.111  M2L    0.895 ms = Vt  0.027 ( 7.0 TF) + gather  0.035 + GEMM   0.439 (14.1 TF, 41% on zero colleagues) + store  0.007 + lists  0.380 + U  0.018 (10.2 TF)
+flow     1e-04: q 8 n 10 bb7 cut 7.1e-06 | leaves 1030 nodes 1168 | rv 292 ru 292 (N 1029) | groups 108 fill 0.61, list pairs 16353 (14.9% of the groups' far pairs)
+   all    7.046  passes    3.008  M2L    2.533 ms = Vt  0.061 (11.5 TF) + gather  0.065 + GEMM   1.727 (17.7 TF, 39% on zero colleagues) + store  0.007 + lists  0.640 + U  0.046 (15.2 TF)
+flowmany 1e-03: q 6 n 7 bb7 cut 2.6e-04 | leaves 20805 nodes 23768 | rv 144 ru 144 (N 1029) | groups 2585 fill 0.71, list pairs 163002 (5.3% of the groups' far pairs)
+   all   36.775  passes   14.351  M2L   10.954 ms = Vt  0.466 (15.1 TF) + gather  0.635 + GEMM   8.168 (21.8 TF, 29% on zero colleagues) + store  0.046 + lists  1.300 + U  0.366 (19.3 TF)
+flowmany 1e-04: q 6 n 7 bb7 cut 2.6e-05 | leaves 40342 nodes 46096 | rv 232 ru 232 (N 1029) | groups 5116 fill 0.72, list pairs 296397 (4.8% of the groups' far pairs)
+   all  117.223  passes   75.419  M2L   67.613 ms = Vt  1.086 (20.3 TF) + gather  2.316 + GEMM  57.976 (15.8 TF, 28% on zero colleagues) + store  0.142 + lists  3.790 + U  1.071 (20.5 TF)

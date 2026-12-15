@@ -166,6 +166,16 @@ end
     dco = DeviceBoxCode(bc; compress=true)
     @test dco.blocks === nothing && dbc.blocks !== nothing
     @test mrd(volume_potential!(u, dco, g), v0) < 1e-6
+    # those by pairs of parents (forced) against the sibling groups and lists: the same operators
+    FlexibleFMM._BB_PAIR_MIN[] = 0
+    try
+        dcp = DeviceBoxCode(bc; compress=true)
+        dcg = DeviceBoxCode(bc; compress=true, pairs=false)
+        @test any(!isnothing, dcp.plan.blocks.pairs) && all(isnothing, dcg.plan.blocks.pairs)
+        @test mrd(volume_potential!(u, dcp, g), volume_potential!(similar(u), dcg, g)) < 1e-13
+    finally
+        FlexibleFMM._BB_PAIR_MIN[] = 16
+    end
     X = box_nodes(bc)
     volume_potential!(u, dbc, bc.density)
     @test maximum(abs(u[k] - box3_u(X[k]...)) for k in eachindex(u)) < 1e-3 * bc.scale
@@ -231,6 +241,29 @@ end
     d32 = DeviceBoxCode(bc; eltype=Float32)
     u32 = volume_potential!(Matrix{Float32}(undef, size(u0)), d32, Float32.(bc.density))
     @test eltype(u32) == Float32 && mrd(u32, u0) < 1e-5
+    # the translations by pairs of parents where the slots have `_BB_PAIR_MIN` pairs on average (forced here both
+    # ways), in one batch and in several, and by the sibling groups and lists
+    try
+        FlexibleFMM._BB_PAIR_MIN[] = 1 << 40
+        @test all(isnothing, DeviceBoxCode(bc).plan.blocks.pairs)
+        FlexibleFMM._BB_PAIR_MIN[] = 0
+        for lb in (0, 4)
+            FlexibleFMM._BB_PAIR_LB[] = lb
+            dp = DeviceBoxCode(bc)
+            b = dp.plan.blocks
+            @test any(!isnothing, b.pairs) && all(isempty, b.groups) && all(isnothing, b.lists)
+            lb == 4 && @test any(pr -> pr !== nothing && length(pr.kb) > 1, b.pairs)
+            @test mrd(volume_potential!(u, dp, g), v0) < 1e-12
+            dp32 = DeviceBoxCode(bc; eltype=Float32)
+            @test mrd(volume_potential!(u32, dp32, Float32.(bc.density)), u0) < 1e-5
+        end
+    finally
+        FlexibleFMM._BB_PAIR_MIN[] = 16
+        FlexibleFMM._BB_PAIR_LB[] = 0
+    end
+    dg = DeviceBoxCode(bc; pairs=false)
+    @test all(isnothing, dg.plan.blocks.pairs)
+    @test mrd(volume_potential!(u, dg, g), v0) < 1e-12
 end
 
 @testset "Stokes device box code: circles of $n points" for n in (26, 25)

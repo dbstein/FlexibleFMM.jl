@@ -185,7 +185,7 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
                       cache::Union{Nothing,OperatorCache}=nothing, tol::Real=0, fast::Bool=false,
                       eltype::Type=operator_eltype(m), verbose::Bool=false, chunk::Integer=4096,
                       merge_levels::Bool=true, real::Type=floattype(m.kernel), class_lists::Bool=true,
-                      block_m2l::Bool=true, compress::Bool=true) where {D,T}
+                      block_m2l::Bool=true, compress::Bool=true, pairs::Bool=false) where {D,T}
     t_start = time()
     m isa AbstractKernelIndependent || m isa HarmonicMethod || m isa BlackBox ||
         throw(ArgumentError("the device passes are written for the kernel-independent, harmonic and black-box methods"))
@@ -379,7 +379,7 @@ function _device_plan(dt::DeviceTree{D,T}, m, ops::Vector, s2m_nodes::Vector, le
         if bbc
             ckeys, cset = m isa BlackBox ? _bb_level_compressions(ops, L, merged) :
                           _device_compressions(m, ops, L, perlevel, _device_cut(m, tol, R), cache)
-            bm = _bb_compressed_m2l(dt, ckeys, cset, merged, to, TO, cache; groups=block_m2l, nb=nb)
+            bm = _bb_compressed_m2l(dt, ckeys, cset, merged, to, TO, cache; groups=block_m2l, nb=nb, pairs=pairs && block_m2l)
         else
             bm = blocks ? BlockM2L(dt, bflag, bfill, m, ops, m2l_d, to, TO, max(1, chunk >> D); cache=cache) : nothing
         end

@@ -1,0 +1,37 @@
+CUDA Float32 NVIDIA RTX PRO 6000 Blackwell Server Edition
+paper    1e-04: q 9 n 12 bb8 cut 4.3e-06 | leaves 120
+   pairs  all    0.473  passes    0.117  translations    0.062 ms | error 5.03e-07 | pairs: none
+   groups all    0.325  passes    0.123  translations    0.059 ms | error 5.03e-07 | groups 0, list pairs 6192
+two      1e-03: q 7 n 8 bb6 cut 1.9e-04 | leaves 890
+   pairs  all    0.397  passes    0.176  translations    0.071 ms | error 7.56e-07 | pairs 1652
+   groups all    0.427  passes    0.226  translations    0.127 ms | error 7.10e-07 | groups 92, list pairs 13683
+two      1e-05: q 9 n 11 bb8 cut 3.2e-07 | leaves 1289
+   pairs  all    1.276  passes    0.538  translations    0.372 ms | error 6.36e-07 | pairs 2604
+   groups all    1.454  passes    0.716  translations    0.558 ms | error 6.34e-07 | groups 141, list pairs 18294
+many     1e-03: q 6 n 7 bb6 cut 7.0e-05 | leaves 14330
+   pairs  all    2.106  passes    0.849  translations    0.591 ms | error 9.26e-07 | pairs 35198
+   groups all    2.189  passes    0.973  translations    0.686 ms | error 9.00e-07 | groups 1769, list pairs 106833
+many     1e-04: q 6 n 7 bb6 cut 2.1e-05 | leaves 30892
+   pairs  all    4.067  passes    2.019  translations    1.613 ms | error 1.05e-06 | pairs 77462
+   groups all    4.804  passes    2.456  translations    2.046 ms | error 1.07e-06 | groups 3872, list pairs 243198
+many     1e-05: q 9 n 11 bb8 cut 6.9e-07 | leaves 15905
+   pairs  all    8.186  passes    3.148  translations    2.538 ms | error 1.68e-06 | pairs 39058
+   groups all    8.778  passes    3.680  translations    3.066 ms | error 1.68e-06 | groups 1949, list pairs 133740
+flow     1e-03: q 7 n 9 bb6 cut 2.1e-04 | leaves 883
+   pairs  all    1.573  passes    0.445  translations    0.284 ms | error 1.05e-06 | pairs 1638
+   groups all    1.620  passes    0.569  translations    0.413 ms | error 1.05e-06 | groups 90, list pairs 14316
+flow     1e-04: q 9 n 11 bb8 cut 4.3e-05 | leaves 883
+   pairs  all    2.925  passes    0.710  translations    0.420 ms | error 1.00e-06 | pairs 1638
+   groups all    3.216  passes    0.981  translations    0.657 ms | error 9.28e-07 | groups 90, list pairs 14316
+many240  1e-03: q 6 n 7 bb5 cut 4.9e-04 | leaves 27161
+   pairs  all    2.740  passes    0.731  translations    0.446 ms | error 1.02e-06 | pairs 70722
+   groups all    3.012  passes    0.884  translations    0.640 ms | error 1.06e-06 | groups 3329, list pairs 200154
+many240  1e-04: q 6 n 7 bb6 cut 4.8e-05 | leaves 55693
+   pairs  all    6.509  passes    2.886  translations    2.347 ms | error 1.15e-06 | pairs 142360
+   groups all    6.815  passes    3.031  translations    2.477 ms | error 1.22e-06 | groups 6762, list pairs 503199
+flowmany 1e-03: q 6 n 7 bb7 cut 2.6e-04 | leaves 20805
+   pairs  all   12.478  passes    4.915  translations    3.501 ms | error 9.69e-07 | pairs 50948
+   groups all   12.595  passes    5.795  translations    4.397 ms | error 1.07e-06 | groups 2585, list pairs 163002
+flowmany 1e-04: q 8 n 10 bb7 cut 2.6e-05 | leaves 16990
+   pairs  all   32.379  passes    9.503  translations    7.803 ms | error 1.15e-06 | pairs 41462
+   groups all   32.974  passes   10.027  translations    8.286 ms | error 1.15e-06 | groups 2085, list pairs 142386

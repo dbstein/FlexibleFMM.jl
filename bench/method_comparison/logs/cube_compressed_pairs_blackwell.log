@@ -1,0 +1,9 @@
+# cube_compressed_pairs.jl, NVIDIA RTX PRO 6000 Blackwell Server Edition, Float32, cut the default
+paper    1e-03 | q  8 n 10 p 6 L 4 N     61440 | dense pairs   0.260 ms err 3.93e-07 | compr groups   0.274 ms err 4.23e-07 | compr pairs   0.266 ms err 4.23e-07 (0 pairs) | tol·scale 3.0e-04
+two      1e-03 | q  7 n  8 p 4 L 6 N    302869 | dense pairs   0.344 ms err 7.49e-07 | compr groups   0.411 ms err 6.85e-07 | compr pairs   0.356 ms err 6.41e-07 (1638 pairs) | tol·scale 7.1e-04
+two      1e-05 | q 10 n 12 p 8 L 6 N    967000 | dense pairs   1.302 ms err 8.23e-07 | compr groups   1.166 ms err 1.15e-06 | compr pairs   1.000 ms err 1.15e-06 (1832 pairs) | tol·scale 6.9e-06
+many     1e-03 | q  6 n  7 p 4 L 9 N   3306960 | dense pairs   1.873 ms err 1.05e-06 | compr groups   2.059 ms err 8.84e-07 | compr pairs   1.883 ms err 1.07e-06 (37364 pairs) | tol·scale 1.5e-03
+many     1e-05 | q  9 n 11 p 6 L 9 N  12258135 | dense pairs   8.371 ms err 1.45e-06 | compr groups   8.189 ms err 1.61e-06 | compr pairs   8.083 ms err 1.63e-06 (41258 pairs) | tol·scale 1.5e-05
+flow     1e-03 | q  9 n 11 p 6 L 5 N    352836 | dense pairs   1.964 ms err 9.92e-07 | compr groups   2.730 ms err 9.88e-06 | compr pairs   2.463 ms err 9.99e-06 (828 pairs) | tol·scale 1.3e-03
+flow     1e-04 | q  9 n 11 p 6 L 6 N    643707 | dense pairs   3.105 ms err 1.40e-06 | compr groups   3.925 ms err 1.00e-05 | compr pairs   3.474 ms err 1.01e-05 (1638 pairs) | tol·scale 1.3e-04
+flowmany 1e-03 | q  7 n  9 p 6 L 9 N   4540634 | dense pairs  25.209 ms err 1.55e-06 | compr groups  30.390 ms err 8.23e-06 | compr pairs  24.165 ms err 8.11e-06 (32158 pairs) | tol·scale 1.5e-03

@@ -227,8 +227,8 @@ The device then runs real GEMMs only.
 
 FlexibleFMM's box code runs the cube method in 3D on devices, with parent-pair
 translations and a planner. Its black box box code runs in 2D and 3D, on the host and
-on devices (`DeviceBoxCode` with the particle FMM's compressed black box translations
-and tensor passes), and the planner chooses between it and the cube (its `p` and
+on devices (`DeviceBoxCode` with the black box's compressed translations, by pairs of
+parents on trees large enough, and tensor passes), and the planner chooses between it and the cube (its `p` and
 cutoff too; calibrated on the A6000 in Float32 only).
 
 **On a device the black box ties the cube** (`docs/boxcode.md`, "The black box in 3D").
@@ -243,7 +243,14 @@ the leaf steps are small with either.
 **At scale and at high accuracy it keeps up or pulls ahead:** 0.81–1.16 times the cube's
 time on an RTX PRO 6000 Blackwell in Float32 (3–27 M values, 1e-3 and 1e-4), and
 0.72–1.13 on an H100 in Float64 (1e-7 and 1e-9), where the cube's dense parent pairs
-grow with its surface and the black box's compressed ranks follow the tolerance.
+grow with its surface and the black box's compressed ranks follow the tolerance. With
+the planner choosing each method's own plan on the H100 (2026-12-15, 1e-6 and 1e-8),
+the black box took 0.54 of the cube's time for the Stokeslet at 1e-6, 0.86–0.90 on the
+largest Laplace problem, and 1.05–1.3 on the small ones; it was refused below its
+measured orders (`p = 12` for Laplace, `p = 10` for the Stokeslet, floors of 1–3e-9 and
+4e-7 of `S`), where the cube reached 1e-10 and 1e-8 (`docs/boxcode.md`, "At tight
+tolerances"). High accuracy for the Stokeslet needs the black box measured past
+`p = 10`.
 
 **On the host it is slower:** 1.2–2.4 times the cube's time with the floor, because
 the host's cube translates by FFTs on its surface lattice. The black box needs `p`
@@ -253,7 +260,13 @@ times the host cube's time on the three largest of the seven cases and ties or b
 the cube's device box code there; on the smaller ones 1.3–2.5 times, where launches
 and the threads' wake-ups weigh most. So a KernelAbstractions-only black box box code
 is within reach of the host on a CPU for large problems. For GhostFMM:
-- the black box's parent pairs on its compressed bases, against its sibling groups;
+- the black box's parent pairs on its compressed bases (done in FlexibleFMM,
+  2026-12-14): a pair of colleague parents with children translates all their children
+  at once, by its slot's block of the sibling groups' operator, so only the slots with
+  children are multiplied. An application took 0.85–0.99 times the groups' time on the
+  A6000 and the Blackwell in Float32 and 0.89–1.00 on the H100 in Float64, the
+  translations 0.43–1.02 (`docs/boxcode.md`, "Parent pairs for the black box"). They
+  need about 16 pairs per slot; smaller trees keep the groups and lists;
 - equispaced interpolation nodes in place of Chebyshev ones, which make the
   translations convolutions that FFTs can apply (ScalFMM's uniform-interpolation kernel
   does this): for a CPU path, at the lower orders, where equispaced interpolation is
@@ -286,10 +299,12 @@ translates.
   (`bench/volume/error_model`) and its calibration (`calibrate_boxcode(method=:bb)`)
   carry over. A user kernel would need its far field and compression measured, or a
   rule from the black box's own error estimate.
-- **Parent-pair translations against compressed ones:** in FlexibleFMM's box code the
-  parent pairs were 0.72–1.08 times as fast as the compressed translations at
-  `p = 4`–`8` (`docs/boxcode.md`). The black box's ranks fall further below its
-  multipole length than the cube's do, so this needs measuring again.
+- **Parent pairs in compressed coordinates:** the black box's translations go by
+  parent pairs on its compressed bases in FlexibleFMM's device box code: per batch a
+  gather, one strided-batched GEMM over the 26 slots and a per-target sum in a fixed
+  order (`BBPairs`, `src/device_bbfmm.jl`). GhostFMM's particle FMM could use them
+  too where its trees are dense enough; FlexibleFMM's particle plans still use the
+  sibling groups.
 
 ## Open problems
 

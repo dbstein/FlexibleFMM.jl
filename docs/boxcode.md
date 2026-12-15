@@ -777,8 +777,9 @@ measurements in `docs/framework.md`, "Other BLAS libraries".
 
 Every 3D box code above, on the host and on a device, translates with the cube method.
 `BoxCode(BlackBox(K; p), f; …)` also builds in 3D, and `DeviceBoxCode` takes it in 2D
-and 3D: the plan's compressed translations (sibling groups and lists by offset) and
-tensor passes, with the box code's leaf steps (its S2M and L2T, which have no
+and 3D: the plan's compressed translations (by pairs of parents where the tree has enough
+of them, else sibling groups and lists by offset; "Parent pairs for the black box",
+below) and tensor passes, with the box code's leaf steps (its S2M and L2T, which have no
 pseudo-inverse to fold in). It agrees with the host's to 1e-15 of `max|u|` on the CPU
 backend. The leaves' order `q` and the black box's `p` are independent, as the cube's
 `p` is.
@@ -819,7 +820,9 @@ code's tolerance: at `p = 7` it keeps rank 133 of 343, against 107 at 3e-6 and 8
 seven cases, while 1·`tol` went over, to 1.47 (`boxcode_bb_cut.jl`,
 `logs/boxcode_bb_cut_a6000.log`).
 
-**On a device the two methods tie.** On an RTX A6000 in Float32, on the trees of the
+**On a device the two methods tie.** These tables were measured with the black box's
+translations by sibling groups and lists; by parent pairs (below) its applications
+take 0.85–0.99 times as long. On an RTX A6000 in Float32, on the trees of the
 planner's CUDA plans, the cube by parent pairs (the default) against the black box at
 the default cutoff before and with the floor. Times of an application, with the error
 against the host's cube at `p = 12` in `tol·scale`, each method at its fastest `p`
@@ -940,13 +943,14 @@ the cube. For the black box it chooses `p` and the translations' cutoff as well,
   build, into the wisdom with the cube's. On a device the passes are fitted as a fixed
   part, a part per translation and a part per leaf; on the host as the cube's stages.
   Between measured cutoffs the planner interpolates in `log c`. On the A6000 in Float32
-  it took 13.5 minutes for Laplace and 37.5 for the Stokeslet. A cube recalibration
+  it took 14 minutes for Laplace and 41 for the Stokeslet. A cube recalibration
   keeps the black box's entries.
 
 On the A6000 in Float32, with the cube's wisdom of 2026-12-10 and the black box's
-costs added (`bench/volume/bench.jl device=cuda precision=float32
+costs added, measured with its parent pairs (below; 2026-12-15, `cuda_f32_wisdom.toml`)
+(`bench/volume/bench.jl device=cuda precision=float32
 plan=estimate:cube,estimate:bb,estimate`, `estimate` choosing between them;
-`bench/method_comparison/logs/boxcode_plan_bb_a6000.log`): the
+`bench/method_comparison/logs/boxcode_plan_bb_pairs_a6000.log`): the
 plan (order, degree, `p`), an application's time and the error off the nodes in
 `tol·scale`:
 
@@ -954,25 +958,43 @@ plan (order, degree, `p`), an application's time and the error off the nodes in
 |---|---|---|---|---|
 | paper | `1e-3` | 8, 10, 6: 0.4 ms, 0.27 | 8, 10, 6: 0.4 ms, 0.27 | the cube, 0.4 ms |
 | paper | `1e-4` | 9, 12, 6: 0.6 ms, 0.12 | 9, 12, 8: 0.6 ms, 0.12 | the cube, 0.6 ms |
-| two | `1e-3` | 7, 8, 4: 0.6 ms, 0.31 | 7, 8, 6: 0.7 ms, 0.38 | the cube, 0.6 ms |
-| two | `1e-4` | 8, 9, 6: 1.1 ms, 0.43 | 8, 9, 6: 1.3 ms, 0.25 | the cube, 1.1 ms |
-| two | `1e-5` | 10, 12, 8: 2.8 ms, 0.25 | 9, 11, 8: 2.9 ms, 0.19 | the black box, 2.9 ms |
-| many | `1e-3` | 6, 7, 4: 4.4 ms, 0.53 | 6, 7, 6: 4.7 ms, 0.59 | the black box, 4.7 ms |
-| many | `1e-4` | 7, 9, 6: 13.3 ms, 0.40 | 6, 7, 6: 11.7 ms, 0.58 | the black box, 11.7 ms |
-| many | `1e-5` | 9, 11, 6: 20.9 ms, 0.28 | 9, 11, 8: 22.5 ms, 0.61 | the cube, 21.7 ms |
-| flow | `1e-3` | 9, 11, 6: 4.1 ms, 0.48 | 7, 9, 6: 3.1 ms, 0.26 | the black box, 3.1 ms |
-| flow | `1e-4` | 9, 11, 6: 7.1 ms, 0.25 | 9, 11, 8: 6.5 ms, 0.57 | the black box, 6.6 ms |
-| flowmany | `1e-3` | 7, 9, 6: 68.4 ms, 0.51 | 6, 7, 6: 32.4 ms, 0.46 | the black box, 33.1 ms |
-| flowmany | `1e-4` | 8, 10, 6: 115 ms, 0.35 | 8, 10, 7: 91.6 ms, 0.36 | the black box, 94.0 ms |
-| flowmany | `1e-5` | refused: the floor is 2.9e-5 of `S` | 8, 10, 8: 566 ms, 0.28 | the black box, 564 ms |
+| two | `1e-3` | 7, 8, 4: 0.6 ms, 0.31 | 7, 8, 6: 0.6 ms, 0.38 | the cube, 0.6 ms |
+| two | `1e-4` | 8, 9, 6: 1.1 ms, 0.43 | 8, 9, 7: 1.0 ms, 0.24 | the black box, 1.0 ms |
+| two | `1e-5` | 10, 12, 8: 2.9 ms, 0.25 | 9, 11, 8: 2.4 ms, 0.19 | the black box, 2.4 ms |
+| many | `1e-3` | 6, 7, 4: 4.4 ms, 0.53 | 6, 7, 6: 4.6 ms, 0.59 | the black box, 4.6 ms |
+| many | `1e-4` | 7, 9, 6: 13.2 ms, 0.40 | 6, 7, 6: 10.6 ms, 0.58 | the black box, 10.6 ms |
+| many | `1e-5` | 9, 11, 6: 21.0 ms, 0.28 | 9, 11, 8: 20.8 ms, 0.60 | the black box, 20.8 ms |
+| flow | `1e-3` | 9, 11, 6: 4.1 ms, 0.48 | 7, 9, 6: 2.7 ms, 0.26 | the black box, 2.7 ms |
+| flow | `1e-4` | 9, 11, 6: 7.1 ms, 0.25 | 8, 10, 7: 6.0 ms, 0.37 | the black box, 5.9 ms |
+| flowmany | `1e-3` | 7, 9, 6: 66.5 ms, 0.51 | 6, 7, 7: 29.4 ms, 0.33 | the black box, 29.8 ms |
+| flowmany | `1e-4` | 8, 10, 6: 116 ms, 0.35 | 6, 7, 7: 89.3 ms, 0.36 | the black box, 89.8 ms |
+| flowmany | `1e-5` | refused: the floor is 2.9e-5 of `S` | 8, 10, 8: 525 ms, 0.28 | the black box, 521 ms |
 
 "paper" and "flow" at `1e-5` are refused by both (floors 1.1e-5 and 1.16e-5 of `S` for
 the black box, 1.21e-5 and 3.5e-5 for the cube). Every plan is within `tol`. With both
-methods the planner chose within 7% of the faster one ("many 1e-3": the black box at
-4.7 ms against the cube's 4.4). It took the black box in 8 of the 13 cases, where it
-pays most on the Stokeslet's flows: 1.3 and 2.1 times faster than the cube at `1e-3`,
-1.1 and 1.2 at `1e-4`, and "flowmany" at `1e-5`, which the cube refuses in Float32. The predicted time over the measured was
-0.81–1.09 for the black box's plans and 0.89–1.11 for the cube's.
+methods the planner chose within 5% of the faster one ("many 1e-3": the black box at
+4.6 ms against the cube's 4.4). It took the black box in 10 of the 13 cases, and pays
+most on the Stokeslet's flows: 1.5 and 2.2 times faster than the cube at `1e-3`, 1.2
+and 1.3 at `1e-4`, and "flowmany" at `1e-5`, which the cube refuses in Float32. The
+predicted time over the measured was 0.80–1.11 for the black box's plans and 0.83–1.11
+for the cube's.
+
+Before the parent pairs, with the black box's costs measured on its sibling groups
+(`logs/boxcode_plan_bb_a6000.log`), it took the black box in 8 of the 13, and its
+applications took up to 11% longer: "two 1e-5" 2.9 ms, "many 1e-4" 11.7, "flow 1e-4"
+6.6, "flowmany 1e-4" 94.0, "flowmany 1e-5" 564. Recalibrated with the pairs, its
+fitted cost per translation is 0.74–1.13 times the groups' for Laplace and 0.63–1.09 for
+the Stokeslet, per leaf 0.66–0.91 and 0.68–1.41, over the measured `p` and cutoffs, on
+the calibration's uniform trees, where the groups are full.
+
+On the RTX PRO 6000 Blackwell with its own wisdom (`cuda_f32_wisdom_blackwell.toml`,
+both methods and both kernels, 94 minutes to measure;
+`logs/boxcode_plan_blackwell.log`) the planner took the black box in 10 of the 13
+cases, every plan within `tol` (0.12–0.58 `tol·scale`), the predicted time over the
+measured 0.83–1.18 where it is above 0.5 ms. Against the first Blackwell run of this
+box code (2026-12-09, before any of the device work above), the points a second were
+3.8 times as many at "two 1e-5" (917 against 244 M/s, 1.1 ms), 5.4 at "many 1e-3"
+(1973 against 367, 1.8 ms) and 4.3 at "many 1e-5" (1465 against 337, 8.7 ms).
 
 - **The refinement's rungs are shared by the methods:** of two within `10^(1/8)` the
   tighter is kept. So with both methods the cube's best tree can be a rung tighter
@@ -985,8 +1007,103 @@ pays most on the Stokeslet's flows: 1.3 and 2.1 times faster than the cube at `1
   SVDs: 32 against 14 s for "flow 1e-4" (the Stokeslet at `p = 8`) and 37 against 23
   for "flowmany 1e-4". The planner weighs the build only with a finite `solves`.
 
-Not done: the black box's parent pairs on its compressed bases; the black box's wisdom
-on the host and in Float64 on a GPU, and on Metal.
+**At tight tolerances, in Float64 on an H100** (PCIe, 2026-12-15; its own wisdom, both
+methods, the black box measured to `p = 12` for Laplace and `p = 10` for the Stokeslet,
+2.5 hours to measure beside the cube's Laplace; `logs/boxcode_plan_h100_f64.log`), ms,
+the cube / the black box / the choice of `estimate`:
+
+| problem | `1e-6` | `1e-8` | `1e-10` |
+|---|---|---|---|
+| paper | 0.7 / 0.9 / cube 0.7 | 1.9 / 2.2 / cube 1.9 | 8.9 / refused / cube 8.9 |
+| two | 2.0 / 2.1 / bb 2.2 | 5.7 / 6.1 / cube 5.8 | 16.8 / refused / cube 16.9 |
+| flow | 31.3 / 16.8 / bb 16.8 | 122 / refused / cube 122 | both refused |
+| many | 28.6 / 24.5 / bb 24.4 | 88.8 / 80.1 / cube 88.2 | not run |
+
+Every plan was within `tol` (0.19–0.78 `tol·scale`). For Laplace the cube is 5–30%
+faster on the small problems and the black box 11–17% faster on "many"; for the
+Stokeslet the black box took 0.54 of the cube's time at `1e-6`. The
+black box is refused where its measured orders stop: its floors are 2.8e-9 and 1.25e-9
+of `S` for Laplace at `p = 12` and 3.6e-7 for the Stokeslet at `p = 10`, against the
+cube's 1.15e-9 for "flow". Its build is 1.4–3.5 times the cube's at these orders (SVDs
+of the translations). The planner chose within 10% of the faster: "two 1e-6" the black
+box at 2.2 against the cube's 2.0, and "many 1e-8" the cube, predicted 4% faster, at
+88.2 against the black box's 80.1. "many 1e-10" ended the session while planning, most
+likely at the job's 62.5 GB of host memory (not confirmed).
+
+**Parent pairs for the black box** (2026-12-14). On a device the black box's
+compressed translations go by pairs of parents, as the cube's dense ones do
+(`BBPairs` in `src/device_bbfmm.jl`; `DeviceBoxCode(…; pairs=false)` keeps the sibling
+groups and lists).
+- **What a pair is:** a parent P and a colleague Q of it, both with children. The far
+  pairs between their children all go through one product: Q's 8 children's compressed
+  multipoles (`8·rv` values, one stretch, since a node's children are consecutive) to
+  P's 8 children's compressed locals (`8·ru`), by the operator `S_κ` of Q's slot κ
+  around P (26 in 3D). `S_κ` is the slot's block of the sibling groups' wide operator,
+  zero where two children are neighbours, so the pairs need no new operators and the
+  same memory.
+- **How it runs:** per batch of up to `lb` pairs per slot, a gather of the source
+  blocks, one strided-batched GEMM over the 26 slots (`8ru × 8rv` by `8rv × lb`), and
+  per target parent a sum of its slots' results in a fixed order: deterministic, with
+  no atomics. The slots are sorted by their pair counts, so a batch's GEMM covers only
+  the slots that still have pairs.
+- **What it saves:** a sibling group multiplies all 26 slots of a target parent, also
+  the colleagues without children. On the A6000's planned trees 27–41% of the groups'
+  products were such zeros, and the parents with few children went to lists by offset,
+  0.4–1.3 ms more, 3.8 on the largest Stokes case (`bb_m2l_parts.jl`,
+  `logs/bb_m2l_parts_a6000.log`). Pairs multiply only the slots with children.
+- **The batch width:** each batch reads the whole stack of 26 operators again, so the
+  batches are as wide as the memory cap of the lists allows: up to 128 pairs per slot
+  the largest count rounded up, past it a multiple of 128 (cuBLAS's tile). On "two
+  1e-5" the translations took 2.5 ms at 16 pairs a batch and 0.87 at 128. One GEMM per
+  slot instead was no faster on large trees and three times slower on small ones.
+- **Where their time goes** (A6000, Float32, on the planner's plans, `bb_pairs_parts.jl`,
+  `logs/bb_pairs_parts_a6000.log`): the strided-batched GEMM takes 68–85% of the
+  translations, at 16.5–22.5 TFlop/s on all its columns, about half the card's Float32
+  peak, and 11–20.5 on the pairs alone (the batches pad them by 1.04–1.57); the per-target
+  sums 6–16%, the gathers 3–11%, the compression and expansion (`Vt`, `U`) 5–9%. The
+  groups' GEMMs ran at 14–22 TFlop/s on their columns, zeros included.
+- **Where they're used:** where every merged level part has on average 16 pairs per
+  slot (`_BB_PAIR_MIN`) and the stack fits the groups' budget. Smaller trees keep the
+  groups and lists, since a batch's padding there cost up to 3.7 times ("paper", 120
+  leaves). The cube's compressed translations (`compress=true`) go by the same pairs.
+
+An application and its translations, groups against pairs, ms, on the planner's
+black-box plans (`methods=[:bb]`; order, degree, `p`), and on an H100 in Float64 on
+the host cube planner's trees with the black box at a fixed `p`
+(`bench/method_comparison/bb_pairs_vs_groups.jl`, `logs/bb_pairs_a6000.log`,
+`logs/bb_pairs_blackwell.log`, `logs/bb_pairs_h100.log`):
+
+| case | plan | A6000, Float32: groups | pairs | pairs / groups | Blackwell, Float32: groups | pairs | pairs / groups |
+|---|---|---|---|---|---|---|---|
+| two 1e-3 | 7, 8, 6 | 0.713 (0.205) | 0.609 (0.088) | 0.85 | 0.427 (0.127) | 0.397 (0.071) | 0.93 |
+| two 1e-5 | 9, 11, 8 | 2.82 (1.30) | 2.44 (0.87) | 0.86 | 1.45 (0.56) | 1.28 (0.37) | 0.88 |
+| many 1e-3 | 6, 7, 6 | 4.75 (1.55) | 4.72 (1.48) | 0.99 | 2.19 (0.69) | 2.11 (0.59) | 0.96 |
+| many 1e-4 | 6, 7, 6 | 11.7 (5.10) | 10.5 (3.93) | 0.90 | 4.80 (2.05) | 4.07 (1.61) | 0.85 |
+| many 1e-5 | 9, 11, 8 | 22.7 (7.60) | 21.4 (6.02) | 0.94 | 8.78 (3.07) | 8.19 (2.54) | 0.93 |
+| flow 1e-3 | 7, 9, 6 | 3.07 (0.89) | 2.70 (0.52) | 0.88 | 1.62 (0.41) | 1.57 (0.28) | 0.97 |
+| flow 1e-4 | 9, 11, 8 | 6.43 (1.41) | 6.15 (1.14) | 0.96 | 3.22 (0.66) | 2.93 (0.42) | 0.91 |
+| flowmany 1e-3 | 6, 7, 7 | 33.0 (10.9) | 31.0 (9.11) | 0.94 | 12.6 (4.40) | 12.5 (3.50) | 0.99 |
+| flowmany 1e-4 | 8, 10, 7 | 94.8 (27.5) | 84.9 (18.9) | 0.89 | 33.0 (8.29) | 32.4 (7.80) | 0.98 |
+
+On the Blackwell also "many240 1e-3" (6, 7, `p` 5) 3.01 → 2.74 ms and "many240 1e-4"
+(6, 7, `p` 6) 6.82 → 6.51. "paper 1e-4" (120 leaves) has too few pairs and keeps the groups.
+
+| case, H100 PCIe, Float64 | plan | groups | pairs | pairs / groups |
+|---|---|---|---|---|
+| two 1e-7 | 12, 15, `p` 10 | 3.44 (0.86) | 3.29 (0.68) | 0.95 |
+| flow 1e-7 | 11, 13, `p` 11 | 31.5 (10.4) | 31.4 (10.6) | 1.00 |
+| paper 1e-9 | 16, 19, `p` 12 | 4.04 (1.45) | 3.78 (1.16) | 0.93 |
+| two 1e-9 | 13, 16, `p` 12 | 9.08 (3.24) | 8.11 (2.34) | 0.89 |
+
+The translations take 0.43–0.96 times the groups' time on the A6000, 0.56–0.95 on the
+Blackwell, 0.72–1.02 on the H100; an application 0.85–0.99, 0.85–0.99 and 0.89–1.00.
+The gain is least where the groups were nearly full (the Stokeslet at `p = 11` in
+Float64; "flowmany" on the Blackwell) and the products dominate either way. Their errors
+are the same: in Float32 5e-7 to 2e-6 of `max|u|` against the host's Float64 box code ("many
+1e-5": 2.2e-6 with the groups, 1.7e-6 with the pairs), in Float64 3–8e-15. Against the
+groups the pairs differ by 3.5e-16 to 2.6e-15 in Float64.
+
+Not done: the black box's wisdom on the host and in Float64 on a GPU, and on Metal.
 
 ## On a device
 
@@ -1226,6 +1343,14 @@ the error budget at `tol = 1e-3` and past it at `1e-4`; the Laplace cases stayed
 slower. The translations are 17 to 41% of an application here (the near field 55 to
 62%), so they bound what any change to them can give. The box code keeps the parent
 pairs (`compress=false`, the default; `bench/method_comparison/boxcode_translations.jl`).
+With the compressed translations by parent pairs too (`compress=true`, `pairs=true`,
+"Parent pairs for the black box" below), on an RTX PRO 6000 Blackwell in Float32 they
+took 0.80–0.99 times the compressed groups' time but still 0.77–1.25 times the dense
+parent pairs': faster only on "two 1e-5" (`p = 8`, 1.00 against 1.30 ms), within 4% on
+the Laplace cases at `p = 4` and 6 and on "flowmany 1e-3", 12 and 25% slower on "flow",
+with the Stokes flows' rounding 5–10 times the dense pairs' (8–10e-6 of `max|u|`). So
+the default stays (`bench/method_comparison/cube_compressed_pairs.jl`,
+`logs/cube_compressed_pairs_blackwell.log`).
 
 ### On CUDA
 
