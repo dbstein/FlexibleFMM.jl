@@ -597,10 +597,10 @@ function m2l_level!(pL::AbstractMatrix, m::HarmonicMethod, ops::LevelOperators,
     end
     return pL
 end
-# the class lists of the level starting at node `lo`, built once per state (they
-# depend on the tree and the classes only)
+# the class lists of the level starting at node `lo`, built once per state and interaction
+# list: the tree's, or with `empty_leaves=false` its restriction to the targets with points
 function _class_lists(state::FMMState, il::InteractionList, class::Vector{Int}, nclass::Int, lo::Int)
-    key = (:class_lists, lo)
+    key = (:class_lists, lo, objectid(il))
     v = get(state.scratch, key, nothing)
     if v === nothing
         v = class_lists(il, class, nclass, lo)
