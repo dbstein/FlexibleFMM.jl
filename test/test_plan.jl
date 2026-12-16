@@ -225,6 +225,13 @@ end
     @test _fit(A, A * x) ≈ x rtol = 1e-12
     # a line whose least squares intercept is negative: through the origin instead, slope Σxy/Σx² = 27/30
     @test _nnls([1.0 1; 1 2; 1 3; 1 4], [0.5, 1.6, 2.7, 3.8]) ≈ [0, 0.9] atol = 1e-14
+    # columns 10¹⁰ apart, the second's least squares coefficient negative: the first's alone (the host's near field
+    # at order 10 on a Genoa node, its calls and r²·pairs; the coefficients were all dropped, unscaled)
+    X = Float64[4 1.0e9; 23 1.3908e10; 8 1.0648e10; 28 3.1374e10; 36 5.5412e10; 47 9.7336e10]
+    y = [0.0084, 0.0209, 0.00839, 0.0312, 0.0405, 0.0461]
+    z = (X[:, 1] ./ y) \ ones(6)
+    @test _fit(X, y) ≈ [z, 0] rtol = 1e-12
+    @test _fit(X .* [1 1e-10], y) ≈ [z, 0] rtol = 1e-12
     # against every support: the least residual of the nonnegative least squares solutions on each (none: y)
     for _ in 1:20
         A = randn(rng, 12, 4)

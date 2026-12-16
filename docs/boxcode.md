@@ -513,6 +513,46 @@ large problems: 239 s for flowmany at `1e-4`, against a 28 s build, and 163 s fo
 Laplace's "many" at `1e-5` on the same machine; 73 s and 29 s since 2026-12-14
 ("Setup: the plan and the build", below).
 
+**On the 96-core Genoa node** (2026-12-16, Laplace's wisdom, Float64, OpenBLAS), the
+host and the CPU backend (POCL) were calibrated at `-t 94` with the threads pinned
+(`JULIA_EXCLUSIVE=1`) and at `-t 96` unpinned: 10 to 11 minutes on the host, 21 to 22
+on the CPU backend. The fit's nonnegative least squares (`_nnls`) had dropped
+coefficients that fell below a tolerance in the units of its columns: on the host the
+near field's calls (~10³) and its `r²·pairs` (~10¹³, relative to the time) set it near
+1, and every near-field coefficient from order 10 up came out zero, the model's time
+0.02 to 0.57 of the measured. The x86 host wisdom measured before 2026-12-16 (the
+Icelake node's of 2026-12-14 too) has these zeros; the shipped M3 Max wisdom, Metal's,
+CUDA's and the CPU backend's do not. `_nnls` now scales its columns to unit norm, and
+the host's unit trees are 0.67 to 1.23 of the measured but the smallest (64 leaves,
+0.24 to 0.55 at the high orders). The bench's planned runs (`bench/volume/bench.jl
+problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate`; flow is the Stokeslet's,
+from Laplace's wisdom scaled), predicted over measured time:
+
+| wisdom, session | paper 1e-3, 1e-5 | two | many | flow |
+|---|---|---|---|---|
+| host, Genoa's, `-t 94` pinned | 0.75, 0.65 | 0.66, 0.67 | 1.02, 1.19 | 1.42, 1.28 |
+| host, Genoa's, `-t 96` | 0.79, 0.62 | 0.63, 0.56 | 1.04, 1.12 | 1.37, 1.01 |
+| host, the shipped M3 Max's, `-t 96` | 1.10, 0.76 | 2.0, 1.79 | 3.50, 3.62 | 1.97, 2.42 |
+| CPU backend, Genoa's, `-t 94` pinned | 1.10, 0.50 | 0.70, 0.82 | 1.48, 1.39 | 0.97, 1.15 |
+| CPU backend, Genoa's, `-t 96` | 0.85, 0.63 | 0.75, 0.66 | 1.38, 1.80 | 1.07, 0.86 |
+| CPU backend, of 2026-12-14 (before the near field by threads), `-t 96` | 2.9, 1.27 | 1.81, 1.04 | 1.54, 1.73 | 1.42, 1.50 |
+
+The times are near; the choices are no better. At `-t 96` the host's own wisdom chose
+as the shipped one in four cases, faster in two ("many 1e-5" 129 ms against 143,
+"flow 1e-3" 43 against 50) and slower in two ("paper 1e-5" 18.5 against 14.5, "two
+1e-5" 27 against 22); the CPU backend's chose as its wisdom of 2026-12-14 in six,
+slower in two ("two 1e-5" 28.7 against 25.2 ms, "flow 1e-5" 188 against 161), both a
+higher order on fewer leaves. The model's error depends on the tree's size, and it is
+larger than the candidates' differences: on the CPU backend the unit trees ran 0.38 to
+1.53 of the model by stage. The passes (`pass[1] + pass[2]·m2l`) are underpredicted on
+the adaptive trees of 428 to 1562 leaves (0.32 to 0.9) and overpredicted on the
+largest (4096 leaves, 1.3 to 1.5): each level reads the translations' operators again,
+about 1.9 ms a level at `p = 8` and 5.5 at `p = 10` fitted as a term of their own,
+which a line in the translations' count cannot follow. The near field by threads is
+underpredicted on the 64-leaf tree (0.38 to 0.63; some 27 tasks for 94 threads) and
+overpredicted by 1.2 to 1.3 on the largest, and "many" (14 to 16 thousand leaves) is
+four times the largest unit tree. The scripts' logs: `bench/method_comparison/logs/planner_genoa.log`.
+
 The Stokeslet's 3×3 blocks could be applied with fewer products, by their symmetry
 or as four Laplace far fields. Measured on an RTX A6000 at the planner's plans, the
 first would gain at most 1.13×, and the second at most 1.4× at `tol ≈ 1e-3` with a
@@ -1657,7 +1697,8 @@ under a millisecond. On the Icelake node it is 1.0 to 1.45 times the host's, mos
 products, with `Y` (1.2 GB) written to memory and read back where the host's near field
 adds into its targets in cache; tasks of 128 colleagues were about 10% slower than of
 256 there too. The planner's device counts (`_device_counts`) model the kernels' near
-field: the CPU backend's wisdom needs `calibrate_boxcode` again.
+field; the CPU backend's wisdom of the Genoa node, measured again with the near field by
+threads, is in "The planner" above, with how far its model follows it.
 
 Tried and left:
 

@@ -465,6 +465,11 @@ end
 
 # x ≥ 0 minimizing |A·x − y| (Lawson and Hanson's active set)
 function _nnls(A::AbstractMatrix{Float64}, y::AbstractVector{Float64})
+    # in columns of unit norm (the solution is the same): `tol` below is in units of A, and drops the coefficients of
+    # the step that fall below it. Unscaled, the host's near field (its calls ~10³ against r²·pairs ~10¹³ relative to
+    # the time) had tol ≈ 1 and its coefficients (~10⁻³ and 10⁻¹³) all dropped, the fit zero from order 10 up
+    s = [(c = norm(view(A, :, j)); c > 0 ? c : 1.0) for j in axes(A, 2)]
+    A = A ./ permutedims(s)
     n = size(A, 2)
     x = zeros(n)
     P = falses(n)
@@ -487,7 +492,7 @@ function _nnls(A::AbstractMatrix{Float64}, y::AbstractVector{Float64})
         end
         g = A' * (y - A * x)
     end
-    return x
+    return x ./ s
 end
 # the nonnegative least squares fit of the times y by the columns of X, in relative error
 _fit(X::AbstractMatrix{<:Real}, y::AbstractVector{<:Real}) = _nnls(Float64.(X) ./ Float64.(y), ones(length(y)))

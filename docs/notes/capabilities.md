@@ -1,9 +1,10 @@
 # What is implemented: methods, kernels, devices, planning
 
-As of 2026-12-15 (`ka-cpu-perf`: the KernelAbstractions CPU path, the host's threaded
+As of 2026-12-16 (`ka-cpu-perf`: the KernelAbstractions CPU path, the host's threaded
 loops, the host box code's products on Julia threads and the device box code's on the
 CPU backend, BLAS held through the device box code's application there and its near
-field by threads, on top of `boxcode-cuda`).
+field by threads, on top of `boxcode-cuda`; the Genoa node's wisdom, and the fix of
+the wisdom's fit).
 Kept up to date as capabilities change.
 Where no test covered a combination, it was run once on an RTX A6000 on 2026-12-11
 and is marked "checked".
@@ -137,7 +138,18 @@ The package has two solvers on one tree and one set of translation passes:
     until that backend is calibrated in Float64 (done on an H100).
   - Wisdom shipped: Apple M3 Max, host Float64 and Metal Float32, Laplace only (the
     Stokeslet's is scaled from it). Other machines run `calibrate_boxcode`: 23
-    minutes for Laplace and 41 for the Stokeslet on an A6000.
+    minutes for Laplace and 41 for the Stokeslet on an A6000; on the Genoa node 10 to
+    11 for the host and 21 to 22 for the CPU backend (Laplace, 2026-12-16, at `-t 94`
+    pinned and `-t 96`).
+  - On the 96-core Genoa node its predicted times are 0.56 to 1.42 of the measured on
+    the host and 0.50 to 1.80 on the CPU backend (the shipped wisdom's 0.76 to 3.6),
+    but its choices are no better than the shipped wisdom's on the host or the CPU
+    backend's older wisdom: as fast in 10 of 16 cases, 1.14 to 1.28 times slower in
+    four, 0.86 to 0.90 in two. The device model's error grows with the tree's size (the
+    passes' operators read once a level; the near field by threads idle on small
+    trees), and the unit trees end at 4096 leaves (`docs/boxcode.md`, "The planner").
+  - The x86 host wisdom measured before 2026-12-16 has its near field zero from order
+    10 or 11 up (a fit's tolerance, fixed): measure it again.
   - In Float32 it refuses tolerances below about 1e-5 of the potential's scale; for
     the Stokeslet about 3e-5 with the cube and 1.2e-5 with the black box.
   - Planning takes 1 to 7 s on small and mid problems and 29 to 73 s on the largest

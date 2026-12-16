@@ -1,0 +1,167 @@
+# The box code's wisdom of the Genoa node (worker7217, 2x AMD EPYC 9474F, 96 cores), 2026-12-16, Julia 1.12.6, OpenBLAS,
+# Laplace3D in Float64: calibrate_boxcode(; device, verbose=true) in a fresh process, then
+#   bench/volume/bench.jl device=cpu|ka_cpu wisdom=… problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate
+# each under OPENBLAS_THREAD_TIMEOUT=4 numactl --interleave=all, at -t 94 with JULIA_EXCLUSIVE=1 or -t 96 unpinned.
+# The host's calibrations are those after the fix of _nnls (its first, at -t 94, had the near field zero from order 10 up).
+# Only the lines per basis of the calibrations (the model's time over the measured application on each unit tree) are kept.
+
+=================== calibrate ka -t 94 pinned=1 -> genoa_ka_new.toml (Wed Dec 16 06:23:50 EST 2026)
+2026-12-16T06:24:03.946: threads 94, BLAS libopenblas64_.so, KA CPU, Julia 1.12.6, JULIA_EXCLUSIVE=1
+  order 6, degree -: the model over the application, [0.8, 0.87, 0.94, 0.96, 1.32, 1.87]
+  order 7, degree -: the model over the application, [0.82, 0.9, 0.94, 0.98, 1.28, 1.45]
+  order 8, degree -: the model over the application, [0.78, 0.88, 0.91, 0.98, 1.3, 1.74]
+  order 9, degree -: the model over the application, [0.79, 0.86, 0.89, 1.0, 1.29, 1.36]
+  order 10, degree -: the model over the application, [0.76, 0.82, 0.89, 1.0, 1.06, 1.3]
+  order 11, degree -: the model over the application, [0.78, 0.81, 0.95, 1.02, 1.08]
+  order 12, degree -: the model over the application, [0.65, 0.81, 0.96, 1.0, 1.14]
+  order 13, degree -: the model over the application, [0.56, 0.8, 0.99, 1.01, 1.19]
+  order 14, degree -: the model over the application, [0.51, 0.81, 0.96, 1.25]
+  order 16, degree -: the model over the application, [0.43, 0.78, 0.96, 1.3]
+  order 6, degree 7: the model over the application, [0.77, 0.88, 0.91, 0.96, 1.38, 2.15]
+  order 6, degree 8: the model over the application, [0.83, 0.85, 0.91, 0.99, 1.37, 1.99]
+  order 8, degree 10: the model over the application, [0.86, 0.86, 0.96, 0.98, 1.25, 1.75]
+  order 10, degree 12: the model over the application, [0.77, 0.86, 0.88, 0.97, 1.24, 1.44]
+  order 12, degree 14: the model over the application, [0.74, 0.82, 0.86, 0.96, 1.25, 1.5]
+  order 14, degree 16: the model over the application, [0.74, 0.8, 0.87, 1.01, 1.08, 1.24]
+  order 16, degree 18: the model over the application, [0.74, 0.81, 0.92, 1.01, 1.01]
+calibrated in 1282 s
+=================== bench device=ka_cpu wisdom=genoa_ka_new.toml -t 94 pinned=1 (Wed Dec 16 06:45:28 EST 2026)
+CPU znver4 (96 hardware threads, code for native), Julia threads 94, GC threads 94, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 96 cores
+wisdom of Laplace3D for ("POCLBackend", 94, "Float64", "libopenblas64_.so"): this session's BoxWisdom(POCLBackend, 94 threads, Float64, AMD EPYC 9474F 48-Core Processor, 2026-12-16: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("POCLBackend", 94, "Float64", "libopenblas64_.so"): this session's BoxWisdom(POCLBackend, 94 threads, Float64, AMD EPYC 9474F 48-Core Processor, 2026-12-16: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.91 build   1.13 first  0.2650 run   0.0029 s |   20.88 M/s | off  0.27 tol·scale | pred run   0.0032 off  0.84
+paper     tol 1e-05 estimate  | q 11 n 14 p10   rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.80 build   3.87 first  0.8529 run   0.0119 s |   13.40 M/s | off  0.05 tol·scale | pred run   0.0060 off  0.14
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.82 build   0.57 first  0.3108 run   0.0050 s |   60.03 M/s | off  0.31 tol·scale | pred run   0.0035 off  0.97
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.86 build   1.62 first  0.3160 run   0.0165 s |   61.54 M/s | off  0.31 tol·scale | pred run   0.0136 off  1.00
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.30 build   0.88 first  0.0309 run   0.0299 s |  110.77 M/s | off  0.53 tol·scale | pred run   0.0444 off  1.00
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  13.86 build   2.25 first  0.4307 run   0.1204 s |   95.65 M/s | off  0.60 tol·scale | pred run   0.1677 off  0.99
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.31 build   8.91 first  0.3475 run   0.0323 s |   32.72 M/s | off  0.48 tol·scale | pred run   0.0312 off  0.88
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.03 build  14.74 first  0.8722 run   0.0973 s |   27.45 M/s | off  0.41 tol·scale | pred run   0.1117 off  0.92
+=================== calibrate host -t 94 pinned=1 -> genoa_host.toml (Wed Dec 16 07:05:17 EST 2026)
+2026-12-16T07:05:18.783: threads 94, BLAS libopenblas64_.so, host, Julia 1.12.6, JULIA_EXCLUSIVE=1
+  order 6, degree -: the model over the application, [0.71, 0.76, 0.8, 0.92, 1.0, 1.16]
+  order 7, degree -: the model over the application, [0.73, 0.74, 0.75, 0.79, 0.86, 1.22]
+  order 8, degree -: the model over the application, [0.76, 0.8, 0.82, 0.82, 0.84, 1.16]
+  order 9, degree -: the model over the application, [0.67, 0.77, 0.82, 0.84, 0.93, 1.19]
+  order 10, degree -: the model over the application, [0.55, 0.83, 0.87, 0.89, 0.97, 1.17]
+  order 11, degree -: the model over the application, [0.49, 0.89, 0.89, 1.01, 1.01]
+  order 12, degree -: the model over the application, [0.41, 0.88, 0.89, 1.01, 1.08]
+  order 13, degree -: the model over the application, [0.36, 0.86, 0.96, 1.01, 1.11]
+  order 14, degree -: the model over the application, [0.31, 0.85, 1.01, 1.13]
+  order 16, degree -: the model over the application, [0.24, 0.71, 1.02, 1.23]
+  order 6, degree 7: the model over the application, [0.73, 0.74, 0.83, 0.97, 1.16, 1.2]
+  order 6, degree 8: the model over the application, [0.7, 0.75, 0.81, 0.95, 1.1, 1.21]
+  order 8, degree 10: the model over the application, [0.69, 0.71, 0.77, 0.83, 0.94, 1.16]
+  order 10, degree 12: the model over the application, [0.68, 0.72, 0.78, 0.79, 0.82, 1.21]
+  order 12, degree 14: the model over the application, [0.74, 0.74, 0.82, 0.84, 0.85, 1.21]
+  order 14, degree 16: the model over the application, [0.61, 0.76, 0.79, 0.87, 0.88, 1.21]
+  order 16, degree 18: the model over the application, [0.55, 0.79, 0.89, 0.9, 1.02]
+calibrated in 621 s
+=================== bench device=cpu wisdom=genoa_host.toml -t 94 pinned=1 (Wed Dec 16 07:15:41 EST 2026)
+CPU znver4 (96 hardware threads, code for native), Julia threads 94, GC threads 94, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 96 cores
+wisdom of Laplace3D for ("host", 94, "Float64", "libopenblas64_.so"): this session's BoxWisdom(host, 94 threads, Float64, AMD EPYC 9474F 48-Core Processor, 2026-12-16: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 94, "Float64", "libopenblas64_.so"): this session's BoxWisdom(host, 94 threads, Float64, AMD EPYC 9474F 48-Core Processor, 2026-12-16: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.85 build   1.18 first  0.0121 run   0.0036 s |   17.24 M/s  0.180 /core | off  0.27 tol·scale | pred run   0.0027 off  0.84
+paper     tol 1e-05 estimate  | q  8 n 10 p8    rt 2.0e-04 | L  5 leaves      736 N     376832 | plan   1.17 build   1.33 first  0.1026 run   0.0162 s |   23.20 M/s  0.242 /core | off  0.23 tol·scale | pred run   0.0105 off  0.48
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   1.21 build   0.47 first  0.0149 run   0.0047 s |   64.20 M/s  0.669 /core | off  0.31 tol·scale | pred run   0.0031 off  0.97
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.92 build   1.48 first  0.0375 run   0.0200 s |   50.93 M/s  0.530 /core | off  0.31 tol·scale | pred run   0.0134 off  1.00
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   5.59 build   0.51 first  0.1795 run   0.0372 s |   89.01 M/s  0.927 /core | off  0.53 tol·scale | pred run   0.0378 off  1.00
+many      tol 1e-05 estimate  | q 10 n 12 p6    rt 4.7e-05 | L  8 leaves    14176 N   14176000 | plan  13.27 build   2.12 first  0.3090 run   0.1161 s |  122.09 M/s  1.272 /core | off  0.34 tol·scale | pred run   0.1380 off  0.98
+flow      tol 1e-03 estimate  | q  7 n  9 p6    rt 4.8e-03 | L  6 leaves      869 N     894201 | plan   2.37 build   3.59 first  0.0598 run   0.0377 s |   23.74 M/s  0.247 /core | off  0.36 tol·scale | pred run   0.0535 off  0.92
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.01 build  12.56 first  0.1310 run   0.1074 s |   24.87 M/s  0.259 /core | off  0.41 tol·scale | pred run   0.1372 off  0.92
+=================== bench device=ka_cpu wisdom=genoa_ka.toml -t 96 pinned=0 (Wed Dec 16 07:18:36 EST 2026)
+# (genoa_ka.toml here: the CPU backend's wisdom of 2026-12-14, before the near field by threads; genoa_ka_new.toml is now genoa_ka.toml)
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 96 cores
+wisdom of Laplace3D for ("POCLBackend", 96, "Float64", "libopenblas64_.so"): this session's BoxWisdom(POCLBackend, 96 threads, Float64, AMD EPYC 9474F 48-Core Processor, 2026-12-14: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("POCLBackend", 96, "Float64", "libopenblas64_.so"): this session's BoxWisdom(POCLBackend, 96 threads, Float64, AMD EPYC 9474F 48-Core Processor, 2026-12-14: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   1.08 build   1.15 first  0.2777 run   0.0032 s |   18.97 M/s | off  0.27 tol·scale | pred run   0.0092 off  0.84
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.83 build   3.16 first  0.7593 run   0.0105 s |   15.19 M/s | off  0.05 tol·scale | pred run   0.0133 off  0.16
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.89 build   0.64 first  0.3354 run   0.0059 s |   51.61 M/s | off  0.31 tol·scale | pred run   0.0107 off  0.97
+two       tol 1e-05 estimate  | q 10 n 13 p6    rt 4.2e-05 | L  6 leaves      883 N     883000 | plan   1.90 build   2.02 first  0.3263 run   0.0252 s |   35.01 M/s | off  0.31 tol·scale | pred run   0.0261 off  0.86
+many      tol 1e-03 estimate  | q  6 n  8 p4    rt 5.0e-03 | L  9 leaves    13994 N    3022704 | plan   4.51 build   0.87 first  0.0600 run   0.0440 s |   68.63 M/s | off  0.40 tol·scale | pred run   0.0678 off  0.99
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  14.42 build   2.19 first  0.5171 run   0.1675 s |   68.75 M/s | off  0.60 tol·scale | pred run   0.2899 off  0.99
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.30 build   8.74 first  0.3824 run   0.0476 s |   22.25 M/s | off  0.48 tol·scale | pred run   0.0676 off  0.88
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.49 build  14.91 first  0.9789 run   0.1613 s |   16.55 M/s | off  0.41 tol·scale | pred run   0.2423 off  0.92
+=================== calibrate ka -t 96 pinned=0 -> genoa_ka_new.toml (Wed Dec 16 07:23:18 EST 2026)
+2026-12-16T07:23:19.949: threads 96, BLAS libopenblas64_.so, KA CPU, Julia 1.12.6, JULIA_EXCLUSIVE=-
+  order 6, degree -: the model over the application, [0.59, 0.67, 0.69, 0.89, 1.39, 1.61]
+  order 7, degree -: the model over the application, [0.67, 0.7, 0.72, 0.88, 1.16, 1.26]
+  order 8, degree -: the model over the application, [0.65, 0.66, 0.73, 0.83, 1.27, 1.53]
+  order 9, degree -: the model over the application, [0.63, 0.66, 0.68, 0.89, 1.22, 1.28]
+  order 10, degree -: the model over the application, [0.59, 0.59, 0.82, 0.88, 0.93, 1.29]
+  order 11, degree -: the model over the application, [0.73, 0.79, 0.81, 0.87, 0.99]
+  order 12, degree -: the model over the application, [0.7, 0.72, 0.92, 0.93, 1.01]
+  order 13, degree -: the model over the application, [0.59, 0.69, 0.84, 0.86, 1.07]
+  order 14, degree -: the model over the application, [0.55, 0.73, 0.87, 1.24]
+  order 16, degree -: the model over the application, [0.47, 0.73, 0.82, 1.28]
+  order 6, degree 7: the model over the application, [0.62, 0.7, 0.73, 0.74, 1.27, 1.83]
+  order 6, degree 8: the model over the application, [0.55, 0.68, 0.7, 0.86, 1.3, 1.66]
+  order 8, degree 10: the model over the application, [0.62, 0.7, 0.74, 0.85, 1.23, 1.5]
+  order 10, degree 12: the model over the application, [0.62, 0.67, 0.7, 0.79, 1.14, 1.29]
+  order 12, degree 14: the model over the application, [0.63, 0.64, 0.72, 0.96, 1.24, 1.32]
+  order 14, degree 16: the model over the application, [0.65, 0.67, 0.72, 0.87, 1.0, 1.25]
+  order 16, degree 18: the model over the application, [0.67, 0.71, 0.78, 0.81, 0.87]
+calibrated in 1326 s
+=================== bench device=ka_cpu wisdom=genoa_ka_new.toml -t 96 pinned=0 (Wed Dec 16 07:45:27 EST 2026)
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 96 cores
+wisdom of Laplace3D for ("POCLBackend", 96, "Float64", "libopenblas64_.so"): this session's BoxWisdom(POCLBackend, 96 threads, Float64, AMD EPYC 9474F 48-Core Processor, 2026-12-16: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("POCLBackend", 96, "Float64", "libopenblas64_.so"): this session's BoxWisdom(POCLBackend, 96 threads, Float64, AMD EPYC 9474F 48-Core Processor, 2026-12-16: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.87 build   1.15 first  0.2778 run   0.0033 s |   18.50 M/s | off  0.27 tol·scale | pred run   0.0028 off  0.84
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.91 build   3.52 first  0.7939 run   0.0106 s |   15.12 M/s | off  0.05 tol·scale | pred run   0.0067 off  0.16
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.92 build   0.57 first  0.3201 run   0.0057 s |   53.36 M/s | off  0.31 tol·scale | pred run   0.0043 off  0.97
+two       tol 1e-05 estimate  | q 13 n 16 p8    rt 1.4e-04 | L  5 leaves      372 N     817284 | plan   2.14 build   5.85 first  0.4561 run   0.0287 s |   28.46 M/s | off  0.69 tol·scale | pred run   0.0188 off  0.98
+many      tol 1e-03 estimate  | q  7 n  9 p4    rt 5.0e-03 | L  8 leaves    11271 N    3865953 | plan   5.50 build   0.99 first  0.3921 run   0.0437 s |   88.50 M/s | off  0.37 tol·scale | pred run   0.0602 off  0.98
+many      tol 1e-05 estimate  | q 10 n 12 p6    rt 4.7e-05 | L  8 leaves    14176 N   14176000 | plan  15.14 build   2.50 first  0.4672 run   0.1682 s |   84.29 M/s | off  0.34 tol·scale | pred run   0.3034 off  0.98
+flow      tol 1e-03 estimate  | q 10 n 12 p6    rt 6.4e-03 | L  5 leaves      372 N    1116000 | plan   2.67 build  11.70 first  0.3807 run   0.0475 s |   23.48 M/s | off  0.30 tol·scale | pred run   0.0509 off  0.63
+flow      tol 1e-05 estimate  | q 12 n 15 p8    rt 6.1e-05 | L  5 leaves      589 N    3053376 | plan   3.34 build  30.46 first  1.0101 run   0.1884 s |   16.21 M/s | off  0.29 tol·scale | pred run   0.1627 off  0.88
+=================== calibrate host -t 96 pinned=0 -> genoa_host.toml (Wed Dec 16 07:50:36 EST 2026)
+2026-12-16T07:50:37.756: threads 96, BLAS libopenblas64_.so, host, Julia 1.12.6, JULIA_EXCLUSIVE=-
+  order 6, degree -: the model over the application, [0.66, 0.71, 0.74, 0.83, 1.02, 1.08]
+  order 7, degree -: the model over the application, [0.66, 0.7, 0.73, 0.77, 0.88, 1.12]
+  order 8, degree -: the model over the application, [0.74, 0.74, 0.79, 0.79, 0.88, 1.04]
+  order 9, degree -: the model over the application, [0.74, 0.75, 0.81, 0.81, 0.86, 1.0]
+  order 10, degree -: the model over the application, [0.61, 0.78, 0.8, 0.82, 0.91, 1.2]
+  order 11, degree -: the model over the application, [0.53, 0.9, 0.93, 0.96, 0.96]
+  order 12, degree -: the model over the application, [0.44, 0.78, 0.82, 0.98, 1.13]
+  order 13, degree -: the model over the application, [0.37, 0.81, 0.9, 1.0, 1.06]
+  order 14, degree -: the model over the application, [0.31, 0.75, 0.92, 1.17]
+  order 16, degree -: the model over the application, [0.25, 0.61, 0.91, 1.27]
+  order 6, degree 7: the model over the application, [0.7, 0.71, 0.76, 0.89, 1.04, 1.3]
+  order 6, degree 8: the model over the application, [0.68, 0.7, 0.76, 0.87, 0.99, 1.16]
+  order 8, degree 10: the model over the application, [0.61, 0.63, 0.72, 0.78, 1.03, 1.13]
+  order 10, degree 12: the model over the application, [0.69, 0.69, 0.72, 0.74, 0.93, 1.11]
+  order 12, degree 14: the model over the application, [0.69, 0.69, 0.77, 0.8, 0.85, 1.04]
+  order 14, degree 16: the model over the application, [0.65, 0.74, 0.75, 0.78, 0.79, 1.19]
+  order 16, degree 18: the model over the application, [0.59, 0.79, 0.8, 0.81, 0.94]
+calibrated in 644 s
+=================== bench device=cpu wisdom=genoa_host.toml -t 96 pinned=0 (Wed Dec 16 08:01:24 EST 2026)
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 96 cores
+wisdom of Laplace3D for ("host", 96, "Float64", "libopenblas64_.so"): this session's BoxWisdom(host, 96 threads, Float64, AMD EPYC 9474F 48-Core Processor, 2026-12-16: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 96, "Float64", "libopenblas64_.so"): this session's BoxWisdom(host, 96 threads, Float64, AMD EPYC 9474F 48-Core Processor, 2026-12-16: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.84 build   0.94 first  0.0117 run   0.0038 s |   16.31 M/s  0.170 /core | off  0.27 tol·scale | pred run   0.0030 off  0.84
+paper     tol 1e-05 estimate  | q  8 n 10 p8    rt 2.0e-04 | L  5 leaves      736 N     376832 | plan   1.09 build   1.14 first  0.0939 run   0.0185 s |   20.38 M/s  0.212 /core | off  0.23 tol·scale | pred run   0.0114 off  0.48
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.99 build   0.41 first  0.0207 run   0.0052 s |   58.41 M/s  0.608 /core | off  0.31 tol·scale | pred run   0.0033 off  0.97
+two       tol 1e-05 estimate  | q  9 n 11 p6    rt 2.8e-05 | L  6 leaves     1296 N     944784 | plan   2.04 build   1.33 first  0.0490 run   0.0272 s |   34.71 M/s  0.362 /core | off  0.32 tol·scale | pred run   0.0151 off  0.99
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   6.39 build   0.56 first  0.1889 run   0.0398 s |   83.08 M/s  0.865 /core | off  0.53 tol·scale | pred run   0.0413 off  1.00
+many      tol 1e-05 estimate  | q 10 n 12 p6    rt 4.7e-05 | L  8 leaves    14176 N   14176000 | plan  14.70 build   2.15 first  0.3667 run   0.1288 s |  110.09 M/s  1.147 /core | off  0.34 tol·scale | pred run   0.1441 off  0.98
+flow      tol 1e-03 estimate  | q  7 n  9 p6    rt 4.8e-03 | L  6 leaves      869 N     894201 | plan   2.57 build   3.55 first  0.1599 run   0.0429 s |   20.85 M/s  0.217 /core | off  0.36 tol·scale | pred run   0.0588 off  0.92
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.21 build  12.97 first  0.2276 run   0.1526 s |   17.49 M/s  0.182 /core | off  0.41 tol·scale | pred run   0.1546 off  0.92
+=================== done (Wed Dec 16 08:04:21 EST 2026)
+=================== bench device=cpu, the shipped wisdom, -t 96 (Wed Dec 16 08:04:40 EST 2026)
+CPU znver4 (96 hardware threads, code for native), Julia threads 96, GC threads 96, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 96 cores
+wisdom of Laplace3D for ("host", 96, "Float64", "libopenblas64_.so"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 96, "Float64", "libopenblas64_.so"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   1.01 build   1.30 first  0.0177 run   0.0041 s |   15.04 M/s  0.157 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   1.03 build   2.85 first  0.0292 run   0.0145 s |   11.04 M/s  0.115 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   1.24 build   0.42 first  0.0137 run   0.0051 s |   59.50 M/s  0.620 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.96 build   1.78 first  0.0334 run   0.0221 s |   46.06 M/s  0.480 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.63 build   0.53 first  0.1829 run   0.0413 s |   80.00 M/s  0.833 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  13.16 build   1.64 first  0.5622 run   0.1427 s |   80.74 M/s  0.841 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.49 build   7.67 first  0.0668 run   0.0499 s |   21.21 M/s  0.221 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.62 build  12.94 first  0.1736 run   0.1449 s |   18.43 M/s  0.192 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
