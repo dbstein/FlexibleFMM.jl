@@ -1,27 +1,39 @@
 # The planner (src/volume/plan.jl, calibrate.jl). Its error model: the tables, and the prediction of the error off the
 # nodes against an exact solution, in Float64 and in Float32. Its cost model: the work counted on the tree alone
-# against the built box codes, the shared tables, the fits and the interpolation against exact solutions, the stages'
-# formulas, the wisdom's store under concurrent use and on disk, and the calibration's run on the CPU. The planner: its
-# pieces against exact values, its promise against the exact solution (host, and the CPU's device in Float32), its
-# choices on wisdom made by hand, and BoxCode's `plan`.
-using FlexibleFMM: _predicted_error, _kappa, _far, _rho, _delivered, _ladder, _PLAN_KAPPA, _PLAN_FAR, _PLAN_RHO32,
+# against the built box codes, the shared tables, the fits and the interpolation against exact values, the stages'
+# formulas, the wisdom's store under concurrent use and on disk, and the calibration's arguments. The planner: its
+# pieces against exact values, its promise against the exact solution (host, and the CPU's device in Float32; the
+# Stokeslet's), its choices on wisdom made by hand, and BoxCode's `plan`. One order (6) wherever the order is free: the
+# error model's grid, the full planner and the calibration's runs are in test/extended/boxcode_*.jl.
+using FlexibleFMM: _predicted_error, _kappa, _far, _rho, _delivered, _PLAN_KAPPA, _PLAN_FAR, _PLAN_RHO32,
     leaf_tensor_nodes, center, width, _host_counts, _device_counts, _leaf_rows, _near_len, _fine_len, _boxcode,
     near_tables, _nnls, _fit, _interpolate, BoxWisdom, _basis_costs, _basis_rows, _family_size, _predicted_stages,
     _predicted_time, _predicted_build, _register_wisdom!, _wisdom, _wisdom_key, _read_wisdom, _WISDOM, _WISDOM_LOCK,
     _blas_name, _GHAT6, _modeled, _rungs, _leaf_budget, _session_key, _plan_wisdom, _DEFAULT_WISDOM, self_colleague_slot,
-    _PLAN_KAPPA_STOKES, _PLAN_FAR_STOKES, _PLAN_RHO32_STOKES, _GHAT6_STOKES, _field_max, _sample!, DensityRule, _refine
-using Random: Xoshiro
+    _PLAN_KAPPA_STOKES, _PLAN_FAR_STOKES, _PLAN_RHO32_STOKES, _GHAT6_STOKES, _field_max, _sample!, DensityRule, _refine,
+    _calibration_trees
 
+# The name of KernelAbstractions' CPU backend, which the wisdom of a CPU device is filed under: CPU in KA 0.9,
+# POCLBackend in 0.10
+const CPU_BACKEND = string(nameof(FlexibleFMM.CPU))
+
+# u = exp(-|x - c|²/σ²) at the center of the unit box, σ² = 1/160, and f = -Δu; u is below 1e-16 on the walls, so u is
+# the free-space potential of f
+const PLAN_σ2 = 1 / 160
+const PLAN_C = P3(0.5, 0.5, 0.5)
+gauss_u(x) = exp(-sum(abs2, x - PLAN_C) / PLAN_σ2)
+gauss_f(x, y, z) = (r2 = sum(abs2, P3(x, y, z) - PLAN_C); (6 / PLAN_σ2 - 4r2 / PLAN_σ2^2) * exp(-r2 / PLAN_σ2))
 # A Stokes flow of the Gaussian ψ = exp(-|x - c|²/σ²): u = ∇ψ × e, the Stokeslet potential of f = ∇(-Δψ) × e + ∇p for
 # the pressure p = b·exp(-|x - c|²/σ²) (u and p decay, and are below 1e-16 on the walls of the unit box at σ² = 1/160)
-const E3 = normalize(P3(1, 2, -1))
-flow_u(x, c, σ2) = (d = x - c; -2 / σ2 * exp(-sum(abs2, d) / σ2) * cross(d, E3))
+const PLAN_E3 = normalize(P3(1, 2, -1))
+flow_u(x, c, σ2) = (d = x - c; -2 / σ2 * exp(-sum(abs2, d) / σ2) * cross(d, PLAN_E3))
 function flow_f(x, c, σ2, b)
     d = x - c; r2 = sum(abs2, d); g = exp(-r2 / σ2)
-    return -g * (20 / σ2^2 - 8r2 / σ2^3) * cross(d, E3) - 2b / σ2 * g * d
+    return -g * (20 / σ2^2 - 8r2 / σ2^3) * cross(d, PLAN_E3) - 2b / σ2 * g * d
 end
-# a box code's tree, densities and mass at refine_tol t, without its tables (`BoxCode(m, f; …)`)
-function tree_density(f, K, q, degree, t)
+# a box code's tree on the unit box at refine_tol t in the basis of `degree`, its densities, m and η, as
+# `BoxCode(m, f; order=q, degree, refine_tol=t)` refines and samples them (without its tables)
+function plan_tree_density(f, K, q, degree, t)
     C = FlexibleFMM.ncomp(K, Val(3))
     rule = DensityRule(f, Float64, zero(P3), 1.0, q, FlexibleFMM.table_scaling(K, Val(3))[1] - 3, t, 3, 20, false, C; degree=degree)
     tree, η = _refine(rule)
@@ -31,6 +43,23 @@ function tree_density(f, K, q, degree, t)
         _sample!(view(dens, :, k), f, rule.xhat, center(tree, i), width(tree, tree.level[i]), C)
     end
     return tree, dens, rule.mass, η
+end
+# off the nodes: per leaf q³ first-kind Chebyshev points and 8 random ones, through the leaf's interpolant
+function offnode(bc)
+    tree = bc.fmm.tree
+    rng = Xoshiro(1)
+    ref = vcat(leaf_tensor_nodes(Val(3), bc.order; nodes=:chebyshev), [P3(2rand(rng, 3) .- 1) for _ in 1:8])
+    return vec([center(tree, l) + (width(tree, tree.level[l]) / 2) * t for t in ref, l in bc.leaves])
+end
+# the order-6 tables of the file, built once (`BoxCode` builds its own; `_boxcode` takes them)
+PLAN_NT_L6 = near_tables(Laplace3D(), Val(3), 6)
+PLAN_NT_S6 = near_tables(Stokeslet3D(), Val(3), 6)
+# whether f() throws an ArgumentError
+throws_argument_error(f) = try
+    f()
+    false
+catch e
+    e isa ArgumentError
 end
 
 @testset "the tables" begin
@@ -74,66 +103,34 @@ end
     @test_throws ArgumentError _far(8, Laplace3D(Float32))
 end
 
+# The error off the nodes against the exact solution within the prediction S·(κ·η + (far(p) + ρ)·max|u|/S): at order
+# 6 on the tree of refine_tol 1e-3, the tensor basis at p = 8 (κ·η dominates) and degree 8 at p = 4 (the far field
+# dominates); and on the first, the device in Float32: its deviation from Float64 within the model's Float32 term
+# ρ·max|u|. The prediction is also not loose by more than the measured factor, so that a table inflated tenfold shows.
+# Every order, basis, rung and p, and the Stokeslet's, in test/extended/boxcode_error_model.jl.
 @testset "the prediction against an exact solution" begin
-    # u = exp(-|x - c|²/σ²) at the center of the unit box, σ² = 1/160, and f = -Δu; u is below 1e-16 on the walls,
-    # so u is the free-space potential of f
-    σ2 = 1 / 160
-    c = P3(0.5, 0.5, 0.5)
-    u(x) = exp(-sum(abs2, x - c) / σ2)
-    f(x, y, z) = (r2 = sum(abs2, P3(x, y, z) - c); (6 / σ2 - 4r2 / σ2^2) * exp(-r2 / σ2))
-    bb = (P3(0, 0, 0), 1.0)
-    # off the nodes: per leaf q³ first-kind Chebyshev points and 8 random ones, through the leaf's interpolant
-    function offnode(bc)
-        tree = bc.fmm.tree
-        rng = Xoshiro(1)
-        ref = vcat(leaf_tensor_nodes(Val(3), bc.order; nodes=:chebyshev), [P3(2rand(rng, 3) .- 1) for _ in 1:8])
-        return vec([center(tree, l) + (width(tree, tree.level[l]) / 2) * t for t in ref, l in bc.leaves])
-    end
-    # each tree of the ladder, the far field with a share (p = 4) and without (p = 8): the error within the prediction
-    for q in (6, 8), n in (nothing, q + 2)
-        lad = _ladder(f, Float64, bb..., q, -1, (1e-3, 1e-5), (n,))
-        for r in lad.rungs, p in (4, 8)
-            bc = BoxCode(CubeKernelIndependent{3}(Laplace3D(); p=p), f; bbox=bb, tol=1e-6, order=q, degree=n, refine_tol=r.refine_tol)
-            U = volume_potential(bc)
-            Y = offnode(bc)
-            E = maximum(abs, evaluate(bc, U, Y) .- u.(Y))
-            @test E <= bc.scale * _predicted_error(q, n, r.η, p, maximum(abs, U) / bc.scale, Float64)
-        end
-    end
-    # Float32 (the device box code on the host's arrays): its deviation from Float64 off the nodes within ρ·max|u|
-    for q in (6, 10)
-        bc = BoxCode(CubeKernelIndependent{3}(Laplace3D(); p=8), f; bbox=bb, tol=1e-5, order=q)
-        d = DeviceBoxCode(bc; eltype=Float32)
-        u32 = similar(bc.density, Float32)
-        volume_potential!(u32, d, Float32.(bc.density))
+    K = Laplace3D()
+    q = 6
+    ratios = Float64[]
+    for (n, p) in ((nothing, 8), (q + 2, 4))
+        tree, dens, mass, η = plan_tree_density(gauss_f, K, q, n, 1e-3)
+        bc = _boxcode(CubeKernelIndependent{3}(K; p=p), tree, q, dens, 1e-6, mass, 0; degree=n, tables=PLAN_NT_L6)
         U = volume_potential(bc)
         Y = offnode(bc)
-        @test maximum(abs, evaluate(bc, Float64.(u32) - U, Y)) <= _rho(Float32, q, 8) * maximum(abs, U)
-    end
-    # the Stokeslet's, of the flow of that Gaussian (the norm of the error), its trees refined on f's three components;
-    # the tables of the order shared
-    S = Stokeslet3D()
-    fs(x, y, z) = flow_f(P3(x, y, z), c, σ2, 0.7)
-    us(x) = flow_u(x, c, σ2)
-    for q in (6, 8)
-        nt = near_tables(S, Val(3), q)
-        for n in (nothing, q + 2), t in (1e-3, 1e-5)
-            tree, dens, mass, η = tree_density(fs, S, q, n, t)
-            for p in (4, 8)
-                bc = _boxcode(CubeKernelIndependent{3}(S; p=p), tree, q, dens, 1e-6, mass, 0; degree=n, tables=nt)
-                U = volume_potential(bc)
-                Y = offnode(bc)
-                E = maximum(norm, evaluate(bc, U, Y) .- us.(Y))
-                @test E <= bc.scale * _predicted_error(q, n, η, p, _field_max(U, 3) / bc.scale, Float64; kernel=S)
-                if p == 8 && t == 1e-3
-                    d = DeviceBoxCode(bc; eltype=Float32)
-                    u32 = similar(bc.density, Float32)
-                    volume_potential!(u32, d, Float32.(bc.density))
-                    @test maximum(norm, evaluate(bc, Float64.(u32) - U, Y)) <= _rho(Float32, q, 8, S) * _field_max(U, 3)
-                end
-            end
+        E = maximum(abs, evaluate(bc, U, Y) .- gauss_u.(Y))
+        uS = maximum(abs, U) / bc.scale
+        bound = bc.scale * _predicted_error(q, n, η, p, uS, Float64)
+        push!(ratios, E / bound)
+        if p == 8
+            d = DeviceBoxCode(bc; eltype=Float32)
+            u32 = similar(bc.density, Float32)
+            volume_potential!(u32, d, Float32.(bc.density))
+            ρterm = bc.scale * (_predicted_error(q, n, η, p, uS, Float32) - _predicted_error(q, n, η, p, uS, Float64))
+            push!(ratios, maximum(abs, evaluate(bc, Float64.(u32) - U, Y)) / ρterm)
         end
     end
+    @test all(<=(1), ratios)          # measured 0.43, 0.29 (Float32), 0.51
+    @test all(>=(0.1), ratios)        # κ, far or ρ ten times too large falls below in the run it dominates
 end
 
 # the device's near GEMMs (their number, the padded columns of each part) and its M2L pairs, as built
@@ -156,41 +153,51 @@ function built_m2l(d)
     return sum(c -> c.npk * nb[c.class], bm.chunks; init=0)
 end
 
+# The counts depend on the tree and the rows, not on the order: order 4 throughout
 @testset "the work counted on the tree" begin
     g(x, y, z) = exp(-40 * ((x - 0.4)^2 + (y - 0.55)^2 + (z - 0.5)^2)) + 0.5 * exp(-300 * ((x - 0.7)^2 + (y - 0.3)^2 + (z - 0.6)^2))
-    # uniform and adaptive trees, both bases, p from 4 to 14; the device's levels merged or not, its near lists in
-    # chunks of 64 leaves
-    for (q, n, tol, p) in ((6, nothing, 1e-3, 4), (6, nothing, 1e-6, 8), (8, 10, 1e-6, 6), (6, 7, 1e-5, 14))
+    # both bases, p = 4 and 8; the device's levels merged or not, its near lists in chunks of 64 leaves
+    ok = true
+    for (q, n, tol, p) in ((4, nothing, 1e-3, 4), (4, 4, 1e-3, 8))
         m = CubeKernelIndependent{3}(Laplace3D(); p=p)
         bc = BoxCode(m, g; bbox=(zero(P3), 1.0), tol=tol, order=q, degree=n)
         tree = bc.fmm.tree
         rows = _leaf_rows(bc)
         h = _host_counts(tree, m, rows)
         ws = BoxWorkspace(bc)
-        @test h.leaves == length(bc.leaves)
-        @test h.pairs == sum(nl -> length(nl.tgt), bc.near)
-        @test h.calls == sum(nl -> cld(length(nl.tgt), size(ws.G, 2)), bc.near)
+        ok &= h.leaves == length(bc.leaves) && h.pairs == sum(nl -> length(nl.tgt), bc.near) &&
+              h.calls == sum(nl -> cld(length(nl.tgt), size(ws.G, 2)), bc.near)
         for (mg, ch) in ((true, nothing), (false, nothing), (true, 64))
             d = ch === nothing ? DeviceBoxCode(bc; eltype=Float32, merge_levels=mg) : DeviceBoxCode(bc; eltype=Float32, near_chunk=ch)
             c = ch === nothing ? _device_counts(tree, m, rows) : _device_counts(tree, m, rows; near_chunk=ch)
-            @test (c.gemms, c.same, c.fine, c.coarse, c.m2l) == built_device_counts(d)
-            @test c.leaves == h.leaves && c.m2l == h.m2l
+            ok &= (c.gemms, c.same, c.fine, c.coarse, c.m2l) == built_device_counts(d) && c.leaves == h.leaves && c.m2l == h.m2l
         end
     end
+    @test ok
+    # class lists longer than the buffers' columns, where the multipoles set the buffers' height (`multipole_length`):
+    # the uniform tree of level 5 (its edge class 43200 pairs), p = 10 (488 multipole rows: 34379 columns), one row a
+    # leaf (degree 0)
+    tree = Tree((l, cells) -> l < 5 ? collect(eachindex(cells)) : Int[], zero(P3), 1.0; max_levels=5, ghosts=false)
+    m = CubeKernelIndependent{3}(Laplace3D(); p=10)
+    bc = _boxcode(m, tree, 4, randn(Xoshiro(1), 64, count(tree.leaf)), 1e-6, 1.0, 0; degree=0)
+    ws = BoxWorkspace(bc)
+    h = _host_counts(tree, m, _leaf_rows(bc))
+    @test maximum(nl -> length(nl.tgt), bc.near) > size(ws.G, 2)
+    @test h.pairs == sum(nl -> length(nl.tgt), bc.near) && h.calls == sum(nl -> cld(length(nl.tgt), size(ws.G, 2)), bc.near)
     # the Stokeslet: the rows of its three components
     gs(x, y, z) = P3(g(x, y, z), g(y, z, x), -g(z, x, y))
     m = CubeKernelIndependent{3}(Stokeslet3D(); p=4)
-    bc = BoxCode(m, gs; bbox=(zero(P3), 1.0), tol=1e-3, order=6, degree=8)
+    bc = BoxCode(m, gs; bbox=(zero(P3), 1.0), tol=1e-3, order=4, degree=5)
     rows = _leaf_rows(bc)
-    @test rows == 3 * _basis_rows(6, 8)
+    @test rows == 3 * _basis_rows(4, 5)
     h = _host_counts(bc.fmm.tree, m, rows)
     ws = BoxWorkspace(bc)
     @test h.pairs == sum(nl -> length(nl.tgt), bc.near) && h.calls == sum(nl -> cld(length(nl.tgt), size(ws.G, 2)), bc.near)
     c = _device_counts(bc.fmm.tree, m, rows)
-    @test (c.gemms, c.same, c.fine, c.coarse, c.m2l) == built_device_counts(DeviceBoxCode(bc; eltype=Float32))
+    @test (c.gemms, c.same, c.fine, c.coarse, c.m2l) == built_device_counts(DeviceBoxCode(bc))
     # two dimensions: on the host every table a class of its own
     f2(x, y) = exp(-60 * ((x - 0.3)^2 + (y - 0.6)^2))
-    bc = BoxCode(Laplace2D(), f2; bbox=(P2(0, 0), 1.0), tol=1e-8, order=8)
+    bc = BoxCode(Laplace2D(), f2; bbox=(P2(0, 0), 1.0), tol=1e-5, order=4)
     m = bc.fmm.method
     h = _host_counts(bc.fmm.tree, m, _leaf_rows(bc))
     ws = BoxWorkspace(bc)
@@ -201,18 +208,21 @@ end
 
 @testset "the near tables shared by the box codes of an order" begin
     g(x, y, z) = exp(-30 * ((x - 0.45)^2 + (y - 0.5)^2 + (z - 0.6)^2))
-    m = CubeKernelIndependent{3}(Laplace3D(); p=6)
-    for n in (nothing, 8)
-        bc = BoxCode(m, g; bbox=(zero(P3), 1.0), tol=1e-4, order=6, degree=n)
-        nt = near_tables(Laplace3D(), Val(3), 6)
-        reps = deepcopy(nt.reps)
-        a = _boxcode(m, bc.fmm.tree, 6, bc.density, 1e-4, 1.0, 0; degree=n)
-        b = _boxcode(m, bc.fmm.tree, 6, bc.density, 1e-4, 1.0, 0; degree=n, tables=nt)
-        @test volume_potential(b) == volume_potential(a)
-        @test nt.reps == reps                   # the shared tables as they were
+    K = Laplace3D()
+    m = CubeKernelIndependent{3}(K; p=4)
+    nt = near_tables(K, Val(3), 4)
+    reps = deepcopy(nt.reps)
+    same = true
+    for n in (nothing, 4)
+        tree, dens, _, _ = plan_tree_density(g, K, 4, n, 1e-2)
+        a = _boxcode(m, tree, 4, dens, 1e-4, 1.0, 0; degree=n)
+        b = _boxcode(m, tree, 4, dens, 1e-4, 1.0, 0; degree=n, tables=nt)
+        same &= volume_potential(b) == volume_potential(a)
     end
-    bc = BoxCode(m, g; bbox=(zero(P3), 1.0), tol=1e-3, order=8)
-    @test_throws ArgumentError _boxcode(m, bc.fmm.tree, 8, bc.density, 1e-3, 1.0, 0; tables=near_tables(Laplace3D(), Val(3), 6))
+    @test same
+    @test nt.reps == reps                   # the shared tables as they were
+    tree, dens, _, _ = plan_tree_density(g, K, 4, nothing, 1e-2)
+    @test_throws ArgumentError _boxcode(m, tree, 4, dens, 1e-3, 1.0, 0; tables=near_tables(K, Val(3), 3))
 end
 
 @testset "the fits and the interpolation" begin
@@ -220,11 +230,12 @@ end
     # exact data: the coefficients, in absolute and in relative error
     A = rand(rng, 20, 3) .+ 0.1
     x = [1.5, 0.25, 2.0]
-    @test _nnls(A, A * x) ≈ x rtol = 1e-12
-    @test _fit(A, A * x) ≈ x rtol = 1e-12
+    @test _nnls(A, A * x) ≈ x rtol = 5e-15                  # measured 2.8e-16
+    @test _fit(A, A * x) ≈ x rtol = 5e-15                   # measured 4.2e-16
     # a line whose least squares intercept is negative: through the origin instead, slope Σxy/Σx² = 27/30
-    @test _nnls([1.0 1; 1 2; 1 3; 1 4], [0.5, 1.6, 2.7, 3.8]) ≈ [0, 0.9] atol = 1e-14
+    @test _nnls([1.0 1; 1 2; 1 3; 1 4], [0.5, 1.6, 2.7, 3.8]) ≈ [0, 0.9] atol = 1e-14   # measured 0
     # against every support: the least residual of the nonnegative least squares solutions on each (none: y)
+    nonneg = true; e = 0.0
     for _ in 1:20
         A = randn(rng, 12, 4)
         y = randn(rng, 12)
@@ -234,19 +245,20 @@ end
             all(>=(0), z) ? norm(A[:, S] * z - y) : Inf
         end
         x = _nnls(A, y)
-        @test all(>=(0), x)
-        @test norm(A * x - y) ≈ best rtol = 1e-10
+        nonneg &= all(>=(0), x)
+        e = max(e, abs(norm(A * x - y) - best) / best)
     end
+    @test nonneg
+    @test e < 1e-13                                          # measured 0: the same support, solved alike
     # a power law between the points is exact; the points themselves; held beyond them
     pw(x) = 3x^1.7
     xs = [2.0, 5.0, 9.0]
-    @test _interpolate(xs, pw.(xs), 4.0) ≈ pw(4.0) rtol = 1e-13
+    @test _interpolate(xs, pw.(xs), 4.0) ≈ pw(4.0) rtol = 1e-13   # measured 0
     @test _interpolate(xs, pw.(xs), 5.0) == pw(5.0)
     @test _interpolate(xs, pw.(xs), 1.0) == pw(2.0) && _interpolate(xs, pw.(xs), 20.0) == pw(9.0)
     @test _interpolate([1.0, 100.0], [0.0, 1.0], 10.0) ≈ 0.5            # an end at zero: linear in log x
     @test _interpolate([1.0, 1.0, 4.0], [1.0, 3.0, 8.0], 2.0) ≈ 4.0      # the points at one x averaged
 end
-
 coefs(ps...) = Dict{String,Vector{Float64}}(ps...)
 # a host's wisdom of two orders and both bases at p = 8, coefficients scaled by s
 host_wisdom(threads, s) = BoxWisdom("host", threads, "Float64", "test", Dict("machine" => "test", "date" => "2026-12-08"), coefs(),
@@ -307,6 +319,7 @@ host_wisdom(threads, s) = BoxWisdom("host", threads, "Float64", "test", Dict("ma
     @test _basis_costs(ds, 6, nothing) === ds.basis[1]
 end
 
+
 @testset "the wisdom: the store under concurrent use, and on disk" begin
     saved = lock(() -> copy(_WISDOM), _WISDOM_LOCK)
     try
@@ -329,9 +342,7 @@ end
         lock(() -> empty!(_WISDOM), _WISDOM_LOCK)
         back = import_boxcode_wisdom(path)
         @test length(back) == 2
-        for (a, b) in zip(sort(back; by=_wisdom_key), recs), f in fieldnames(BoxWisdom)
-            @test getfield(a, f) == getfield(b, f)
-        end
+        @test all(getfield(a, f) == getfield(b, f) for (a, b) in zip(sort(back; by=_wisdom_key), recs) for f in fieldnames(BoxWisdom))
         @test all(r -> _wisdom(_wisdom_key(r)) !== nothing, recs)
         # a kernel's wisdom beside another's of the same machine, on disk with its kernel; a file without one is Laplace's
         h = host_wisdom(2, sqrt(2))
@@ -359,49 +370,18 @@ end
         # the wisdom shipped: the host's and Metal's, every basis of the error model's tables and their p
         dw = FlexibleFMM._DEFAULT_WISDOM
         @test sort([(w.backend, w.eltype) for w in dw]) == [("MetalBackend", "Float32"), ("host", "Float64")]
-        for w in dw
-            @test Set(w.bases) ⊇ Set([(q, nothing) for q in (6:14..., 16)])
-            @test w.ps == (w.eltype == "Float32" ? [4, 6, 8] : [4, 6, 8, 10, 12, 14])
-        end
+        @test all(w -> Set(w.bases) ⊇ Set([(q, nothing) for q in (6:14..., 16)]) &&
+                       w.ps == (w.eltype == "Float32" ? [4, 6, 8] : [4, 6, 8, 10, 12, 14]), dw)
     finally
         lock(() -> (empty!(_WISDOM); merge!(_WISDOM, saved)), _WISDOM_LOCK)
     end
 end
 
-@testset "the calibration on the CPU" begin
-    saved = lock(() -> copy(_WISDOM), _WISDOM_LOCK)
-    try
-        tree = FlexibleFMM._calibration_trees().trees[2]
-        m = CubeKernelIndependent{3}(Laplace3D(); p=4)
-        for dev in (nothing, identity)
-            w = calibrate_boxcode(; device=dev, orders=(6,), degrees=((6, 8),), ps=(4,), rounds=1, mintime=0, budget=1 << 16)
-            @test w.backend == (dev === nothing ? "host" : "CPU") && w.threads == Threads.nthreads() && w.blas == _blas_name()
-            @test w.eltype == "Float64" && w.bases == [(6, nothing), (6, 8)] && w.ps == [4]
-            @test _wisdom(_wisdom_key(w)) === w            # every coefficient finite and nonnegative (registered)
-            for b in w.bases
-                rows = _basis_rows(b...)
-                c = dev === nothing ? _host_counts(tree, m, rows) : _device_counts(tree, m, rows)
-                @test 0 < _predicted_time(w, b..., 4, c) < Inf && 0 < _predicted_build(w, b...) < Inf
-            end
-        end
-        @test_throws ArgumentError calibrate_boxcode(; eltype=Float32)
-        # the Stokeslet's: its own wisdom, beside Laplace's
-        ms = CubeKernelIndependent{3}(Stokeslet3D(); p=4)
-        for dev in (nothing, identity)
-            w = calibrate_boxcode(; kernel=Stokeslet3D(), device=dev, orders=(6,), degrees=((6, 8),), ps=(4,), rounds=1,
-                                  mintime=0, budget=1 << 16)
-            @test w.kernel == "Stokeslet3D" && w.bases == [(6, nothing), (6, 8)] && _wisdom(_wisdom_key(w)) === w
-            @test _wisdom(("Laplace3D", _wisdom_key(w)[2:end]...)) !== nothing
-            for b in w.bases
-                rows = 3 * _basis_rows(b...)
-                c = dev === nothing ? _host_counts(tree, ms, rows) : _device_counts(tree, ms, rows)
-                @test 0 < _predicted_time(w, b..., 4, c) < Inf && 0 < _predicted_build(w, b...) < Inf
-            end
-        end
-        @test_throws ArgumentError calibrate_boxcode(; kernel=Stokeslet2D())
-    finally
-        lock(() -> (empty!(_WISDOM); merge!(_WISDOM, saved)), _WISDOM_LOCK)
-    end
+# The calibration's runs (their timings, and the wisdom they register) are in test/extended/boxcode_calibration.jl:
+# each case is timed after full garbage collections, whose cost grows with what the earlier test files hold.
+@testset "the calibration's arguments" begin
+    @test_throws ArgumentError calibrate_boxcode(; eltype=Float32)
+    @test_throws ArgumentError calibrate_boxcode(; kernel=Stokeslet2D())
 end
 
 # the shipped wisdom of a backend under this session's key (as if this machine had been calibrated so)
@@ -411,15 +391,16 @@ session_copy(backend, device, eltype) =
 
 @testset "the planner's pieces" begin
     # ĝ₆: the largest row sum of the order-6 self table, as `_boxcode` takes it
-    nt = near_tables(Laplace3D(), Val(3), 6)
+    nt = PLAN_NT_L6
     Ts = nt.reps[nt.class[self_colleague_slot(Val(3))]]
-    @test maximum(abs, sum(view(Ts, 1:216, 1:216); dims=2)) ≈ _GHAT6 rtol = 1e-13
+    @test maximum(abs, sum(view(Ts, 1:216, 1:216); dims=2)) ≈ _GHAT6 rtol = 2e-14      # measured 0
     # the Stokeslet's: a component's (`_boxcode`'s ĝ), 2/3 of Laplace's
-    nt = near_tables(Stokeslet3D(), Val(3), 6)
+    nt = PLAN_NT_S6
     Ts = nt.reps[nt.class[self_colleague_slot(Val(3))]]
-    @test maximum(maximum(abs, sum(view(Ts, a+1:a+216, a+1:a+216); dims=2)) for a in (0, 216, 432)) ≈ _GHAT6_STOKES rtol = 1e-13
-    @test _GHAT6_STOKES ≈ 2 / 3 * _GHAT6 rtol = 1e-10
+    @test maximum(maximum(abs, sum(view(Ts, a+1:a+216, a+1:a+216); dims=2)) for a in (0, 216, 432)) ≈ _GHAT6_STOKES rtol = 2e-14   # measured 1.4e-15
+    @test _GHAT6_STOKES ≈ 2 / 3 * _GHAT6 rtol = 3e-13      # measured 2.2e-14
     # the error model is calibrated exactly where `_modeled` says
+    wrong = 0
     for K in (Laplace3D(), Stokeslet3D()), T in (Float64, Float32), q in 5:17, p in 2:16
         known = try
             _far(p, K) + _rho(T, q, p, K)
@@ -428,8 +409,9 @@ session_copy(backend, device, eltype) =
             e isa ArgumentError || rethrow()
             false
         end
-        @test _modeled(T, q, p, K) == known
+        wrong += _modeled(T, q, p, K) != known
     end
+    @test wrong == 0
     # the largest of a field: |u|, or the norm of its components
     U = [3.0 -1; 0 2; 4 0; 0 -2]                # two nodes, two components: (3, 4) and (0, 0); (-1, 0) and (2, -2)
     @test _field_max(U, 1) == 4 && _field_max(U, 2) ≈ 5
@@ -443,15 +425,14 @@ session_copy(backend, device, eltype) =
     # the leaf budget: a tree of that many leaves, its counts in proportion, costs the given cost (the model is linear)
     w = host_wisdom(1, 1.0)
     c = (leaves=500, nonleaf=70, boxes3=560, m2l=50000, widest=512, pairs=12000, calls=20)
-    for (q, n, p, s) in ((6, nothing, 8, Inf), (8, 10, 8, 2.0), (7, 9, 8, 1.0))
-        L = _leaf_budget(w, q, n, p, c, 5.0, s)
-        @test L > 0 && _predicted_time(w, q, n, p, map(x -> x * L / c.leaves, c)) + _predicted_build(w, q, n) / s ≈ 5.0
-    end
+    @test all(((q, n, p, s),) -> (L = _leaf_budget(w, q, n, p, c, 5.0, s);
+                                  L > 0 && _predicted_time(w, q, n, p, map(x -> x * L / c.leaves, c)) + _predicted_build(w, q, n) / s ≈ 5.0),
+              ((6, nothing, 8, Inf), (8, 10, 8, 2.0), (7, 9, 8, 1.0)))
     @test _leaf_budget(w, 8, 10, 8, c, 0.5, 1.0) < 0           # the build alone (0.6 s) costs more
     # the session's key, and its wisdom: the session's own, else the shipped one of the backend and element type with a
     # warning, else none
     @test _session_key(nothing, Float64) == ("host", Threads.nthreads(), "Float64", _blas_name())
-    @test _session_key(identity, Float32) == ("CPU", Threads.nthreads(), "Float32", _blas_name())
+    @test _session_key(identity, Float32) == (CPU_BACKEND, Threads.nthreads(), "Float32", _blas_name())
     saved = lock(() -> copy(_WISDOM), _WISDOM_LOCK)
     try
         lock(() -> empty!(_WISDOM), _WISDOM_LOCK)
@@ -480,97 +461,90 @@ session_copy(backend, device, eltype) =
     end
 end
 
+# The planner's promise (the error off the nodes within tol·S, S = ĝ₆·m ≤ scale) on the host at two orders (the
+# second's refinement capped by the first's cost) and on the CPU's device in Float32, for Laplace; for the Stokeslet on
+# the host, with this session's Laplace wisdom scaled. Its options, planning only, at order 6 with max|u| given (the
+# probe's): what max|u| does, the bases, κ's quantile, the errors; the solves, at orders 6 and 8; and BoxCode's `plan`,
+# on the plan of the first. The plans at all orders at 1e-4 and 1e-6, the Stokeslet's on the device and orders 8 and 9
+# are in test/extended/boxcode_planner.jl.
 @testset "the planner" begin
-    # the Gaussian of the prediction's test: u = exp(-|x - c|²/σ²), f = -Δu
-    σ2 = 1 / 160
-    c = P3(0.5, 0.5, 0.5)
-    u(x) = exp(-sum(abs2, x - c) / σ2)
     nev = Threads.Atomic{Int}(0)
-    f(x, y, z) = (Threads.atomic_add!(nev, 1); r2 = sum(abs2, P3(x, y, z) - c); (6 / σ2 - 4r2 / σ2^2) * exp(-r2 / σ2))
+    f(x, y, z) = (Threads.atomic_add!(nev, 1); gauss_f(x, y, z))
     bb = (P3(0, 0, 0), 1.0)
     K = Laplace3D()
-    function offnode(bc)
-        tree = bc.fmm.tree
-        rng = Xoshiro(1)
-        ref = vcat(leaf_tensor_nodes(Val(3), bc.order; nodes=:chebyshev), [P3(2rand(rng, 3) .- 1) for _ in 1:8])
-        return vec([center(tree, l) + (width(tree, tree.level[l]) / 2) * t for t in ref, l in bc.leaves])
-    end
     saved = lock(() -> copy(_WISDOM), _WISDOM_LOCK)
     try
         _register_wisdom!(session_copy("host", nothing, Float64))
         _register_wisdom!(session_copy("MetalBackend", identity, Float32))
-        # the promise: the error off the nodes within tol·S, S = ĝ₆·m ≤ scale; on the host every order and basis, on
-        # the CPU's device in Float32
-        for tol in (1e-4, 1e-6)
-            pl = plan_boxcode(K, f; bbox=bb, tol=tol)
-            @test pl.predicted.error <= tol && pl.candidates[1] == pl.predicted && issorted(pl.candidates; by=x -> x.cost)
-            @test !pl.shipped && pl.device === nothing && length(unique((x.order, x.degree) for x in pl.candidates)) == length(pl.candidates)
-            bc = BoxCode(pl)
-            @test (bc.order, bc.degree, bc.fmm.method.p, length(bc.leaves)) == (pl.order, pl.degree, pl.p, pl.predicted.leaves)
-            Y = offnode(bc)
-            @test maximum(abs, evaluate(bc, volume_potential(bc), Y) .- u.(Y)) <= tol * bc.scale
-        end
+        # the host: the promise, at orders 6 and 7; max|u| the probe's
         tol = 1e-4
-        pl = plan_boxcode(K, f; bbox=bb, tol=tol, device=identity, eltype=Float32)
-        @test pl.predicted.error <= tol && pl.eltype === Float32 && pl.p <= 8
+        nev[] = 0
+        pl = plan_boxcode(K, f; bbox=bb, tol=tol, orders=[6, 7])
+        n_plan = nev[]
+        @test pl.predicted.error <= tol && pl.candidates[1] == pl.predicted && issorted(pl.candidates; by=x -> x.cost)
+        @test !pl.shipped && pl.device === nothing && length(unique((x.order, x.degree) for x in pl.candidates)) == length(pl.candidates)
         bc = BoxCode(pl)
-        d = DeviceBoxCode(pl)
-        @test d.nleaves == length(bc.leaves) && d.nq == FlexibleFMM._leaf_rows(bc)
-        u32 = similar(bc.density, Float32)
-        volume_potential!(u32, d, Float32.(bc.density))
+        @test (bc.order, bc.degree, bc.fmm.method.p, length(bc.leaves)) == (pl.order, pl.degree, pl.p, pl.predicted.leaves)
         Y = offnode(bc)
-        @test maximum(abs, evaluate(bc, Float64.(u32), Y) .- u.(Y)) <= tol * bc.scale
-        @test_throws ArgumentError DeviceBoxCode(plan_boxcode(K, f; bbox=bb, tol=tol, orders=[8]))   # a host's plan
-        # the Stokeslet, of the flow of that Gaussian, with this session's wisdom of Laplace scaled: the promise (the norm
-        # of the error) on the host and on the CPU's device in Float32
-        S = Stokeslet3D()
-        fs(x, y, z) = flow_f(P3(x, y, z), c, σ2, 0.7)
-        for (tols, dev, T) in ((1e-5, nothing, Float64), (1e-3, identity, Float32))
-            ps = plan_boxcode(S, fs; bbox=bb, tol=tols, device=dev, eltype=T, orders=[6, 8])
-            @test ps.predicted.error <= tols && ps.kernel === S && ps.wisdom.kernel == "Laplace3D" && ps.order in (6, 8)
-            @test occursin("(scaled)", sprint(show, MIME("text/plain"), ps))
-            bs = BoxCode(ps)
-            @test bs.ncomp == 3 && (bs.order, bs.degree, bs.fmm.method.p, length(bs.leaves)) == (ps.order, ps.degree, ps.p, ps.predicted.leaves)
-            U = if dev === nothing
-                volume_potential(bs)
-            else
-                ds = DeviceBoxCode(ps)
-                u32 = similar(bs.density, Float32)
-                volume_potential!(u32, ds, Float32.(bs.density))
-                Float64.(u32)
-            end
-            Y = offnode(bs)
-            @test maximum(norm, evaluate(bs, U, Y) .- flow_u.(Y, Ref(c), σ2)) <= tols * bs.scale
-        end
-        # Float32's floor: refused below it, before any tree at that tol
-        @test_throws ArgumentError plan_boxcode(K, f; bbox=bb, tol=1e-6, device=identity, eltype=Float32)
+        ubc = volume_potential(bc)
+        @test maximum(abs, evaluate(bc, ubc, Y) .- gauss_u.(Y)) <= tol * bc.scale   # measured 0.15·tol·scale
+        @test_throws ArgumentError DeviceBoxCode(pl)                                      # a host's plan
         # max|u|: the probe's, unless given; given as the probe's, the plan is the same and the probe's evaluations of
         # f are all it saves
-        nev[] = 0
-        pl = plan_boxcode(K, f; bbox=bb, tol=tol, orders=[8])
-        n_probe = nev[]
         nev[] = 0
         probe = BoxCode(CubeKernelIndependent{3}(K; p=4), f; bbox=bb, tol=tol, order=6, refine_tol=1e-3)
         n_bc = nev[]
         @test pl.umax == 1.05 * maximum(abs, volume_potential(probe))
         nev[] = 0
-        pu = plan_boxcode(K, f; bbox=bb, tol=tol, orders=[8], umax=pl.umax)
-        @test n_probe - nev[] == n_bc
+        pu = plan_boxcode(K, f; bbox=bb, tol=tol, orders=[6, 7], umax=pl.umax)
+        @test n_plan - nev[] == n_bc
         # (all but the build's refinement, timed)
         @test Base.structdiff(pu.predicted, (build=0,)) == Base.structdiff(pl.predicted, (build=0,))
         @test (pu.order, pu.degree, pu.p, pu.refine_tol) == (pl.order, pl.degree, pl.p, pl.refine_tol)
+        umax = pl.umax
+        # the CPU's device in Float32
+        pd = plan_boxcode(K, f; bbox=bb, tol=tol, device=identity, eltype=Float32, orders=[6], umax=umax)
+        @test pd.predicted.error <= tol && pd.eltype === Float32 && pd.p <= 8
+        bd = BoxCode(pd)
+        d = DeviceBoxCode(pd)
+        @test d.nleaves == length(bd.leaves) && d.nq == _leaf_rows(bd)
+        u32 = similar(bd.density, Float32)
+        volume_potential!(u32, d, Float32.(bd.density))
+        Y = offnode(bd)
+        @test maximum(abs, evaluate(bd, Float64.(u32), Y) .- gauss_u.(Y)) <= tol * bd.scale   # measured 0.26·tol·scale
+        # Float32's floor: refused below it, before any tree at that tol
+        @test_throws ArgumentError plan_boxcode(K, f; bbox=bb, tol=1e-6, device=identity, eltype=Float32, umax=umax)
+        # the Stokeslet, of the flow of that Gaussian, max|u| given in closed form (√2/σ·e^(-1/2), at |x - c| = σ/√2),
+        # with this session's wisdom of Laplace scaled: the promise (the norm of the error) and the model's bound, on
+        # the plan's tree with the order's tables (as BoxCode(ps) builds it)
+        S = Stokeslet3D()
+        fs(x, y, z) = flow_f(P3(x, y, z), PLAN_C, PLAN_σ2, 0.7)
+        tols = 1e-3
+        ps = @test_logs (:warn, r"Laplace3D wisdom is used, scaled") plan_boxcode(S, fs; bbox=bb, tol=tols, orders=[6],
+                                                                               umax=1.05 * sqrt(2 / PLAN_σ2) * exp(-1 / 2))
+        @test ps.predicted.error <= tols && ps.kernel === S && ps.wisdom.kernel == "Laplace3D" && ps.order == 6
+        @test occursin("(scaled)", sprint(show, MIME("text/plain"), ps))
+        tree, dens, mass, η = plan_tree_density(fs, S, 6, ps.degree, ps.refine_tol)
+        bs = _boxcode(CubeKernelIndependent{3}(S; p=ps.p), tree, 6, dens, tols, mass, 0; degree=ps.degree, tables=PLAN_NT_S6)
+        @test bs.ncomp == 3 && length(bs.leaves) == ps.predicted.leaves && η == ps.predicted.η
+        U = volume_potential(bs)
+        Y = offnode(bs)
+        E = maximum(norm, evaluate(bs, U, Y) .- flow_u.(Y, Ref(PLAN_C), PLAN_σ2))
+        @test E <= tols * bs.scale                                  # measured 0.12·tol·scale
+        @test E <= bs.scale * _predicted_error(6, ps.degree, η, ps.p, _field_max(U, 3) / bs.scale, Float64; kernel=S)   # measured 0.14
         # a larger max|u| raises the far field's floor: p rises, and past p's reach the tol is refused
-        @test plan_boxcode(K, f; bbox=bb, tol=1e-6, orders=[8], umax=100 * pl.umax).p > plan_boxcode(K, f; bbox=bb, tol=1e-6, orders=[8], umax=pl.umax).p
-        @test_throws ArgumentError plan_boxcode(K, f; bbox=bb, tol=1e-7, umax=1e6 * pl.umax)
-        # the family and the orders asked for; κ's 90% quantile: a looser tree, within tol at that κ
-        pt = plan_boxcode(K, f; bbox=bb, tol=1e-6, orders=[8], basis=:tensor)
-        pd = plan_boxcode(K, f; bbox=bb, tol=1e-6, orders=[8], basis=:degree)
-        @test (pt.order, pt.degree) == (8, nothing) && pd.order == 8 && pd.degree in 9:11
-        @test all(x -> x.degree === nothing, pt.candidates) && all(x -> x.degree !== nothing, pd.candidates)
-        pa = plan_boxcode(K, f; bbox=bb, tol=1e-6, orders=[8], basis=:tensor, aggressive=true)
+        p5 = plan_boxcode(K, f; bbox=bb, tol=1e-5, orders=[6], umax=umax)
+        @test plan_boxcode(K, f; bbox=bb, tol=1e-5, orders=[6], umax=100 * umax).p > p5.p
+        @test_throws ArgumentError plan_boxcode(K, f; bbox=bb, tol=1e-7, orders=[6], umax=1e6 * umax)
+        # the family asked for; κ's 90% quantile: a looser tree, within tol at that κ
+        pt = plan_boxcode(K, f; bbox=bb, tol=1e-5, orders=[6], basis=:tensor, umax=umax)
+        pg = plan_boxcode(K, f; bbox=bb, tol=1e-5, orders=[6], basis=:degree, umax=umax)
+        @test (pt.order, pt.degree) == (6, nothing) && pg.order == 6 && pg.degree in 7:9
+        @test all(x -> x.degree === nothing, pt.candidates) && all(x -> x.degree !== nothing, pg.candidates)
+        pa = plan_boxcode(K, f; bbox=bb, tol=1e-5, orders=[6], basis=:tensor, aggressive=true, umax=umax)
         @test pa.refine_tol > pt.refine_tol && pa.aggressive
         x = pa.predicted
-        @test x.error ≈ _predicted_error(8, nothing, x.η, x.p, x.umax_over_S, Float64; aggressive=true) && x.error <= 1e-6
+        @test x.error ≈ _predicted_error(6, nothing, x.η, x.p, x.umax_over_S, Float64; aggressive=true) && x.error <= 1e-5
         # solves: a wisdom whose builds cost nothing at order 6 and 1000 s at 16 (interpolated in the order between),
         # an application 1 ms a leaf in any basis; for one solve order 6, for many the fewest leaves
         cheap = BoxWisdom(_session_key(nothing, Float64)..., Dict{String,String}(), coefs(),
@@ -580,36 +554,31 @@ end
                           [4, 6, 8, 10, 12, 14],
                           [coefs("s2m" => [0.0, 0.0], "l2t" => [0.0, 0.0], "m2m" => [0.0, 0.0], "down" => [0.0, 0.0, 0.0]) for _ in 1:6])
         _register_wisdom!(cheap)
-        p1 = plan_boxcode(K, f; bbox=bb, tol=1e-6, solves=1)
-        pinf = plan_boxcode(K, f; bbox=bb, tol=1e-6)
-        @test p1.order == 6 && pinf.order > 6 && pinf.predicted.leaves < p1.predicted.leaves
+        p1 = plan_boxcode(K, f; bbox=bb, tol=1e-6, solves=1, orders=[6, 8], umax=umax)
+        pinf = plan_boxcode(K, f; bbox=bb, tol=1e-6, orders=[6, 8], umax=umax)
+        @test p1.order == 6 && pinf.order == 8 && pinf.predicted.leaves < p1.predicted.leaves
         @test pinf.predicted.time <= 1e-3 * pinf.predicted.leaves * (1 + 1e-12) && pinf.predicted.cost == pinf.predicted.time
         _register_wisdom!(session_copy("host", nothing, Float64))
-        # BoxCode's `plan`: :estimate is BoxCode of plan_boxcode, a plan is built as planned
-        ps = plan_boxcode(K, f; bbox=bb, tol=1e-5, orders=[8, 9])
-        a = BoxCode(K, f; bbox=bb, tol=1e-5, plan=:estimate, orders=[8, 9])
-        b = BoxCode(ps)
-        @test a.fmm.tree.cell == b.fmm.tree.cell && a.density == b.density && (a.order, a.degree) == (b.order, b.degree)
-        @test volume_potential(a) ≈ volume_potential(b) rtol = 1e-13
-        @test BoxCode(K, f; bbox=bb, plan=ps).fmm.tree.cell == b.fmm.tree.cell
-        @test BoxCode(K, f; bbox=bb, tol=1e-5, plan=ps).density == b.density
-        @test_throws ArgumentError BoxCode(K, f; bbox=bb, tol=1e-6, plan=ps)           # another tol
-        @test_throws ArgumentError BoxCode(K, (x, y, z) -> 1.0, bbox=bb, plan=ps)      # another density
-        @test_throws ArgumentError BoxCode(K, f; bbox=bb, plan=ps, max_level=10)       # the plan's own
-        for kw in ((order=8,), (degree=10,), (refine_tol=1e-4,), (nodes=:chebyshev,), (method=CubeKernelIndependent{3},),
-                   (device=identity,))
-            @test_throws ArgumentError BoxCode(K, f; bbox=bb, tol=1e-5, plan=:estimate, kw...)
-        end
+        # BoxCode's `plan`: :estimate is BoxCode of plan_boxcode, a plan is built as planned (`pl`'s, as `bc`)
+        a = BoxCode(K, f; bbox=bb, tol=tol, plan=:estimate, orders=[6, 7], umax=umax)
+        b = BoxCode(K, f; bbox=bb, plan=pl)
+        @test a.fmm.tree.cell == b.fmm.tree.cell == bc.fmm.tree.cell && a.density == b.density == bc.density &&
+              (a.order, a.degree) == (b.order, b.degree) == (pl.order, pl.degree)
+        @test volume_potential(a) ≈ ubc rtol = 1e-13                                     # measured 0
+        @test_throws ArgumentError BoxCode(K, f; bbox=bb, tol=1e-6, plan=pl)           # another tol
+        @test_throws ArgumentError BoxCode(K, (x, y, z) -> 1.0, bbox=bb, plan=pl)      # another density
+        @test_throws ArgumentError BoxCode(K, f; bbox=bb, plan=pl, max_level=10)       # the plan's own
+        @test all(kw -> throws_argument_error(() -> BoxCode(K, f; bbox=bb, tol=1e-5, plan=:estimate, kw...)),
+                  ((order=8,), (degree=10,), (refine_tol=1e-4,), (nodes=:chebyshev,), (method=CubeKernelIndependent{3},), (device=identity,)))
         @test_throws ArgumentError BoxCode(K, f; bbox=bb, tol=1e-5, plan=:measure)
         # what the planner is not calibrated for, or not asked properly
-        for (k, kw) in ((Stokeslet3D(), (;)), (Stokeslet3D(Float32), (;)), (Stokeslet2D(), (;)), (Laplace3D(Float32), (;)),
-                        (fastmath(K), (;)), (K, (basis=:chebyshev,)),
-                        (K, (solves=0,)), (K, (umax=-1.0,)), (K, (eltype=Float32,)), (K, (orders=[15],)),
-                        (K, (device=identity, eltype=Float16)), (K, (orders=Int[],)))
-            @test_throws ArgumentError plan_boxcode(k, f; bbox=bb, tol=1e-5, kw...)
-        end
-        @test occursin("order 8", sprint(show, ps)) || occursin("order 9", sprint(show, ps))
-        @test occursin("wisdom", sprint(show, MIME("text/plain"), ps))
+        @test all(((k, kw),) -> throws_argument_error(() -> plan_boxcode(k, f; bbox=bb, tol=1e-5, kw...)),
+                  ((Stokeslet3D(), (;)), (Stokeslet3D(Float32), (;)), (Stokeslet2D(), (;)), (Laplace3D(Float32), (;)),
+                   (fastmath(K), (;)), (K, (basis=:chebyshev,)),
+                   (K, (solves=0,)), (K, (umax=-1.0,)), (K, (eltype=Float32,)), (K, (orders=[15],)),
+                   (K, (device=identity, eltype=Float16)), (K, (orders=Int[],))))
+        @test occursin("order 7", sprint(show, pl))
+        @test occursin("wisdom", sprint(show, MIME("text/plain"), pl))
     finally
         lock(() -> (empty!(_WISDOM); merge!(_WISDOM, saved)), _WISDOM_LOCK)
     end

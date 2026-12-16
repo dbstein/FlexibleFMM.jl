@@ -1,3 +1,10 @@
+# The main suite: is the package still correct? Each file runs alone after testutils.jl.
+# Studies, sweeps, the device paths beyond a smoke set and the slower checks are in
+# test/extended/, which Pkg.test() does not run.
+# Budget: 540 s (9 minutes) as the clean run before a commit (a fresh `Pkg.test()` of the
+# staged files, all cores: `clean_test --budget 540`). Agreed for this package on 2026-12-16,
+# above the 5-minute default: the suite compiles about 45 distinct type combinations, about
+# 6 s each, and the clean run's bounds checks make that 1.5 times longer.
 using FlexibleFMM
 using Test
 using LinearAlgebra
@@ -10,7 +17,6 @@ using ForwardDiff
 get(ENV, "FLEXIBLEFMM_BLAS", "") == "accelerate" && (use_accelerate() || error("Accelerate's ILP64 interface is not available"))
 
 include("testutils.jl")
-include("operator_checks.jl")
 
 @testset "FlexibleFMM" begin
     @testset "util" begin

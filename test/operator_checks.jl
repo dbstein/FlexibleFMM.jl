@@ -6,6 +6,16 @@ using FlexibleFMM: level_operators, s2m!, l2t, multipole_field, expansion_length
     far_offsets, child_offsets, apply!, partial_to_multipole!, partial_to_local!,
     operator_eltype, density_scalar, ncomp, dimension, m2m_apply!, l2l_apply!
 
+# Level operators by (method, width), kept for the last few: the M2L, M2M and L2L checks
+# of one method at one width build w and w/2 once between them, not five times.
+const _LEVEL_OPS = Dict{Tuple{UInt,Float64},Any}()
+function ops_at(m, w)
+    key = (objectid(m), Float64(w))
+    haskey(_LEVEL_OPS, key) && return _LEVEL_OPS[key]
+    length(_LEVEL_OPS) >= 4 && empty!(_LEVEL_OPS)
+    return _LEVEL_OPS[key] = level_operators(m, w)
+end
+
 # M2M and L2L through the method's hooks (the matrix products by default)
 function m2m_product(m, ops, stacked::AbstractVector)
     Nm = multipole_length(m)
@@ -45,7 +55,7 @@ end
 # Max relative error of the translated field over the target box, per far offset.
 function m2l_errors(rng, m, w; ns=40, nt=40, density=random_density)
     D = dimension(m)
-    ops = level_operators(m, w)
+    ops = ops_at(m, w)
     errs = Float64[]
     for (f, off) in enumerate(far_offsets(Val(D)))
         cs = SVector{D,Float64}(off) * w          # source box center; target box at the origin
@@ -72,12 +82,12 @@ function check_m2l_all_offsets(rng, m, w, tol; density=random_density)
     return maximum(errs)
 end
 
-# children multipoles → parent multipole, against the parent's own s2m and the exact field
+# children multipoles → parent multipole, against the parent's own s2m and the exact field; returns the worst error
 function check_m2m(rng, m, w, tol; density=random_density)
     D = dimension(m)
     nch = 1 << D
-    ops = level_operators(m, w)
-    cops = level_operators(m, w / 2)
+    ops = ops_at(m, w)
+    cops = ops_at(m, w / 2)
     Nm = multipole_length(m)
     S = operator_eltype(m)
     centers = [(SVector{D,Float64}(δ) .- 0.5) * (w / 2) for δ in child_offsets(Val(D))]
@@ -93,17 +103,17 @@ function check_m2m(rng, m, w, tol; density=random_density)
     Md = multipole_of(m, ops, allx, allτ, zero(SVector{D,Float64}))
     ts = [2.5w * normalize(randn(rng, SVector{D,Float64})) for _ in 1:50]
     uex = direct(m.kernel, allx, allτ, ts)
-    @test mrd([multipole_field(m, ops, Mp, t) for t in ts], uex) < tol
-    @test mrd([multipole_field(m, ops, Md, t) for t in ts], uex) < tol
-    return nothing
+    e = max(mrd([multipole_field(m, ops, Mp, t) for t in ts], uex), mrd([multipole_field(m, ops, Md, t) for t in ts], uex))
+    @test e < tol
+    return e
 end
 
-# parent local → children locals, against the exact field of a far source box
+# parent local → children locals, against the exact field of a far source box; returns the worst error
 function check_l2l(rng, m, w, tol; density=random_density)
     D = dimension(m)
     nch = 1 << D
-    ops = level_operators(m, w)
-    cops = level_operators(m, w / 2)
+    ops = ops_at(m, w)
+    cops = ops_at(m, w / 2)
     pll = partial_local_length(m)
     off = SVector{D}(ntuple(k -> (3, -2, 1)[k], D))
     f = findfirst(==(off), far_offsets(Val(D)))
@@ -115,19 +125,20 @@ function check_l2l(rng, m, w, tol; density=random_density)
     Lp = local_of(m, ops, pLp)
     pLc = l2l_product(m, ops, pLp)                           # L2L works on the parent's partial local
     centers = [(SVector{D,Float64}(δ) .- 0.5) * (w / 2) for δ in child_offsets(Val(D))]
+    e = 0.0
     for k in 1:nch
         ts = box_points(rng, centers[k], w / 2, 20)
         uex = direct(m.kernel, xs, τ, ts)
         Lk = local_of(m, cops, pLc[(k-1)*pll+1:k*pll])
-        @test mrd([l2t(m, cops, Lk, t - centers[k]) for t in ts], uex) < tol
-        @test mrd([l2t(m, ops, Lp, t) for t in ts], uex) < tol
+        e = max(e, mrd([l2t(m, cops, Lk, t - centers[k]) for t in ts], uex), mrd([l2t(m, ops, Lp, t) for t in ts], uex))
     end
-    return nothing
+    @test e < tol
+    return e
 end
 
 function check_allocation_free(rng, m, w; m2l=true)
     D = dimension(m)
-    ops = level_operators(m, w)
+    ops = ops_at(m, w)
     S = operator_eltype(m)
     o = zero(SVector{D,Float64})
     xs = box_points(rng, o, w, 30); τ = random_density(rng, m.kernel, 30)

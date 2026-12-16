@@ -1,6 +1,8 @@
-# Shared helpers for the test suite: point distributions and comparison utilities.
+# Shared helpers for the test suite: point distributions, comparison utilities, references,
+# and (included at the end) the tree checks, the box-code problems and the operator checks.
+# Every test file runs on its own after `include("test/testutils.jl")`.
 
-using Random
+using FlexibleFMM, Test, LinearAlgebra, StaticArrays, Random, ForwardDiff
 
 const P2 = SVector{2,Float64}
 
@@ -98,3 +100,24 @@ const DISTRIBUTIONS3 = (
     one_octant = one_octant_points,
     mixed = mixed_points3,
 )
+
+# One Dual type for the whole suite (tag :test, one partial), so that each dual pipeline
+# compiles once per session.
+const TDual = ForwardDiff.Dual{:test,Float64,1}
+tdual(x, dx) = ForwardDiff.Dual{:test}(x, dx)
+dvals(u) = [ForwardDiff.value.(x) for x in u]          # a dual result's values
+dparts(u) = [ForwardDiff.partials.(x, 1) for x in u]   # and its first partials
+
+# 200 of N indices, evenly spaced: the targets of a direct-sum reference
+spread_idx(N) = round.(Int, range(1, N; length=200))
+
+# The direct sum over all sources at the sources `idx`, self term excluded: a reference at
+# a few hundred points instead of all N.
+function direct_self_at(K, sources, τ, idx; output=Potential())
+    z = zero(FlexibleFMM._potential_eltype(K, sources, τ, sources, output))
+    return [FlexibleFMM._direct_target(K, sources, τ, sources[j], j, z, output) for j in idx]
+end
+
+include(joinpath(@__DIR__, "tree_checks.jl"))
+include(joinpath(@__DIR__, "box_problems.jl"))
+include(joinpath(@__DIR__, "operator_checks.jl"))

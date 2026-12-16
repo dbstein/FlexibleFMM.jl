@@ -1,155 +1,201 @@
-# End-to-end: FMM against direct O(N²) sums with real kernels, for both methods
-# (the black-box method runs through the driver with no driver changes).
-using FlexibleFMM: nlevels, nnodes
+# End to end with the 2D Laplace kernel: the FMM against direct sums for the
+# kernel-independent method on circles (run A) and the black box (run B), with charges
+# and (charge, dipole) tuples, potentials and gradients; then trees of one and two levels,
+# user boxes and matrix input, state reuse, and `empty_leaves=false` with groups. Each run
+# is small but deep (`mixed_points`: a circle, a tight cluster and a sparse background),
+# with its tolerance about 10× the error it measures. The trees of the other distributions
+# are checked without a kernel in test_tree.jl and test_coverage.jl; the order and
+# distribution sweeps are in test/extended/2d_order_sweep.jl.
+using FlexibleFMM: nlevels, evaluate_target, s2m!, l2t, center, expansion_length, pair_range, _point_lists
 
-rng = MersenneTwister(6)
+rng = Xoshiro(6)
+# one black box for the file, its operators built once (every tree here has the unit root box)
+bb_laplace = BlackBox(Laplace2D(); p=14)
+bb_laplace_cache = OperatorCache(bb_laplace)
 
-function fmm_vs_direct(m, pts, τ, targets; ppl=40, bbox=nothing)
-    K = m.kernel
-    f = FMM(m, pts; ppl=ppl, bbox=bbox)
-    st = build_expansions(f, pts, τ)
-    us = evaluate_at_sources(f, st)
-    ut = evaluate(f, st, targets)
-    es = max_relative_diff(us, direct_self(K, pts, τ))
-    et = max_relative_diff(ut, direct(K, pts, τ, targets))
-    return f, es, et
+# bytes allocated by the hot bodies, on a state whose group g has (charge, dipole) tuples:
+# the evaluation at a target, the S2M of a leaf and the local's gradient
+function check_noalloc(f, st, g)
+    x = P2(0.37, 0.61)
+    i = locate(f.tree, x)
+    na = 0
+    for out in (Potential(), Gradient())
+        evaluate_target(f, st, x, i, 0, out)
+        na += @allocated evaluate_target(f, st, x, i, 0, out)
+    end
+    node = first(i for i in f.s2m_nodes[end] if !isempty(f.tree.gpoints[g][i]))
+    r = f.tree.gpoints[g][node]
+    col = zeros(eltype(st.multipoles), expansion_length(f.method))
+    xs = view(st.sources[g], r); ts = view(st.τ[g], r); c = center(f.tree, node)
+    s2m!(col, f.method, f.ops[end], xs, ts, c)
+    na += @allocated s2m!(col, f.method, f.ops[end], xs, ts, c)
+    l2t(f.method, f.ops[end], col, P2(0.01, 0.02), Gradient())
+    na += @allocated l2t(f.method, f.ops[end], col, P2(0.01, 0.02), Gradient())
+    return na
 end
 
-methods_for(K) = (("KI nequiv=60", KernelIndependent(K; nequiv=60), 1e-7),
-                  ("BB p=14", BlackBox(K; p=14), 1e-7))
-
-@testset "Laplace, $name, $mname" for (name, gen) in pairs(DISTRIBUTIONS),
-                                      (mname, m, tol) in methods_for(Laplace2D())
-    N = 6000
-    pts = gen(rng, N)
-    τ = randn(rng, N)
-    targets = uniform_points(rng, 3000)
-    f, es, et = fmm_vs_direct(m, pts, τ, targets; bbox=(P2(0, 0), 1.0))
-    @test nlevels(f) >= 3
-    @test es < tol
-    @test et < tol
-end
-
-@testset "non-symmetric kernel end to end, $mname" for (mname, m, tol) in methods_for(LaplaceDipoleTest(0.8))
-    N = 5000
+@testset "A: KI nequiv=60, charges and (charge, dipole) tuples, potential and gradient" begin
+    # the kernel-independent method's real path: four targets at once (evaluate.jl), the
+    # per-offset M2L, the locals of the real leaves only
+    K = Laplace2D()
+    N = 1500
     pts = mixed_points(rng, N)
     τ = randn(rng, N)
-    targets = uniform_points(rng, 2000)
-    f, es, et = fmm_vs_direct(m, pts, τ, targets; bbox=(P2(0, 0), 1.0), ppl=20)
-    @test es < tol && et < tol
+    tup = [(τ[i], Dipole(randn(rng, P2))) for i in 1:N]
+    tg = uniform_points(rng, 200)
+    idx = spread_idx(N)
+    f = FMM(KernelIndependent(K; nequiv=60), pts; ppl=10, bbox=(P2(0, 0), 1.0))
+    @test nlevels(f) >= 8
+    st = build_expansions(f, pts, τ)
+    stt = build_expansions(f, pts, tup)
+    # charges: at the rounding floor, so that a small error in a translation shows
+    @test max(mrd(evaluate(f, st, tg), direct(K, pts, τ, tg)),
+              mrd(evaluate_at_sources(f, st)[idx], direct_self_at(K, pts, τ, idx))) < 1e-13    # measured 7.3e-15
+    @test max(mrd(evaluate(f, stt, tg), direct(K, pts, tup, tg)),
+              mrd(evaluate_at_sources(f, stt)[idx], direct_self_at(K, pts, tup, idx))) < 1e-11  # measured 8.0e-13
+    G = Gradient()
+    eg = max(mrd(evaluate(f, st, tg; output=G), direct(K, pts, τ, tg; output=G)),
+             mrd(evaluate_at_sources(f, st; output=G)[idx], direct_self_at(K, pts, τ, idx; output=G)),
+             mrd(evaluate(f, stt, tg; output=G), direct(K, pts, tup, tg; output=G)),
+             mrd(evaluate_at_sources(f, stt; output=G)[idx], direct_self_at(K, pts, tup, idx; output=G)))
+    @test eg < 4e-12                                  # measured 3.5e-13
+    # the downward pass writes the locals of the real leaves alone
+    t = f.tree
+    @test all(l -> all(i -> t.leaf[i], f.leaf_nodes[l]), eachindex(f.leaf_nodes)) && sum(length, f.leaf_nodes) == count(t.leaf)
+    nonleaf = findall(!, t.leaf)
+    @test !isempty(nonleaf) && all(i -> iszero(view(st.locals, :, i)), nonleaf)
+    @test any(i -> !iszero(view(st.locals, :, i)), f.leaf_nodes[end])
+    @test check_noalloc(f, stt, 1) == 0
 end
 
-@testset "accuracy improves with the expansion order" begin
-    N = 4000
-    pts = uniform_points(rng, N)
-    τ = randn(rng, N)
-    targets = uniform_points(rng, 1000)
-    e = [fmm_vs_direct(KernelIndependent(Laplace2D(); nequiv=n), pts, τ, targets; bbox=(P2(0, 0), 1.0))[3]
-         for n in (24, 48, 96)]
-    @test e[1] > 30e[2] > 30e[3]
-    @test e[3] < 1e-11
-    e = [fmm_vs_direct(BlackBox(Laplace2D(); p=p), pts, τ, targets; bbox=(P2(0, 0), 1.0))[3]
-         for p in (6, 10, 16)]
-    @test e[1] > 10e[2] > 10e[3]
-    @test e[3] < 1e-9
+# the direct sum at the points `idx` of group g from every group with densities, the
+# point's own term excluded
+function groups_direct_at(K, groups, dens, g, idx; output=Potential())
+    return sum(h -> h == g ? direct_self_at(K, groups[h], dens[h], idx; output=output) :
+                              direct(K, groups[h], dens[h], groups[g][idx]; output=output),
+               filter(h -> dens[h] !== nothing, eachindex(groups)))
 end
 
-@testset "tiny trees: one and two levels, $mname" for (mname, m, tol) in methods_for(Laplace2D())
+@testset "B: black box p=14, three groups (charges, (charge, dipole) tuples, targets alone)" begin
+    # the black box's moments of dipoles and tuples (`_row_add`), its gradient with one
+    # component, its compressed translations by class lists; the groups: a point's own
+    # term is excluded in its own group only, and a group without densities adds nothing
+    K = Laplace2D()
+    pts = mixed_points(rng, 1500)
+    groups = (pts[1:2:end], pts[2:2:end], uniform_points(rng, 300))
+    n1, n2 = length(groups[1]), length(groups[2])
+    dens = (randn(rng, n1), [(randn(rng), Dipole(randn(rng, P2))) for _ in 1:n2], nothing)
+    tg = uniform_points(rng, 200)
+    f = FMM(bb_laplace, groups; ppl=10, bbox=(P2(0, 0), 1.0), cache=bb_laplace_cache)
+    @test nlevels(f) >= 8
+    st = build_expansions(f, groups, dens)
+    G = Gradient()
+    ep = max(mrd(evaluate(f, st, tg), sum(h -> direct(K, groups[h], dens[h], tg), 1:2)),
+             maximum(g -> mrd(evaluate_at_sources(f, st, g)[spread_idx(length(groups[g]))],
+                              groups_direct_at(K, groups, dens, g, spread_idx(length(groups[g])))), 1:3))
+    @test ep < 2e-9                                   # measured 2.1e-10
+    eg = max(mrd(evaluate(f, st, tg; output=G), sum(h -> direct(K, groups[h], dens[h], tg; output=G), 1:2)),
+             maximum(g -> mrd(evaluate_at_sources(f, st, g; output=G)[spread_idx(length(groups[g]))],
+                              groups_direct_at(K, groups, dens, g, spread_idx(length(groups[g])); output=G)), 1:3))
+    @test eg < 3e-9                                   # measured 2.8e-10
+    @test check_noalloc(f, st, 2) == 0
+end
+
+@testset "tiny trees: one and two levels" begin
+    # no far field below three levels: the FMM is the direct sum to rounding
     K = Laplace2D()
     pts = uniform_points(rng, 30)
     τ = randn(rng, 30)
-    f = FMM(m, pts; ppl=50, bbox=(P2(0, 0), 1.0))
-    @test nlevels(f) == 1
-    st = build_expansions(f, pts, τ)
-    @test evaluate_at_sources(f, st) ≈ direct_self(K, pts, τ)
+    tup = [(τ[i], Dipole(randn(rng, P2))) for i in 1:30]
     targets = [P2(0.3, 0.3), P2(0.9, 0.1)]
-    @test evaluate(f, st, targets) ≈ direct(K, pts, τ, targets)
-    f2 = FMM(m, pts; ppl=10, bbox=(P2(0, 0), 1.0))
-    @test nlevels(f2) >= 2
-    st2 = build_expansions(f2, pts, τ)
-    @test evaluate_at_sources(f2, st2) ≈ direct_self(K, pts, τ)
+    mk = KernelIndependent(K; nequiv=60)
+    worst = 0.0
+    for (m, d, cache) in ((mk, τ, OperatorCache(mk)), (bb_laplace, tup, bb_laplace_cache)), (ppl, L) in ((50, 1), (10, 2))
+        f = FMM(m, pts; ppl=ppl, bbox=(P2(0, 0), 1.0), cache=cache)
+        @test nlevels(f) == L
+        st = build_expansions(f, pts, d)
+        worst = max(worst, mrd(evaluate_at_sources(f, st), direct_self(K, pts, d)), mrd(evaluate(f, st, targets), direct(K, pts, d, targets)))
+    end
+    @test worst < 1e-14                               # measured 4.2e-16: rounding
 end
 
 @testset "user boxes, random widths, matrix input" begin
+    # root widths other than 1; W = 3.1 puts level 3 at 0.775, next to the KI Laplace
+    # degeneracy w = 2/(4-√2) (kifmm.jl), which the truncated pseudo-inverse absorbs
     K = Laplace2D()
-    N = 3000
+    N = 800
     pts = circle_points(rng, N; center=P2(0, 0), radius=1.0)
     τ = randn(rng, N)
-    targets = [3 * P2(rand(rng) - 0.5, rand(rng) - 0.5) for _ in 1:1000]
-    for W in (3.1, 4.0, 5.7, 9.3)
-        f, es, et = fmm_vs_direct(KernelIndependent(K; nequiv=60), pts, τ, targets;
-                                  bbox=(P2(-W / 2, -W / 2), W), ppl=30)
-        @test es < 1e-7 && et < 1e-7
-    end
-    M = reduce(hcat, pts)
+    targets = [3 * P2(rand(rng) - 0.5, rand(rng) - 0.5) for _ in 1:200]
     m = KernelIndependent(K; nequiv=60)
+    uref = direct(K, pts, τ, targets)
+    usref = direct_self(K, pts, τ)
+    worst = 0.0
+    for W in (3.1, 4.0, 5.7, 9.3)
+        f = FMM(m, pts; ppl=30, bbox=(P2(-W / 2, -W / 2), W))
+        st = build_expansions(f, pts, τ)
+        worst = max(worst, mrd(evaluate(f, st, targets), uref), mrd(evaluate_at_sources(f, st), usref))
+    end
+    @test worst < 5e-12                               # measured 4.4e-13
+    M = reduce(hcat, pts)
     f = FMM(m, M; ppl=30, bbox=(P2(-2, -2), 4.0))
     st = build_expansions(f, M, τ)
-    @test max_relative_diff(evaluate(f, st, reduce(hcat, targets)), direct(K, pts, τ, targets)) < 1e-7
+    @test mrd(evaluate(f, st, reduce(hcat, targets)), uref) < 5e-12   # measured 4.4e-13
 end
 
 @testset "state reuse and errors" begin
     K = Laplace2D()
     m = KernelIndependent(K; nequiv=40)
-    pts = uniform_points(rng, 2000)
+    N = 1000
+    pts = uniform_points(rng, N)
     f = FMM(m, pts; ppl=30, bbox=(P2(0, 0), 1.0))
-    τ1 = randn(rng, 2000); τ2 = randn(rng, 2000)
+    τ1 = randn(rng, N); τ2 = randn(rng, N)
     st = build_expansions(f, pts, τ1)
     u1 = evaluate_at_sources(f, st)
     build_expansions!(st, f, pts, τ2)
     u2 = evaluate_at_sources(f, st)
-    @test max_relative_diff(u2, direct_self(K, pts, τ2)) < 1e-7
+    @test u2 == evaluate_at_sources(f, build_expansions(f, pts, τ2))
     @test !(u1 ≈ u2)
     @test_throws DimensionMismatch build_expansions(f, pts, randn(rng, 10))
     @test_throws ArgumentError evaluate(f, st, [P2(2.0, 2.0)])
-    st1 = build_expansions(f, pts, τ1)
     st12 = build_expansions(f, pts, τ1 .+ 2τ2)
-    @test evaluate_at_sources(f, st12) ≈ evaluate_at_sources(f, st1) .+ 2u2
+    @test mrd(evaluate_at_sources(f, st12), u1 .+ 2u2) < 2e-14   # measured 1.9e-15
     @test occursin("FMM", string(f))
 end
 
-@testset "locals of the real leaves only" begin
-    rngl = MersenneTwister(91)
-    pts = mixed_points(rngl, 6000)
-    τ = randn(rngl, 6000)
-    f = FMM(KernelIndependent(Laplace2D(); nequiv=40), pts; ppl=30, bbox=(P2(0, 0), 1.0))
-    st = build_expansions(f, pts, τ)
-    t = f.tree
-    @test all(l -> all(i -> t.leaf[i], f.leaf_nodes[l]), 1:length(f.leaf_nodes))
-    @test sum(length, f.leaf_nodes) == count(t.leaf)
-    nonleaf = [i for i in 1:length(t.leaf) if !t.leaf[i]]
-    @test !isempty(nonleaf) && all(i -> all(iszero, view(st.locals, :, i)), nonleaf)
-    @test any(i -> !all(iszero, view(st.locals, :, i)), f.leaf_nodes[end])
-    targets = [rand(rngl, P2) for _ in 1:500]
-    @test mrd(evaluate(f, st, targets), direct(Laplace2D(), pts, τ, targets)) < 1e-9
-    @test mrd(evaluate_at_sources(f, st), direct_self(Laplace2D(), pts, τ)) < 1e-9
-end
-
-@testset "empty_leaves=false: no translations to the leaves without points, $mname" for (mname, m, pts, targets, o) in (
-        ("KI 2D", KernelIndependent(Laplace2D(); nequiv=40), mixed_points(MersenneTwister(92), 6000),
-         uniform_points(MersenneTwister(93), 3000), P2(0, 0)),
-        ("cube 3D", CubeKernelIndependent{3}(Laplace3D(); p=6), mixed_points3(MersenneTwister(92), 6000),
-         uniform_points3(MersenneTwister(93), 3000), P3(0, 0, 0)))
-    rngl = MersenneTwister(94)
-    N = length(pts)
-    τ = randn(rngl, N)
-    f = FMM(m, pts; ppl=30, bbox=(o, 1.0))
+@testset "empty_leaves=false: no translations to the leaves without points (black box, three groups)" begin
+    # B's method and density types: the class lists of the restricted interaction lists
+    # (`_class_lists`), and a point of any group, also of the group without densities,
+    # makes its leaf one with points (`_point_lists`)
+    K = Laplace2D()
+    pts = mixed_points(rng, 1500)
+    groups = (pts[1:2:end], pts[2:2:end], uniform_points(rng, 300))
+    n1, n2 = length(groups[1]), length(groups[2])
+    dens = (randn(rng, n1), [(randn(rng), Dipole(randn(rng, P2))) for _ in 1:n2], nothing)
+    targets = uniform_points(rng, 2000)
+    f = FMM(bb_laplace, groups; ppl=10, bbox=(P2(0, 0), 1.0), cache=bb_laplace_cache)
     t = f.tree
     haspts(i) = !isempty(t.points[i])
-    st = build_expansions(f, pts, τ)
-    sk = build_expansions(f, pts, τ; empty_leaves=false)
+    st = build_expansions(f, groups, dens)
+    sk = build_expansions(f, groups, dens; empty_leaves=false)
     # the lists: the tree's pairs whose target has points, in both views and in the same order
-    lists, leaves, nopts = FlexibleFMM._point_lists(sk, f)
-    byoffset(il) = [(il.tgt[q], il.src[q], fi) for fi in 1:length(il.offset_ptr)-1 for q in FlexibleFMM.pair_range(il, fi)]
+    lists, leaves, nopts = _point_lists(sk, f)
+    byoffset(il) = [(il.tgt[q], il.src[q], fi) for fi in 1:length(il.offset_ptr)-1 for q in pair_range(il, fi)]
     bytarget(il) = [(il.torder[q], il.tsrc[k], il.tfar[k]) for q in eachindex(il.torder) for k in il.tptr[q]:il.tptr[q+1]-1]
     @test all(byoffset(pl) == filter(p -> haspts(p[1]), byoffset(il)) for (il, pl) in zip(t.ilists, lists))
     @test all(bytarget(pl) == filter(p -> haspts(p[1]), bytarget(il)) for (il, pl) in zip(t.ilists, lists))
     @test sum(length(pl.tgt) for pl in lists) < sum(length(il.tgt) for il in t.ilists)
     @test leaves == [filter(haspts, ls) for ls in f.leaf_nodes]
     @test !isempty(nopts) && all(i -> t.leaf[i] && !haspts(i) && t.level[i] >= 3, nopts)
-    # at the points: as with every leaf translated; the locals of the leaves without points NaN
-    @test evaluate_at_sources(f, sk) ≈ evaluate_at_sources(f, st) rtol = 1e-13
+    # a leaf whose only points are of the group without densities is translated
+    @test any(i -> !isempty(t.gpoints[3][i]) && isempty(t.gpoints[1][i]) && isempty(t.gpoints[2][i]), reduce(vcat, leaves))
+    # at the points of every group: as with every leaf translated
+    @test all(g -> isapprox(evaluate_at_sources(f, sk, g), evaluate_at_sources(f, st, g); rtol = 1e-13), 1:3)
     @test all(i -> all(isnan, view(sk.locals, :, i)), nopts)
+    # the locals of the leaves with points: equal here (Apple Silicon OpenBLAS); with a BLAS
+    # whose rounding depends on a column's place in a product, ~1e-16, since the black box's
+    # locals are its Chebyshev coefficients (the KI method's equivalent densities amplify a
+    # 1e-16 change of their check data to 7e-10: the old KI version of this check failed so)
     lp = reduce(vcat, leaves)
     @test sk.locals[:, lp] ≈ st.locals[:, lp] rtol = 1e-13
     # elsewhere: NaN in the leaves without points, the rest as with every leaf translated
@@ -157,24 +203,8 @@ end
     ut, uk = evaluate(f, st, targets), evaluate(f, sk, targets)
     @test any(e) && all(isnan, uk[e]) && !any(isnan, uk[.!e])
     @test uk[.!e] ≈ ut[.!e] rtol = 1e-13
-    # dual densities through the skipped translations
-    w = randn(rngl, N)
-    ud = evaluate_at_sources(f, build_expansions(f, pts, ForwardDiff.Dual{:e}.(τ, w); empty_leaves=false))
-    @test ForwardDiff.value.(ud) ≈ evaluate_at_sources(f, st) rtol = 1e-12
-    @test ForwardDiff.partials.(ud, 1) ≈ evaluate_at_sources(f, build_expansions(f, pts, w)) rtol = 1e-12
-    # the state again with the default: every leaf translated
-    build_expansions!(sk, f, pts, τ)
+    # the state again with the default: every leaf translated, as in a new state (the
+    # class lists once came from a cache that ignored the list they were built from)
+    build_expansions!(sk, f, groups, dens)
     @test !any(isnan, sk.locals) && evaluate(f, sk, targets) == ut
-end
-
-@testset "empty_leaves=false with a target-only group" begin
-    rngl = MersenneTwister(95)
-    pts, tg = mixed_points3(rngl, 4000), uniform_points3(rngl, 2000)
-    τ = randn(rngl, 4000)
-    f = FMM(CubeKernelIndependent{3}(Laplace3D(); p=6), (pts, tg); ppl=30, bbox=(P3(0, 0, 0), 1.0))
-    st = build_expansions(f, (pts, tg), (τ, nothing))
-    sk = build_expansions(f, (pts, tg), (τ, nothing); empty_leaves=false)
-    # a leaf with targets of the second group alone has points: it is translated
-    @test any(i -> !isempty(f.tree.gpoints[2][i]) && isempty(f.tree.gpoints[1][i]), reduce(vcat, f.leaf_nodes))
-    @test all(g -> evaluate_at_sources(f, sk, g) ≈ evaluate_at_sources(f, st, g), 1:2)
 end

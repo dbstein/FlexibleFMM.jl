@@ -3,133 +3,6 @@ using FlexibleFMM: Tree, nlevels, nnodes, npoints, center, width, has_children, 
     colleague_offsets, self_colleague_slot, is_far_offset, m2l_table_index, npairs, pair_range
 
 
-# Every structural invariant of the ghost-cell tree, checked by brute force.
-function check_tree_invariants(tree, original)
-    D = length(eltype(original))
-    NC = 1 << D
-    N = length(original)
-    n = nnodes(tree)
-    L = nlevels(tree)
-    @test npoints(tree) == N
-    @test sort(tree.perm) == 1:N
-    sp = original[tree.perm]
-    @test vcat(tree.level_range...) == 1:n
-    @test all(!isempty, tree.level_range)
-    @test all(tree.level[i] == l for l in 1:L for i in tree.level_range[l])
-    @test tree.points[1] == 1:N
-    @test tree.parent[1] == 0
-    @test tree.cell[1] == zero(SVector{D,Int})
-    offs = child_offsets(Val(D))
-    for i in 1:n
-        l = tree.level[i]
-        w = width(tree, l)
-        @test all(0 .<= tree.cell[i] .< 2^(l - 1))
-        # single-rounding edges, bitwise consistent with the centers the builder splits on
-        blo = tree.origin + SVector{D,Float64}(tree.cell[i]) * w
-        bhi = tree.origin + SVector{D,Float64}(tree.cell[i] .+ 1) * w
-        @test all(all(blo .<= sp[j] .<= bhi) for j in tree.points[i])
-        @test tree.has_source[i] == !isempty(tree.points[i])
-        @test !(tree.ghost[i] && tree.leaf[i])
-        if has_children(tree, i)
-            ch = children(tree, i)
-            @test all(tree.parent[c] == i for c in ch)
-            @test all(tree.level[c] == l + 1 for c in ch)
-            @test [tree.cell[c] for c in ch] == [2tree.cell[i] + o for o in offs]
-            @test first(tree.points[first(ch)]) == first(tree.points[i])
-            @test last(tree.points[last(ch)]) == last(tree.points[i])
-            @test all(last(tree.points[ch[k]]) + 1 == first(tree.points[ch[k+1]]) for k in 1:NC-1)
-            c = center(tree, i)
-            @test all(child_slot(sp[j], c) == k for k in 1:NC for j in tree.points[ch[k]])
-            @test !tree.ghost[i]
-            if tree.leaf[i]
-                @test tree.xlist[i]
-                @test all(tree.ghost[c] for c in ch)
-            else
-                @test all(!tree.ghost[c] for c in ch)
-            end
-        else
-            @test !tree.xlist[i]
-            @test tree.leaf[i] || tree.ghost[i]
-        end
-    end
-    # sibling groups
-    @test isempty(tree.group_parent[1])
-    for l in 2:L
-        r = tree.level_range[l]
-        @test length(r) % NC == 0
-        gp = tree.group_parent[l]
-        @test length(gp) == length(r) ÷ NC
-        for (g, p) in enumerate(gp)
-            f = first(r) + (g - 1) * NC
-            @test tree.child_first[p] == f
-            @test all(tree.parent[f+k] == p for k in 0:NC-1)
-        end
-    end
-    # unique cells and brute-force colleagues
-    coffs = colleague_offsets(Val(D))
-    for l in 1:L
-        r = tree.level_range[l]
-        @test allunique(tree.cell[r])
-        lookup = Dict(tree.cell[i] => i for i in r)
-        for i in r
-            @test tree.colleagues[self_colleague_slot(Val(D)), i] == i
-            for (k, o) in enumerate(coffs)
-                @test tree.colleagues[k, i] == get(lookup, tree.cell[i] + o, 0)
-            end
-        end
-    end
-    # real depths (ghost children do not count) and 2:1 balance on colleagues
-    rdepth = zeros(Int, n)
-    for l in L:-1:1, i in tree.level_range[l]
-        if has_children(tree, i) && !tree.leaf[i]
-            rdepth[i] = 1 + maximum(rdepth[c] for c in children(tree, i))
-        end
-    end
-    for i in 1:n
-        tree.leaf[i] || continue
-        for j in view(tree.colleagues, :, i)
-            (j == 0 || tree.ghost[j]) && continue
-            @test abs(rdepth[i] - rdepth[j]) <= 1
-        end
-    end
-    # adjacency balance between real leaves, on the finest lattice
-    leaves = findall(tree.leaf)
-    scale(i) = 2^(L - tree.level[i])
-    for a in leaves, b in leaves
-        a < b || continue
-        loa = tree.cell[a] * scale(a); hia = loa .+ scale(a)
-        lob = tree.cell[b] * scale(b); hib = lob .+ scale(b)
-        if all(loa .<= hib) && all(lob .<= hia)
-            @test abs(tree.level[a] - tree.level[b]) <= 1
-        end
-    end
-    # ghost invariants
-    for i in 1:n
-        if !tree.leaf[i] && !tree.ghost[i]
-            for j in view(tree.colleagues, :, i)
-                j == 0 && continue
-                @test !tree.ghost[j]
-                @test has_children(tree, j)
-            end
-        end
-        if tree.leaf[i]
-            nonleaf_colleague = any(j != 0 && !tree.leaf[j] && !tree.ghost[j]
-                                    for j in view(tree.colleagues, :, i))
-            @test tree.xlist[i] == nonleaf_colleague
-        end
-    end
-    # point_node and the locator agree with the builder
-    for j in 1:N
-        p = tree.point_node[j]
-        @test tree.leaf[p]
-        @test j in tree.points[p]
-        @test locate(tree, sp[j]) == p
-    end
-    # locate against brute-force containment
-    @test all(locate(tree, original[q]) == tree.point_node[invperm(tree.perm)[q]] for q in 1:N)
-    return nothing
-end
-
 rng = MersenneTwister(3)
 
 @testset "invariants on $name" for (name, gen) in pairs(DISTRIBUTIONS)
@@ -204,12 +77,20 @@ end
     check_tree_invariants(tree, pts)
     @test_throws ArgumentError locate(tree, P2(1.0 + 1e-12, 0.5))
     @test_throws ArgumentError locate(tree, P2(0.5, -1e-12))
-    # a point on an internal box edge goes to the lower child, consistently with the builder
-    t = Tree(uniform_points(rng, 300); ppl=4, bbox=(P2(0, 0), 1.0))
-    q = P2(0.5, 0.5)
-    i = locate(t, q)
-    @test all(tree.origin .<= q)   # trivial sanity
-    @test child_slot(q, center(t, 1)) == 1
+    # a point on an internal box edge goes to the lower child, consistently with the builder:
+    # its leaf's box is open below and closed above (lo < q ≤ hi; the edges are exact here,
+    # in binary fractions of the unit box), and an identical point given to the builder
+    # lands in the same leaf
+    edge = [P2(0.5, 0.5), P2(0.5, 0.3), P2(0.25, 0.75), P2(0.375, 0.5)]
+    pe = vcat(uniform_points(rng, 300), edge)
+    t = Tree(pe; ppl=4, bbox=(P2(0, 0), 1.0))
+    check_tree_invariants(t, pe)
+    ip = invperm(t.perm)
+    leaves = [locate(t, q) for q in edge]
+    @test leaves == [t.point_node[ip[300 + k]] for k in eachindex(edge)]
+    lo(i) = t.origin + SVector{2,Float64}(t.cell[i]) * width(t, t.level[i])
+    @test all(all(lo(i) .< q .<= lo(i) .+ width(t, t.level[i])) for (i, q) in zip(leaves, edge))
+    @test minimum(t.level[leaves]) >= 4         # the rule applied at three splits or more
 end
 
 @testset "locate! and bucketing" begin
@@ -221,9 +102,7 @@ end
     @test all(tree.leaf[nodes])
     order, ptr = bucket_by_node(nodes, nnodes(tree))
     @test sort(order) == 1:500
-    for i in 1:nnodes(tree)
-        @test all(nodes[order[q]] == i for q in ptr[i]:ptr[i+1]-1)
-    end
+    @test all(all(nodes[order[q]] == i for q in ptr[i]:ptr[i+1]-1) for i in 1:nnodes(tree))
     @test ptr[end] == 501
     locate(tree, targets[1])
     @test @allocated(locate(tree, targets[1])) == 0
@@ -248,10 +127,14 @@ end
 
 @testset "the builder's threaded phases give the serial result" begin
     # the chunk-parallel counting sort of the large nodes is forced onto small ranges
-    # and the tree compared field by field with the serial sort's (and the lists)
+    # and the tree compared field by field with the serial sort's (and the lists).
+    # With one thread both builds take the serial sort (builder.jl, `_sort_range!`), so
+    # this checks something only when run with several threads, as the clean run does.
+    # The forced threshold makes the size irrelevant: the root's 4000 points go in
+    # 4·nthreads chunks.
     using FlexibleFMM: _PARALLEL_SORT_MIN
     same(a, b) = all(getfield(a, f) == getfield(b, f) for f in fieldnames(typeof(a)) if f !== :ilists)   # the lists: below, field by field
-    for (pts, ppl) in ((mixed_points(MersenneTwister(21), 30000), 40), (mixed_points3(MersenneTwister(22), 30000), 60))
+    for (pts, ppl) in ((mixed_points(MersenneTwister(21), 4000), 8), (mixed_points3(MersenneTwister(22), 4000), 8))
         box = (zero(eltype(pts)), 1.0)
         ref = Tree(pts; ppl=ppl, bbox=box)
         _PARALLEL_SORT_MIN[] = 0

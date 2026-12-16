@@ -1,26 +1,40 @@
-# Square surfaces and spectral translations, exercised in 2D (the code is
-# dimension generic): the lattice bookkeeping, spectral versus dense agreement on
-# every offset, the operator checks, end-to-end sums for scalar, complex,
-# non-symmetric and Stokes kernels, duals and complex densities through the FFT
-# part-splitting, the Stokes augmentations, shared operators for a homogeneous
-# kernel, and the accuracy against the margin d and the circle method.
+# Square surfaces and spectral translations, exercised in 2D (the code is dimension
+# generic): the lattice bookkeeping, spectral versus dense agreement on every offset (real,
+# dual and complex expansions through the part splitting), the operator checks, and end to
+# end the branches of the spectral M2L: run I (Laplace with complex densities, and with dual
+# positions: real and complex transforms, one and two parts) and run L (Stokes with every
+# singularity, dual positions and the `:square` front end: two components times two parts,
+# the pinned pressure and the flux source). In test/extended/2d_square.jl: Helmholtz with
+# dual positions (`Complex{Dual}` expansions), the non-symmetric kernel, a homogeneous kernel
+# with rescaled tables, Float32, and the margin table; in test/extended/2d_levelwise_m2l.jl,
+# the level-wise M2L against the pairwise sum (a localization aid: every branch it checks
+# is reached end to end by I, L and the 3D cube runs).
 using FlexibleFMM: CubeKernelIndependent, SquareKernelIndependent, cube_boundary_points, level_operators, far_offsets,
     multipole_length, local_length, partial_local_length, expansion_length, nlevels,
-    _nparts, _cpart, _cassemble, SpectralM2L, apply!, conditioning, locate, evaluate_target,
-    s2m!, l2t, center, nsurface, nlarge, _balanced
+    _nparts, _cpart, _cassemble, apply!, l2t, nsurface, nlarge, _balanced
 
-rng = MersenneTwister(17)
-const DH2 = ForwardDiff.Dual{:square,Float64,2}
+rng = Xoshiro(17)
+# two partials, not TDual's one: three parts in the FFT splitting, so that a mixup of the
+# partials shows (compiled only for the single-vector `apply!` and the parts helpers)
+const DH2 = ForwardDiff.Dual{:test,Float64,2}
+# the worst relative error over the real parts of a vector of duals: value and each
+# partial, of the real and the imaginary part
+flatparts(x::Real) = x isa ForwardDiff.Dual ? (ForwardDiff.value(x), ForwardDiff.partials(x)...) : (x,)
+flatparts(x::Complex) = (flatparts(real(x))..., flatparts(imag(x))...)
+function relerr_parts(a, b)
+    A, B = reduce(hcat, collect.(flatparts.(a))), reduce(hcat, collect.(flatparts.(b)))
+    return maximum(k -> norm(A[k, :] - B[k, :]) / norm(B[k, :]), axes(B, 1))
+end
 
 @testset "lattice bookkeeping" begin
-    for (D, p) in ((2, 2), (2, 5), (2, 8), (3, 4), (3, 6))
-        pts, embed = cube_boundary_points(Val(D), p, 0.7)
-        @test length(pts) == p^D - (p - 2)^D
-        @test allunique(embed) && all(1 .<= embed .<= (2p)^D)
-        @test all(maximum(abs, x) ≈ 0.7 for x in pts)       # all on the boundary
-        @test all(minimum(x) >= -0.7 - 1e-15 && maximum(x) <= 0.7 + 1e-15 for x in pts)
-        @test pts[2][1] > pts[1][1]                          # coordinate 1 fastest
-    end
+    bad = filter(((D, p),) -> begin
+            pts, embed = cube_boundary_points(Val(D), p, 0.7)
+            !(length(pts) == p^D - (p - 2)^D && allunique(embed) && all(1 .<= embed .<= (2p)^D) &&
+              all(maximum(abs, x) ≈ 0.7 for x in pts) &&                       # all on the boundary
+              all(minimum(x) >= -0.7 - 1e-15 && maximum(x) <= 0.7 + 1e-15 for x in pts) &&
+              pts[2][1] > pts[1][1])                                            # coordinate 1 fastest
+        end, [(2, 2), (2, 5), (2, 8), (3, 4), (3, 6)])
+    @test isempty(bad)
     @test nsurface(SquareKernelIndependent(Laplace2D(); p=8)) == 28
     @test nsurface(CubeKernelIndependent{3}(Laplace2D(); p=6)) == 152
     @test nlarge(SquareKernelIndependent(Laplace2D(); p=8)) == 60          # pc = 2p = 16
@@ -34,13 +48,14 @@ end
 # indices than threads, as many, not a multiple, and many (counted atomically, so that a
 # double visit cannot hide in a race)
 @testset "the balanced loop visits every index once" begin
-    for n in (0, 1, 5, 12, 13, 97, 1000)
+    bad = filter([0, 1, 5, 12, 13, 97, 1000]) do n
         hits = [Threads.Atomic{Int}(0) for _ in 1:n]
         _balanced(n) do i
             Threads.atomic_add!(hits[i], 1)
         end
-        @test all(h -> h[] == 1, hits)
+        !all(h -> h[] == 1, hits)
     end
+    @test isempty(bad)
 end
 
 @testset "parts of expansion scalars round trip" begin
@@ -60,24 +75,25 @@ end
     w = 0.37
     ops = level_operators(m, w)
     small = ops.extra.small
-    N = length(small)
+    er = ed = ec = 0.0
     for (f, off) in enumerate(far_offsets(Val(2)))
         o = SVector{2,Float64}(off) * w
         dense = FlexibleFMM._multipole_to_check_matrix(K, small .+ Ref(o), o, w, small, zero(o))
         x = randn(rng, multipole_length(m))
         out = zeros(eltype(dense), partial_local_length(m))
         apply!(out, ops.M2L[f], x, 2.0)
-        @test out ≈ 2.0 * (dense * x) rtol = 1e-12
+        er = max(er, norm(out - 2.0 * (dense * x)) / norm(2.0 * (dense * x)))
         # dual and complex expansions go through the part splitting
         xd = [DH2(x[i], ForwardDiff.Partials((rand(rng), rand(rng)))) for i in eachindex(x)]
         outd = zeros(promote_type(eltype(dense), DH2), partial_local_length(m))
         apply!(outd, ops.M2L[f], xd)
-        @test outd ≈ dense * xd
+        ed = max(ed, relerr_parts(outd, dense * xd))
         xc = x .+ im .* randn(rng, length(x))
         outc = zeros(promote_type(eltype(dense), ComplexF64), partial_local_length(m))
         apply!(outc, ops.M2L[f], xc)
-        @test outc ≈ dense * xc
+        ec = max(ec, norm(outc - dense * xc) / norm(dense * xc))
     end
+    @test max(er, ed, ec) < 3e-14                     # measured 3.2e-15 (Stokes)
 end
 
 @testset "operator checks: $(name)" for (name, K) in (("Laplace", Laplace2D()),
@@ -106,167 +122,98 @@ end
     check_l2l(rng, m, 0.61, 1e-6; density=stresslets)
 end
 
-# The level-wise path (blocked layout, a target's sums over its pairs in registers)
-# against the single-vector `apply!` summed pair by pair: one and several components,
-# two and three dimensions, real, dual and complex expansions; the columns of targets
-# without far pairs are left as they were.
-_flat(x::Real) = x isa ForwardDiff.Dual ? (ForwardDiff.value(x), ForwardDiff.partials(x)...) : (x,)
-_flat(x::Complex) = (real(x), imag(x))
-_maxabs(A) = maximum(x -> maximum(abs, _flat(x)), A)
-@testset "level-wise spectral M2L equals the pairwise sum: $(name), $(ename)" for (name, K, p, D) in (
-        ("Laplace 2D", Laplace2D(), 6, 2), ("Stokeslet 2D", Stokeslet2D(), 6, 2),
-        ("Laplace 3D", Laplace3D(), 6, 3), ("Laplace 3D, odd p", Laplace3D(), 5, 3), ("Stokeslet 3D", Stokeslet3D(), 4, 3)),
-    (ename, dens) in (("real", (n, C) -> C == 1 ? randn(rng, n) : [SVector{C}(randn(rng, C)) for _ in 1:n]),
-                      ("dual", (n, C) -> C == 1 ? [ForwardDiff.Dual{:lw}(randn(rng), randn(rng), randn(rng)) for _ in 1:n] :
-                                         [SVector{C}(ForwardDiff.Dual{:lw}(randn(rng), randn(rng), randn(rng)) for _ in 1:C) for _ in 1:n]),
-                      ("complex", (n, C) -> C == 1 ? randn(rng, ComplexF64, n) : [SVector{C}(randn(rng, ComplexF64, C)) for _ in 1:n]))
-    (ename == "complex" && K isa Union{Stokeslet2D,Stokeslet3D}) && continue    # the Stokeslets take real and dual densities
-    N = D == 2 ? 4000 : 2500
-    pts = D == 2 ? mixed_points(rng, N) :
-          [SVector{3}(i <= N ÷ 2 ? 0.5 .+ 0.04 .* randn(rng, 3) : rand(rng, 3)) for i in 1:N]
-    pts = D == 2 ? pts : [clamp.(x, 0.001, 0.999) for x in pts]
-    C = K isa Union{Stokeslet2D,Stokeslet3D} ? D : 1
-    m = CubeKernelIndependent{D}(K; p=p)
-    f = FMM(m, pts; ppl=30, bbox=(zero(SVector{D,Float64}), 1.0))
-    st = build_expansions(f, pts, dens(N, C))
-    Mp = st.multipoles
-    for l in 3:nlevels(f)
-        il = f.tree.ilists[l]
-        isempty(il.tgt) && continue
-        lr = f.tree.level_range[l]
-        off = first(lr) - 1
-        ops = f.ops[l]
-        pL = randn(rng, size(st.plocals, 1), length(lr)) .* one(eltype(Mp))
-        ref = copy(pL)
-        for fidx in eachindex(ops.M2L), q in FlexibleFMM.pair_range(il, fidx)
-            apply!(view(ref, :, il.tgt[q] - off), ops.M2L[fidx], Mp[:, il.src[q]], ops.m2l_scale)
-        end
-        before = copy(pL)
-        FlexibleFMM.m2l_level!(pL, m, ops, Mp, il, off, st)
-        scale = _maxabs(ref - before)
-        @test _maxabs(pL - ref) <= 1e-12 * scale
-        untouched = setdiff(1:length(lr), il.torder .- off)
-        @test pL[:, untouched] == before[:, untouched]
-    end
-end
-
-@testset "end to end: $(name)" for (name, K, dens, tol) in (
-        ("Laplace", Laplace2D(), n -> randn(rng, n), 1e-7),
-        ("Laplace, complex densities", Laplace2D(), n -> randn(rng, ComplexF64, n), 1e-7),
-        ("Helmholtz k=5", Helmholtz2D(5.0), n -> randn(rng, n), 1e-7),
-        ("non-symmetric", LaplaceDipoleTest(0.8), n -> randn(rng, n), 1e-7),
-        ("dipole sources", Laplace2D(), n -> [Dipole(P2(randn(rng), randn(rng))) for _ in 1:n], 1e-6))
-    N = 5000
+@testset "I: square p=10, Laplace: complex densities, dual positions" begin
+    # complex densities: complex transforms, one part (`rp` false); dual positions: real
+    # transforms, two parts; the local's l2t over the large surface (pc = 2p ≠ p)
+    K = Laplace2D()
+    N = 1500
     pts = mixed_points(rng, N)
-    τ = dens(N)
-    targets = uniform_points(rng, 2000)
+    tg = uniform_points(rng, 200)
+    idx = spread_idx(N)
     m = SquareKernelIndependent(K; p=10, d=0.1)
-    f = FMM(m, pts; ppl=40, bbox=(P2(0, 0), 1.0))
-    @test nlevels(f) >= 4
-    st = build_expansions(f, pts, τ)
-    @test mrd(evaluate(f, st, targets), direct(K, pts, τ, targets)) < tol
-    @test mrd(evaluate_at_sources(f, st), direct_self(K, pts, τ)) < tol
-    @test mrd(evaluate(f, st, targets; output=Gradient()), direct(K, pts, τ, targets; output=Gradient())) < 10tol
-end
-
-@testset "Stokes end to end with the augmentations" begin
-    N = 5000
-    pts = mixed_points(rng, N)
-    stk = [P2(randn(rng), randn(rng)) for _ in 1:N]
-    nu = [normalize(P2(randn(rng), randn(rng))) for _ in 1:N]
-    dub = [P2(randn(rng), randn(rng)) for _ in 1:N]
-    τ = [(stk[i], Stresslet(stk[i], nu[i]), Doublet(dub[i])) for i in 1:N]
-    targets = uniform_points(rng, 2000)
-    K = Stokeslet2D()
-    m = SquareKernelIndependent(K; p=12, d=0.1)
-    f = FMM(m, pts; ppl=40, bbox=(P2(0, 0), 1.0))
-    st = build_expansions(f, pts, τ)
-    @test mrd(evaluate(f, st, targets), direct(K, pts, τ, targets)) < 1e-5
-    @test mrd(evaluate_at_sources(f, st), direct_self(K, pts, τ)) < 1e-5
-    @test mrd(evaluate(f, st, targets; output=Pressure()), direct(K, pts, τ, targets; output=Pressure())) < 1e-5
-    # through the front end
-    plan = StokesFMMPlan(pts; targets=targets, method=:square, p=12, ppl=40)
-    vt = Vector{P2}(undef, 2000)
-    stokes_fmm_eval!(vt, plan; stokeslets=stk, stresslets=stk, stressvecs=nu, doublets=dub)
-    @test mrd(vt, direct(K, pts, τ, targets)) < 1e-5
-end
-
-@testset "dual positions through the spectral translation" begin
-    N = 3000
-    pts = mixed_points(rng, N)
+    @test nlarge(m) != nsurface(m)
+    f = FMM(m, pts; ppl=10, bbox=(P2(0, 0), 1.0))
+    @test nlevels(f) >= 8
+    τc = randn(rng, ComplexF64, N)
+    st = build_expansions(f, pts, τc)
+    @test eltype(st.multipoles) == ComplexF64
+    G = Gradient()
+    e = max(mrd(evaluate(f, st, tg), direct(K, pts, τc, tg)),
+            mrd(evaluate_at_sources(f, st)[idx], direct_self_at(K, pts, τc, idx)))
+    @test e < 2e-9                                    # measured 2.0e-10
+    @test mrd(evaluate(f, st, tg; output=G), direct(K, pts, τc, tg; output=G)) < 3e-8   # measured 3.2e-9
+    # the threaded translations are deterministic
+    @test evaluate(f, st, tg) == evaluate(f, build_expansions(f, pts, τc), tg)
+    # dual positions: u(t) = Σ K(s_j + εV_j, t) τ_j
     τ = randn(rng, N)
-    V = [P2(randn(rng), randn(rng)) for _ in 1:N]
-    targets = uniform_points(rng, 500)
-    K = Laplace2D()
-    m = SquareKernelIndependent(K; p=10, d=0.1)
-    f = FMM(m, pts; ppl=30, bbox=(P2(0, 0), 1.0))
-    D1 = ForwardDiff.Dual{:g1,Float64,1}
-    sd = [SVector(D1(p[1], ForwardDiff.Partials((v[1],))), D1(p[2], ForwardDiff.Partials((v[2],)))) for (p, v) in zip(pts, V)]
-    st = build_expansions(f, sd, τ)
-    u = evaluate(f, st, targets)
-    uref = direct(K, sd, τ, targets)
-    @test mrd(ForwardDiff.value.(u), ForwardDiff.value.(uref)) < 1e-7
-    @test mrd(ForwardDiff.partials.(u, 1), ForwardDiff.partials.(uref, 1)) < 1e-6
-    # complex kernel with dual positions: Complex{Dual} expansions
-    H = Helmholtz2D(3.0)
-    mh = SquareKernelIndependent(H; p=10, d=0.1)
-    fh = FMM(mh, pts; ppl=30, bbox=(P2(0, 0), 1.0))
-    sth = build_expansions(fh, sd, τ)
-    uh = evaluate(fh, sth, targets)
-    uhref = direct(H, sd, τ, targets)
-    @test eltype(uh) == Complex{D1}
-    @test mrd([ForwardDiff.partials(real(z), 1) + im * ForwardDiff.partials(imag(z), 1) for z in uh],
-              [ForwardDiff.partials(real(z), 1) + im * ForwardDiff.partials(imag(z), 1) for z in uhref]) < 1e-6
+    sd = [SVector(tdual(p[1], v[1]), tdual(p[2], v[2])) for (p, v) in zip(pts, [randn(rng, P2) for _ in 1:N])]
+    sts = build_expansions(f, sd, τ)
+    @test eltype(sts.multipoles) == TDual
+    u, uref = evaluate(f, sts, tg), direct(K, sd, τ, tg)
+    us, usref = evaluate_at_sources(f, sts)[idx], direct_self_at(K, sd, τ, idx)
+    @test max(mrd(dvals(u), dvals(uref)), mrd(dvals(us), dvals(usref))) < 1.5e-9      # measured 1.5e-10
+    @test max(mrd(dparts(u), dparts(uref)), mrd(dparts(us), dparts(usref))) < 5e-8    # measured 4.7e-9
 end
 
-@testset "shared operators for a homogeneous kernel, Float32, determinism" begin
-    m = SquareKernelIndependent(HomogeneousDipole2D(); p=8, d=0.1)
-    pts = uniform_points(rng, 4000)
-    τ = randn(rng, 4000)
-    f = FMM(m, pts; ppl=30, bbox=(P2(0, 0), 1.0))
-    @test all(f.ops[l].M2L[3].tr[1] === f.ops[1].M2L[3].tr[1] for l in 2:nlevels(f))
+@testset "L: square p=12, Stokes: (stokeslet, stresslet, doublet), dual positions, the :square front end" begin
+    # two components: the pinned pressure row and the flux-source column of each pair;
+    # with dual positions, two components times two parts in the blocked layout
+    K = Stokeslet2D()
+    N = 1500
+    pts = mixed_points(rng, N)
+    tg = uniform_points(rng, 200)
+    idx = spread_idx(N)
+    stk, nu, dub = [randn(rng, P2) for _ in 1:N], [normalize(randn(rng, P2)) for _ in 1:N], [randn(rng, P2) for _ in 1:N]
+    τ = [(stk[i], Stresslet(stk[i], nu[i]), Doublet(dub[i])) for i in 1:N]
+    m = SquareKernelIndependent(K; p=12, d=0.1)
+    f = FMM(m, pts; ppl=10, bbox=(P2(0, 0), 1.0))
+    @test nlevels(f) >= 8
     st = build_expansions(f, pts, τ)
-    targets = uniform_points(rng, 1000)
-    @test max_relative_diff(evaluate(f, st, targets), direct(HomogeneousDipole2D(), pts, τ, targets)) < 1e-7
-    @test evaluate(f, st, targets) == evaluate(f, build_expansions(f, pts, τ), targets)
-    mf = SquareKernelIndependent(Laplace2D(Float32); p=8, d=0.1)
-    ptsf = [SVector{2,Float32}(p) for p in pts]
-    ff = FMM(mf, ptsf; ppl=30, bbox=(SVector{2,Float32}(0, 0), 1f0))
-    stf = build_expansions(ff, ptsf, Float32.(τ))
-    uf = evaluate(ff, stf, [SVector{2,Float32}(t) for t in targets])
-    @test eltype(uf) == Float32
-    @test max_relative_diff(uf, direct(Laplace2D(), pts, τ, targets)) < 1e-4
+    err_t(out) = mrd(evaluate(f, st, tg; output=out), direct(K, pts, τ, tg; output=out))
+    err_s(out) = mrd(evaluate_at_sources(f, st; output=out)[idx], direct_self_at(K, pts, τ, idx; output=out))
+    # at the targets, against values of order one; at the sources, against the doublets'
+    # near field in the cluster (leaves 2⁻¹² wide), which is far larger
+    @test err_t(Velocity()) < 3e-6                    # measured 2.9e-7
+    @test err_s(Velocity()) < 2e-11                   # measured 2.1e-12
+    @test err_t(Pressure()) < 7e-5                    # measured 7.4e-6
+    @test err_s(Pressure()) < 1.5e-7                  # measured 1.3e-8
+    sd = [SVector(tdual(p[1], v[1]), tdual(p[2], v[2])) for (p, v) in zip(pts, [randn(rng, P2) for _ in 1:N])]
+    sts = build_expansions(f, sd, τ)
+    @test eltype(sts.multipoles) == TDual
+    u, uref = evaluate(f, sts, tg), direct(K, sd, τ, tg)
+    us, usref = evaluate_at_sources(f, sts)[idx], direct_self_at(K, sd, τ, idx)
+    @test mrd(dvals(u), dvals(uref)) < 3e-6           # measured 2.9e-7
+    @test mrd(dvals(us), dvals(usref)) < 2e-11        # measured 2.1e-12
+    @test mrd(dparts(u), dparts(uref)) < 3e-5         # measured 3.0e-6
+    @test mrd(dparts(us), dparts(usref)) < 1e-13      # measured 1.0e-14
+    # through the front end
+    plan = StokesFMMPlan(pts; targets=tg, method=:square, p=12, ppl=10)
+    @test plan.fmm.method isa typeof(m)
+    vt = Vector{P2}(undef, length(tg))
+    stokes_fmm_eval!(vt, plan; stokeslets=stk, stresslets=stk, stressvecs=nu, doublets=dub)
+    @test mrd(vt, direct(K, pts, τ, tg)) < 1.5e-6     # measured 1.2e-7
 end
 
-@testset "accuracy against the margin and against circles" begin
+@testset "the translation error at p = 12, against the margin" begin
     # worst case: a unit charge at the near corner of the source box at offset (2, 0),
-    # targets on the facing edge of the target box
+    # targets on the facing edge of the target box; the table over p and d, against the
+    # circle method, is in test/extended/2d_square.jl
     K = Laplace2D()
-    w = 1.0
     off = SVector(2, 0)
-    cs = SVector{2,Float64}(off) * w
-    xs = [cs + P2(-0.5w, 0.5w)]; τ = [1.0]
-    ts = [P2(0.5w, 0.5w), P2(0.5w, 0.0), P2(0.5w, -0.5w), P2(0.25w, 0.5w)]
+    cs = SVector{2,Float64}(off)
+    xs = [cs + P2(-0.5, 0.5)]; τ = [1.0]
+    ts = [P2(0.5, 0.5), P2(0.5, 0.0), P2(0.5, -0.5), P2(0.25, 0.5)]
     uex = direct(K, xs, τ, ts)
-    worst(m) = begin
-        ops = level_operators(m, w)
+    function worst(m)
+        ops = level_operators(m, 1.0)
         f = findfirst(==(off), far_offsets(Val(2)))
         M = multipole_of(m, ops, xs, τ, cs)
         pL = zeros(partial_local_length(m)); apply!(pL, ops.M2L[f], M)
         L = local_of(m, ops, pL)
-        maximum(abs.([l2t(m, ops, L, t) for t in ts] .- uex)) / maximum(abs.(uex))
+        return maximum(abs.([l2t(m, ops, L, t) for t in ts] .- uex)) / maximum(abs.(uex))
     end
-    rows = String[]
-    for p in (6, 8, 10, 12)
-        N = 4p - 4
-        eg = [worst(SquareKernelIndependent(K; p=p, d=d)) for d in (0.05, 0.1, 0.2)]
-        ec = worst(KernelIndependent(K; nequiv=N))
-        push!(rows, "p = $p ($N points): square d=0.05 $(round(eg[1], sigdigits=2)), d=0.1 $(round(eg[2], sigdigits=2)), d=0.2 $(round(eg[3], sigdigits=2)); circles $(round(ec, sigdigits=2))")
-        @test eg[2] < 10 * ec + 1e-13     # the square is not much worse than the circle at equal point count
-    end
-    @info "Laplace worst-case translation error, square surfaces (pc = 2p) vs circles\n" * join(rows, "\n")
-    @test worst(SquareKernelIndependent(K; p=12, d=0.1)) < 2e-8
-    @test worst(SquareKernelIndependent(K; p=12, d=0.05)) < 1e-8
+    @test worst(SquareKernelIndependent(K; p=12, d=0.1)) < 3e-9    # measured 2.7e-10
+    @test worst(SquareKernelIndependent(K; p=12, d=0.05)) < 2e-9   # measured 1.8e-10
 end
 
 @testset "review: the margin range" begin

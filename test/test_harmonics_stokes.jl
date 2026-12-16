@@ -1,132 +1,125 @@
 # The Stokes harmonic method: derivative coefficient sets against automatic
-# differentiation, the operators on all 316 offsets for stokeslets, stresslets and
-# doublets, and the FMM end to end (velocity, pressure, velocity gradient, Float32,
-# dual positions, the Stokes plan).
+# differentiation, the operators on all 316 offsets, the dense block forms, and the FMM
+# end to end:
+#   R10  p = 16: stokeslets, and (stokeslet, stresslet, doublet); velocity, pressure,
+#        gradient; the `:harmonics` Stokes plan
+#   R12  dual positions (the slender-body pattern on a helix)
+# Float32 is in extended/3d_harmonics_dual_float32.jl.
 using FlexibleFMM: StokesHarmonics, SphericalHarmonics, level_operators, order, l2t, apply!,
-    far_offsets, multipole_length, partial_local_length
+    far_offsets, multipole_length, partial_local_length, nlevels, m2m_apply!, l2l_apply!, child_offsets
 
-rng = MersenneTwister(34)
+rng = Xoshiro(34)
 const KSH = Stokeslet3D()
-stresslets3(rng, K, n) = [Stresslet(randn(rng, P3), normalize(randn(rng, P3))) for _ in 1:n]
-doublets3(rng, K, n) = [Doublet(randn(rng, P3)) for _ in 1:n]
-mixed_stokes3(rng, K, n) = [(randn(rng, P3), Stresslet(randn(rng, P3), normalize(randn(rng, P3))), Doublet(randn(rng, P3))) for _ in 1:n]
+stokes_tuples_h(rng, K, n) = [(randn(rng, P3), Stresslet(randn(rng, P3), normalize(randn(rng, P3))), Doublet(randn(rng, P3))) for _ in 1:n]
 
 @testset "derivatives of the local expansions" begin
     p = 9
     m = StokesHarmonics(KSH; p=p)
     @test order(m) == p && multipole_length(m) == 4 * (p + 1)^2
+    sh = SphericalHarmonics(Laplace3D(); p=p)
+    e = 0.0; ediv = 0.0
     for w in (1.0, 0.3)
         ops = level_operators(m, w)
         L = randn(rng, 4 * (p + 1)^2)
         x = P3(0.2, -0.3, 0.1) * w
         u(y) = l2t(m, ops, L, y)
-        @test l2t(m, ops, L, x, Gradient()) ≈ ForwardDiff.jacobian(u, x) rtol = 1e-12
-        # the velocity of the representation is divergence free
-        @test abs(tr(l2t(m, ops, L, x, Gradient()))) < 1e-12 * norm(l2t(m, ops, L, x, Gradient()))
+        G = l2t(m, ops, L, x, Gradient())
+        e = max(e, norm(G - ForwardDiff.jacobian(u, x)) / norm(G))
+        ediv = max(ediv, abs(tr(G)) / norm(G))                 # the velocity of the representation is divergence free
         # the scalar gradient of harmonics.jl agrees with the coefficient route
-        sh = SphericalHarmonics(Laplace3D(); p=p)
         Ls = randn(rng, (p + 1)^2)
-        @test l2t(sh, ops, Ls, x, Gradient()) ≈ ForwardDiff.gradient(y -> l2t(sh, ops, Ls, y), x) rtol = 1e-12
+        g = l2t(sh, ops, Ls, x, Gradient())
+        e = max(e, norm(g - ForwardDiff.gradient(y -> l2t(sh, ops, Ls, y), x)) / norm(g))
     end
+    @test e < 6e-15 && ediv < 3.5e-16                                      # measured 6.0e-16, 3.5e-17
     @test_throws ArgumentError StokesHarmonics(KSH; p=0)
 end
 
 @testset "operators on all 316 offsets, p = 16" begin
     m = StokesHarmonics(KSH; p=16)
-    e = check_m2l_all_offsets(rng, m, 0.37, 1e-4)
-    es = check_m2l_all_offsets(rng, m, 0.37, 1e-3; density=stresslets3)
-    ed = check_m2l_all_offsets(rng, m, 0.37, 1e-3; density=doublets3)
-    @info "Stokes harmonics p = 16, worst offset error: stokeslets $(round(e, sigdigits=2)), stresslets $(round(es, sigdigits=2)), doublets $(round(ed, sigdigits=2))"
-    check_m2m(rng, m, 0.61, 1e-7)
-    check_m2m(rng, m, 0.61, 1e-7; density=stresslets3)
-    check_m2m(rng, m, 0.61, 1e-7; density=doublets3)
-    check_l2l(rng, m, 0.61, 1e-4)
-    check_l2l(rng, m, 0.61, 1e-4; density=mixed_stokes3)
-    check_allocation_free(rng, m, 0.3; m2l=false)
+    check_m2l_all_offsets(rng, m, 0.5, 2.1e-4)                            # stokeslets; measured 2.1e-5
+    check_m2l_all_offsets(rng, m, 0.5, 1.8e-3; density=stokes_tuples_h)        # measured 1.8e-4
+    check_m2m(rng, m, 0.5, 3.2e-7; density=stokes_tuples_h)                # measured 3.2e-8
+    check_l2l(rng, m, 0.5, 1.1e-7; density=stokes_tuples_h)                # measured 1.1e-8
+    check_allocation_free(rng, m, 0.5; m2l=false)
 end
 
-@testset "FMM end to end: $(name)" for (name, gen) in ((:uniform, uniform_points3), (:helix, helix_points), (:mixed, mixed_points3))
-    N = 5000
-    pts = gen(rng, N)
-    targets = uniform_points3(rng, 400)
-    m = StokesHarmonics(KSH; p=16)
-    f = FMM(m, pts; ppl=40, bbox=(P3(0, 0, 0), 1.0))
-    for (dname, τ) in (("stokeslets", [randn(rng, P3) for _ in 1:N]), ("mixed", mixed_stokes3(rng, KSH, N)))
-        st = build_expansions(f, pts, τ)
-        tol = dname == "stokeslets" ? 1e-5 : 1e-4
-        @test mrd(evaluate_at_sources(f, st), direct_self(KSH, pts, τ)) < tol
-        @test mrd(evaluate(f, st, targets), direct(KSH, pts, τ, targets)) < tol
-        @test mrd(evaluate(f, st, targets; output=Pressure()), direct(KSH, pts, τ, targets; output=Pressure())) < 10tol
-        @test mrd(evaluate(f, st, targets; output=Gradient()), direct(KSH, pts, τ, targets; output=Gradient())) < 10tol
+# R10: N = 1500 points that force ghosts and level restriction; references at 200 of
+# them and at 200 targets
+const BOXSH = (P3(0, 0, 0), 1.0)
+mSH16 = StokesHarmonics(KSH; p=16)
+cacheSH = OperatorCache(mSH16)
+NSH = 1500
+ptsSH = mixed_points3(rng, NSH)
+idxSH = 1:(NSH ÷ 200):NSH
+tgSH = uniform_points3(rng, 200)
+
+@testset "FMM end to end (R10)" begin
+    f = FMM(mSH16, ptsSH; ppl=40, bbox=BOXSH, cache=cacheSH)
+    @test nlevels(f) >= 5 && any(f.tree.ghost)
+    # tolerances (sources, targets) per output; measured: stokeslets 1.5e-6, 7.9e-7 (velocity),
+    # 1.9e-7, 3.7e-7 (pressure), 6.6e-6, 1.8e-6 (gradient); tuples 3.4e-7, 6.3e-8; 5.0e-7, 1.1e-7;
+    # 2.1e-7, 4.8e-8
+    for (τ, tols) in (([randn(rng, P3) for _ in 1:NSH], ((1.5e-5, 8e-6), (2e-6, 3.7e-6), (6.6e-5, 1.8e-5))),
+                      (stokes_tuples_h(rng, KSH, NSH), ((3.4e-6, 6.3e-7), (5e-6, 1.1e-6), (2.1e-6, 4.8e-7))))
+        st = build_expansions(f, ptsSH, τ)
+        for (out, tol) in zip((Potential(), Pressure(), Gradient()), tols)
+            es = mrd(evaluate_at_sources(f, st; output=out)[idxSH], direct_self_at(KSH, ptsSH, τ, idxSH; output=out))
+            et = mrd(evaluate(f, st, tgSH; output=out), direct(KSH, ptsSH, τ, tgSH; output=out))
+            @test es < tol[1] && et < tol[2]
+        end
     end
-    if name == :uniform
-        @test_throws ArgumentError build_expansions(f, pts, [Rotlet(randn(rng, P3)) for _ in 1:N])
-        @test_throws ArgumentError build_expansions(f, pts, randn(rng, N))
-    end
+    @test_throws ArgumentError build_expansions(f, ptsSH, [Rotlet(randn(rng, P3)) for _ in 1:NSH])
+    @test_throws ArgumentError build_expansions(f, ptsSH, randn(rng, NSH))
+    @test_throws ArgumentError build_expansions(f, ptsSH, [randn(rng, SVector{3,ComplexF64}) for _ in 1:NSH])   # real densities only
 end
 
-@testset "Stokes plan and Float32" begin
-    N = 3000
+@testset "the Stokes plan, :harmonics (R10)" begin
+    N = 600
     pts = helix_points(rng, N); tg = uniform_points3(rng, 200)
-    fs = [randn(rng, P3) for _ in 1:N]; g = [0.01 * randn(rng, P3) for _ in 1:N]
-    plan = StokesFMMPlan(pts; targets=tg, method=:harmonics, ppl=30)
-    @test plan.fmm.method isa StokesHarmonics && order(plan.fmm.method) == 16
+    fs = [randn(rng, P3) for _ in 1:N]; ss = [randn(rng, P3) for _ in 1:N]; nu = [normalize(randn(rng, P3)) for _ in 1:N]
+    g = [0.01 * randn(rng, P3) for _ in 1:N]
+    plan = StokesFMMPlan(pts; targets=tg, method=:harmonics, ppl=20, cache=cacheSH)
+    @test plan.fmm.method isa StokesHarmonics && order(plan.fmm.method) == 16 && nlevels(plan.fmm) >= 4
     u = zeros(P3, 200)
-    stokes_fmm_eval!(u, plan; stokeslets=fs, doublets=g)
-    τ = [(fs[i], Doublet(g[i])) for i in 1:N]
-    @test mrd(u, direct(KSH, pts, τ, tg)) < 1e-5
-    Kf = Stokeslet3D(Float32)
-    ptsf = [SVector{3,Float32}(x) for x in pts]
-    ff = FMM(StokesHarmonics(Kf; p=16), ptsf; ppl=40, bbox=(SVector{3,Float32}(0, 0, 0), 1f0))
-    τf = [SVector{3,Float32}(x) for x in fs]
-    stf = build_expansions(ff, ptsf, τf)
-    uf = evaluate_at_sources(ff, stf)
-    @test eltype(uf) == SVector{3,Float32}
-    @test mrd(uf, direct_self(KSH, pts, fs)) < 1e-3
+    stokes_fmm_eval!(u, plan; stokeslets=fs, stresslets=ss, stressvecs=nu, doublets=g)    # the tuples of R10's type
+    τ = [(fs[i], Stresslet(ss[i], nu[i]), Doublet(g[i])) for i in 1:N]
+    e = mrd(u, direct(KSH, pts, τ, tg))
+    @test e < 2.7e-6                                                       # measured 2.7e-7
 end
 
-@testset "dual positions (the slender-body pattern)" begin
-    D1 = ForwardDiff.Dual{:dhs,Float64,1}
-    dual3(p, v) = SVector(D1(p[1], ForwardDiff.Partials((v[1],))), D1(p[2], ForwardDiff.Partials((v[2],))),
-                          D1(p[3], ForwardDiff.Partials((v[3],))))
-    N = 2000
+@testset "dual positions, the slender-body pattern (R12)" begin
+    N = 1000
     pts = helix_points(rng, N)
-    sd = [dual3(p, randn(rng, P3)) for p in pts]
+    sd = [tdual.(p, randn(rng, P3)) for p in pts]
     τ = [(randn(rng, P3), Doublet(0.01 * randn(rng, P3))) for _ in 1:N]
-    f = FMM(StokesHarmonics(KSH; p=16), pts; ppl=30, bbox=(P3(0, 0, 0), 1.0))
+    f = FMM(StokesHarmonics(KSH; p=12), pts; ppl=30, bbox=BOXSH)
+    @test nlevels(f) >= 5
     st = build_expansions(f, sd, τ)
-    us = evaluate_at_sources(f, st)
-    usref = direct_self(KSH, sd, τ)
+    idx = 1:(N ÷ 200):N
+    us = evaluate_at_sources(f, st)[idx]
+    usref = direct_self_at(KSH, sd, τ, idx)
     vals(u) = [ForwardDiff.value.(x) for x in u]
     parts(u) = [ForwardDiff.partials.(x, 1) for x in u]
-    @test mrd(vals(us), vals(usref)) < 1e-5
-    @test mrd(parts(us), parts(usref)) < 1e-4
+    ev = mrd(vals(us), vals(usref)); ep = mrd(parts(us), parts(usref))
+    @test ev < 1.6e-9 && ep < 6e-11                                        # measured 1.6e-10, 5.8e-12
 end
 
 @testset "low-rank translations" begin
     m = StokesHarmonics(KSH; p=16, tol=1e-7)
     @test m isa StokesHarmonics{<:Stokeslet3D,Float64,FlexibleFMM.LowRankM2L{Float64}}
-    ops = level_operators(m, 0.5)
+    ops = ops_at(m, 0.5)                                       # the check's: one build, about 3 s
     @test ops.M2L[1] isa FlexibleFMM.HarmonicStokesM2L{Float64,FlexibleFMM.PermutedM2L{FlexibleFMM.LowRankM2L{Float64}}}
     @test length(ops.extra.reps) == 34
     @test FlexibleFMM.workspace_rows(ops.M2L[1]) == FlexibleFMM.workspace_rows(ops.M2L[1].op) > 0
-    check_m2l_all_offsets(rng, m, 0.37, 1e-4)
-    check_m2l_all_offsets(rng, m, 0.37, 1e-3; density=mixed_stokes3)
-    N = 4000
-    pts = uniform_points3(rng, N); tg = uniform_points3(rng, 300)
-    τ = mixed_stokes3(rng, KSH, N)
-    f = FMM(m, pts; ppl=40, bbox=(P3(0, 0, 0), 1.0))
-    st = build_expansions(f, pts, τ)
-    @test mrd(evaluate(f, st, tg), direct(KSH, pts, τ, tg)) < 1e-4
-    fd = FMM(StokesHarmonics(KSH; p=16), pts; ppl=40, bbox=(P3(0, 0, 0), 1.0))
-    std = build_expansions(fd, pts, τ)
-    @test mrd(evaluate(f, st, tg), evaluate(fd, std, tg)) < 1e-5
-    plan = StokesFMMPlan(pts; targets=tg, method=:harmonics, tol=1e-7, ppl=40)
+    check_m2l_all_offsets(rng, m, 0.5, 1.6e-3; density=stokes_tuples_h)        # measured 1.6e-4
+    # the plan's route to the compressed operators (p = 6: its own build is cheap)
+    pts = uniform_points3(rng, 300)
+    plan = StokesFMMPlan(pts; method=:harmonics, p=6, tol=1e-7, ppl=40)
     @test plan.fmm.method isa StokesHarmonics{<:Stokeslet3D,Float64,FlexibleFMM.LowRankM2L{Float64}}
 end
 
 @testset "block M2M and L2L" begin
-    using FlexibleFMM: m2m_apply!, l2l_apply!, child_offsets
     m = StokesHarmonics(KSH; p=6)
     ops = level_operators(m, 0.7)
     N = 49
@@ -146,11 +139,10 @@ end
     @test view(out, 1:N, :) isa StridedMatrix && reshape(view(work, 1:4N*ng), N, 4ng) isa StridedMatrix
 end
 
-@testset "review: real densities only, nested threading" begin
+@testset "nested threading" begin
     N = 500
     pts = uniform_points3(rng, N)
-    f = FMM(StokesHarmonics(KSH; p=6), pts; ppl=30, bbox=(P3(0, 0, 0), 1.0))
-    @test_throws ArgumentError build_expansions(f, pts, [randn(rng, SVector{3,ComplexF64}) for _ in 1:N])
+    f = FMM(StokesHarmonics(KSH; p=6), pts; ppl=30, bbox=BOXSH)
     # independent states built inside an outer threaded loop
     τs = [[randn(rng, P3) for _ in 1:N] for _ in 1:4]
     refs = [evaluate_at_sources(f, build_expansions(f, pts, τ)) for τ in τs]

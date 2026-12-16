@@ -61,35 +61,41 @@ end
 @testset "the cache shares one matrix set across levels and boxes" begin
     m = KernelIndependent(HomogeneousDipole2D(); nequiv=40)
     c = OperatorCache(m)
-    pts = uniform_points(rng, 4000)
-    f = FMM(m, pts; ppl=30, bbox=(P2(0, 0), 1.0), cache=c)
+    pts = uniform_points(rng, 1000)
+    f = FMM(m, pts; ppl=10, bbox=(P2(0, 0), 1.0), cache=c)
     @test nlevels(f) >= 4
     for l in 2:nlevels(f)
         @test f.ops[l].M2L[7].A === f.ops[1].M2L[7].A
         @test f.ops[l].width == ldexp(1.0, 1 - l)
     end
     # a second box twice as large reuses the same matrices too
-    g = FMM(m, 2 .* pts; ppl=30, bbox=(P2(0, 0), 2.0), cache=c)
+    g = FMM(m, 2 .* pts; ppl=10, bbox=(P2(0, 0), 2.0), cache=c)
     # the kernel-independent M2M carries its pseudo-inverse and is width-invariant
-    @test g.ops[1].M2M === f.ops[1].M2M && g.ops[1].m2m_scale ≈ (m isa KernelIndependent ? 1.0 : 2.0^-1)
+    @test g.ops[1].M2M === f.ops[1].M2M && g.ops[1].m2m_scale ≈ 1.0
 end
 
+# one black-box order for the file (P is a type parameter): p = 10, as above. Measured
+# (targets, sources, refitted box) 3.6e-13, 4.5e-13, 5.2e-13 and 1.1e-8, 6.5e-11, 8.0e-9
+# (at most 1.7e-12 and 2.0e-9 over three other seeds)
 @testset "end to end with shared operators: $(name)" for (name, m, tol) in (
-        ("KI, dipole kernel", KernelIndependent(HomogeneousDipole2D(); nequiv=60), 1e-6),
-        ("BB, 1/r²", BlackBox(InverseSquare2D(); p=14), 1e-6))
+        ("KI, dipole kernel", KernelIndependent(HomogeneousDipole2D(); nequiv=60), 5e-12),
+        ("BB, 1/r²", BlackBox(InverseSquare2D(); p=10), 1e-7))
     K = m.kernel
-    N = 5000
+    N = 1500
     pts = mixed_points(rng, N)
     τ = randn(rng, N)
-    targets = uniform_points(rng, 2000)
-    f = FMM(m, pts; ppl=40, bbox=(P2(0, 0), 1.0))
+    targets = uniform_points(rng, 200)
+    idx = 1:(N ÷ 200):N                      # references at 200 sources
+    f = FMM(m, pts; ppl=20, bbox=(P2(0, 0), 1.0))
+    @test nlevels(f) >= 5
     st = build_expansions(f, pts, τ)
-    @test max_relative_diff(evaluate(f, st, targets), direct(K, pts, τ, targets)) < tol
-    @test max_relative_diff(evaluate_at_sources(f, st), direct_self(K, pts, τ)) < tol
+    ut = direct(K, pts, τ, targets)
+    @test max_relative_diff(evaluate(f, st, targets), ut) < tol
+    @test max_relative_diff(evaluate_at_sources(f, st)[idx], direct_self_at(K, pts, τ, idx)) < tol
     # the same with a box fitted to a different width, i.e. a non-reference exponent everywhere
-    g = FMM(m, pts; ppl=40, bbox=(P2(-0.3, -0.3), 1.7), cache=f.cache)
+    g = FMM(m, pts; ppl=20, bbox=(P2(-0.3, -0.3), 1.7), cache=f.cache)
     stg = build_expansions(g, pts, τ)
-    @test max_relative_diff(evaluate(g, stg, targets), direct(K, pts, τ, targets)) < tol
+    @test max_relative_diff(evaluate(g, stg, targets), ut) < tol
 end
 
 @testset "dimension checks" begin
