@@ -122,6 +122,8 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
                        merge_levels::Bool=true, near_chunk::Integer=_near_chunk(Val(D), _leaf_rows(bc), to),
                        block_m2l::Bool=true, compress::Bool=false) where {D,T}
     near_chunk >= 1 || throw(ArgumentError("near_chunk must be positive"))
+    bc.fmm.method isa AbstractKernelIndependent ||
+        throw(ArgumentError("the device box code is written for the kernel-independent methods"))
     f = bc.fmm
     tree = f.tree
     TO = eltype
@@ -140,7 +142,6 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
                         [to(Int32.(f.leaf_nodes[l])) for l in 1:nlevels(tree)], to; cache=f.cache, eltype=TO, real=R,
                         chunk=chunk, merge_levels=merge_levels, class_lists=!blocks, compress=compress,
                         block_m2l=block_m2l)
-    plan.pinv || throw(ArgumentError("the device box code is written for the kernel-independent methods"))
     blocks && (plan.merged || error("the translations by parent pairs need the levels' merged"))
     # a GEMM of parent pairs holds as many values as one of the plan's pairs would (a pair is 2^D multipoles)
     bm = blocks ? BlockM2L(tree, f.method, f.ops, Float64.(Array(plan.m2l_scale)), to, TO, R, max(1, chunk >> D)) : nothing
