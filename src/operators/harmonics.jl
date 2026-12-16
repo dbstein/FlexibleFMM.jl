@@ -579,7 +579,10 @@ function m2l_level!(pL::AbstractMatrix, m::HarmonicMethod, ops::LevelOperators,
     next = Threads.Atomic{Int}(1)
     nblas = _blas_hold()
     try
-        @_threads for t in 1:length(ws)         # one task per workspace
+        # one task per workspace, at most one per block: in a loop of ThreadTeams' pool a worker that has run its
+        # task spins until the loop ends (on 64 threads of an Icelake node, 32 tasks without a block spinning through
+        # the black box's compressed M2L of the Stokeslet at p = 6, 10⁶ uniform points, made it 186–200 ms, not 150)
+        @_threads for t in 1:min(length(ws), nblocks)
             G, Rw, work = ws[t]
             while true
                 blk = Threads.atomic_add!(next, 1)

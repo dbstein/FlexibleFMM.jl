@@ -8,15 +8,25 @@
     @_threads for x in itr ... end
     @_threads blas for x in itr ... end
 
-`Threads.@threads` with its tasks pinned to the threads (`:static`) on a machine where that is
-clearly faster, else free (`:dynamic`, also inside another threaded loop, where `:static` may not
-run, and when two tasks start one at once, for the second). Both split the iterations alike, one
-contiguous share a thread; only the tasks' placement differs, and what that costs depends on the
-machine: a loop with little work took 12–18 ms with free tasks at 95–96 Julia threads of a 96-core
-Genoa node against 0.3–0.7 ms pinned, which made the host box code 8 to 30 times slower there
-(`paper` at tol 1e-4: 1.51 → 0.050 s), while on a 64-core Icelake node free tasks took 0.16 ms
-against 0.35–0.4 ms pinned, and pinned the host box code was 15–37% slower on its small problems
-(`bench/method_comparison/threads_overhead.jl`). The choice is the session's (`_thread_schedule`).
+A parallel loop over `itr` (indexable: a range, `eachindex`, a vector of chunks), by default on
+ThreadTeams.jl's pool (`_thread_schedule`): one persistent worker task a thread of the `:default`
+pool, which spins for 100 µs after a loop and then sleeps, and which KernelAbstractions' CPU backend
+(POCL, from KernelAbstractions 0.10) runs its kernels on too, so the package's loops and the kernels
+share one set of workers. Each worker starts on its contiguous share of the iterations and then
+takes what is left of the others' (`_team_range`); a worker that ran part of a loop spins until the
+loop ends, so a loop of tasks that take work from a counter starts no more of them than there is
+work for (the M2L's). A loop with little work took 4–9 µs there on 94 pinned threads of a 96-core
+Genoa node, against 0.19–0.55 ms as `Threads.@threads :static` (which starts a task a thread at
+every loop) and more after a kernel or a serial stretch; the box code's applications took 0.59–1.03
+times as long there and 0.61–1.04 on a 64-core Icelake node against the earlier schedules, the
+particle FMM's matvec 0.89–0.98 and 0.71–0.92 (medians; `docs/framework.md`, "Threading").
+`FLEXIBLEFMM_THREADS=static` or `dynamic` selects `Threads.@threads` with tasks pinned to the threads
+or free, `measure` the faster of the two as measured on the first loop (the earlier default: a loop
+with little work took 12–18 ms with free tasks at 95–96 Julia threads of the Genoa node against
+0.3–0.7 ms pinned, while on a 64-core Icelake node free tasks took 0.16 ms against 0.35–0.4 ms
+pinned; `bench/method_comparison/threads_overhead.jl`). Inside another threaded loop: inside a loop
+of the pool the loop runs serially on its chunk's thread (ThreadTeams), inside `Threads.@threads` on
+free tasks, as before.
 
 With `blas`, for a loop whose body calls BLAS, BLAS runs on one thread for the loop (outside
 another threaded loop; the count is restored after it): every thread's work is its own share, and a
@@ -34,12 +44,31 @@ holds (`_blas_hold`).
 macro _threads(args...)
     (length(args) == 1 || (length(args) == 2 && args[1] === :blas)) || error("usage: @_threads [blas] for … end")
     loop = args[end]
+    (loop isa Expr && loop.head === :for && loop.args[1] isa Expr && loop.args[1].head === :(=)) ||
+        error("usage: @_threads [blas] for x in itr … end")
+    x, itr = loop.args[1].args
+    body = loop.args[2]
     hold = length(args) == 2
     err = gensym("err")                     # the loop's body may use a variable of any name
-    nb = gensym("nblas")
+    nb, v, a, b = gensym("nblas"), gensym("itr"), gensym("a"), gensym("b")
     M = @__MODULE__
     return esc(quote
-        if ccall(:jl_in_threaded_region, Cint, ()) == 0
+        if ccall(:jl_in_threaded_region, Cint, ()) != 0
+            Threads.@threads :dynamic $loop
+        elseif $M._thread_schedule() === :teams
+            # (nested in a loop of the pool it runs serially, and holds nothing)
+            local $nb = $(hold ? :($M._in_team_loop() ? 1 : $M._blas_hold()) : 1)
+            try
+                local $v = $itr
+                $M._team_range(length($v)) do $a, $b
+                    for $x in view($v, ($a:$b) .+ (firstindex($v) - 1))
+                        $body
+                    end
+                end
+            finally
+                $M._blas_release($nb)
+            end
+        else
             local $nb = $(hold ? :($M._blas_hold()) : 1)
             try
                 if $M._thread_schedule() === :static
@@ -55,17 +84,44 @@ macro _threads(args...)
             finally
                 $M._blas_release($nb)
             end
-        else
-            Threads.@threads :dynamic $loop
         end
     end)
 end
+# `f(first, last)` over contiguous ranges covering `1:n` on the pool, each worker starting on its own share as
+# `Threads.@threads :static` places them, and taking what is left of the others' once done with it (`:steal`, in
+# ranges of an eighth of a share). With one share a worker (`:static`), a share the caller took over ran late: at
+# `-t 64` on the 64 cores of an Icelake node (65 threads with Julia 1.12's interactive one) the caller, not a worker
+# of the pool, runs a share whose worker has not started within 2 µs, on a core a worker runs on too, and the
+# particle FMM's self evaluation took 1.3–1.5 times as long as under `Threads.@threads`; with stealing 0.7–0.9
+_team_range(f::F, n::Int) where {F} = (ThreadTeams.foreach_range(f, n; schedule=:steal); nothing)
+# Inside a loop of the pool (or, on one thread, anywhere), where a loop of the pool runs serially; and inside any
+# threaded loop, the pool's or `Threads.@threads`' (`jl_in_threaded_region` does not see the pool's loops): a
+# product there is not split over the threads
+const _TEAM_SCHEDULE = ThreadTeams.StaticSchedule()
+@inline _in_team_loop() = ThreadTeams.runs_serially(_TEAM_SCHEDULE)
+@inline _in_threaded_loop() = ccall(:jl_in_threaded_region, Cint, ()) != 0 || (Threads.nthreads() > 1 && _in_team_loop())
 # BLAS on one thread for a threaded loop: the count it had, restored by `_blas_release`. On one Julia thread none:
 # nothing shares BLAS's threads there, and the holds a pass makes unconditionally (the black box's and the harmonic
 # methods' M2L) kept their products on one: a particle FMM's application at -t 1 under OpenBLAS took 1.3 to 3.5
 # times as long on an M3 Max (the black box uncompressed, 50 000 points: 1.33 s against 0.38), under Accelerate the same
 _blas_hold() = Threads.nthreads() == 1 ? 1 : (n = _blas_threads(); n > 1 && _blas_set!(1); n)
 _blas_release(n::Int) = (n > 1 && _blas_set!(n); nothing)
+# `f()` with BLAS on one thread throughout, where products go over the Julia threads (`_host_by_threads`: not under
+# Accelerate, nor with `FLEXIBLEFMM_PRODUCTS=blas`; `on` false: as it is): a particle FMM's passes, as the box code's
+# application. Their products between the threaded loops (M2M, L2L, the compressed M2L's `Vt·M` and `U·Lt`, the
+# pseudo-inverses) then split over the Julia threads (`_mul_blocks!`, `column_blocks`) where they went to BLAS's
+# own, which start after a loop of the Julia threads with those threads still holding the cores: on 94 pinned
+# threads of a 96-core Genoa node AOCL's L2L of the black box's Laplace at p = 6 (1728 × 216 × 2964 columns), 1.1
+# ms alone on 94 BLAS threads, took up to 250 ms after an M2L loop, and the downward pass on 10⁶ clustered points
+# 250–400 ms against 82–87 held (OpenBLAS on its 48 threads: 98–100, held 92–98).
+function _passes_held(f::F, on::Bool=true) where {F}
+    nb = on && Threads.nthreads() > 1 && !_in_threaded_loop() && _host_by_threads(:auto) ? _blas_hold() : 1
+    try
+        return f()
+    finally
+        _blas_release(nb)
+    end
+end
 
 # BLAS's count of threads, asked once an operation: `@_blas_scope ex` runs `ex` with a cell for the count,
 # which the first `_blas_threads()` in it fills and `_blas_set!` (the holds) keeps in step, shared by the tasks
@@ -119,18 +175,20 @@ function _blas_set!(n::Int)
 end
 
 """
-    _thread_schedule() -> :static or :dynamic
+    _thread_schedule() -> :teams, :static or :dynamic
 
-The schedule of `@_threads` for the session: `ENV["FLEXIBLEFMM_THREADS"]` (`static` or
-`dynamic`) if set, else measured on the first call (outside threaded loops): a loop of one
+The schedule of `@_threads` for the session: ThreadTeams' pool (`:teams`) unless
+`ENV["FLEXIBLEFMM_THREADS"]` is `static` or `dynamic` (`Threads.@threads` with pinned or free
+tasks) or `measure`: then measured on the first call (outside threaded loops), a loop of one
 iteration a thread with pinned and with free tasks, the best of 7 each, pinned where it takes
-less than half the time. A single thread: `:dynamic`.
+less than half the time. A single thread: `:dynamic`. Read once (tests and benches set
+`_THREAD_SCHEDULE`).
 """
 function _thread_schedule()
     s = _THREAD_SCHEDULE[]
     s === :unset || return s
     e = get(ENV, "FLEXIBLEFMM_THREADS", "")
-    s = e == "static" ? :static : e == "dynamic" ? :dynamic : Threads.nthreads() == 1 ? :dynamic :
+    s = Threads.nthreads() == 1 ? :dynamic : e == "static" ? :static : e == "dynamic" ? :dynamic : e != "measure" ? :teams :
         try
             _measure_schedule()
         catch err                           # another task's loop began meanwhile: measured later

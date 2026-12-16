@@ -30,6 +30,8 @@ struct M2LOperator{T}
 end
 @inline apply!(out::AbstractVecOrMat, op::M2LOperator{T}, x::AbstractVecOrMat, α=true) where {T} =
     mul!(out, op.A, x, T(α), false)
+# many columns, outside a threaded loop and with BLAS held (a pass's): over the threads (`_mul_blocks!`)
+@inline apply!(out::AbstractMatrix, op::M2LOperator{T}, x::AbstractMatrix, α=true) where {T} = _mul_blocks!(out, op.A, x, T(α))
 @inline apply!(out::AbstractVecOrMat, op::M2LOperator, x::AbstractVecOrMat, α, work) = apply!(out, op, x, α)
 Base.size(op::M2LOperator) = size(op.A)
 
@@ -54,8 +56,8 @@ function apply!(out::AbstractVector, op::LowRankM2L{T}, x::AbstractVector, α, w
 end
 function apply!(out::AbstractMatrix, op::LowRankM2L{T}, x::AbstractMatrix, α, work::AbstractMatrix) where {T}
     w = view(work, 1:size(op.U, 2), 1:size(x, 2))
-    mul!(w, op.Vt, x)
-    return mul!(out, op.U, w, T(α), false)
+    _mul_blocks!(w, op.Vt, x, true)
+    return _mul_blocks!(out, op.U, w, T(α))
 end
 apply!(out::AbstractVecOrMat, op::LowRankM2L, x::AbstractVecOrMat, α=true) =
     apply!(out, op, x, α, similar(x, size(op.U, 2), size(x)[2:end]...))
@@ -136,16 +138,19 @@ threading on a 12-core machine (`docs/kifmm.md`), so it is not the default; it i
 what lets a run without BLAS threads (`OPENBLAS_NUM_THREADS=1`, the configuration
 for many-core nodes whose Julia threads spin, `bench/threads.jl`) use its cores.
 """
-# C = α·A·B as `column_blocks` runs a product, but in blocks of rows as well as of columns where
+# C = α·A·B + β·C as `column_blocks` runs a product, but in blocks of rows as well as of columns where
 # the columns are few for the threads (at least 32 a block): each thread then reads its rows of
 # A once, where blocks of one or two columns each read all of A (the M2M of the 3D Stokeslet at
-# p = 8, 50 MB, on 64 parents: 19 ms on 96 cores of a Genoa node against 13 under BLAS's threads)
-function _mul_blocks!(C::AbstractMatrix, A::AbstractMatrix, B::AbstractMatrix, α)
+# p = 8, 50 MB, on 64 parents: 19 ms on 96 cores of a Genoa node against 13 under BLAS's threads).
+# In one call inside another threaded loop (a translation's product inside the M2L's loops) and below
+# 4 MFlop (two blocks), checked first: the M2L's loops make thousands of those a pass.
+function _mul_blocks!(C::AbstractMatrix, A::AbstractMatrix, B::AbstractMatrix, α, β=false)
     m, n = size(C)
-    nt = Threads.nthreads() == 1 || _blas_threads() > 1 || _blas_accelerate() ? 1 :
-         clamp(floor(Int, 2.0 * m * n * size(A, 2) / (1 << 21)), 1, Threads.nthreads())
+    f = 2.0 * m * n * size(A, 2)
+    nt = f < 1 << 22 || Threads.nthreads() == 1 || _in_threaded_loop() || _blas_threads() > 1 || _blas_accelerate() ? 1 :
+         clamp(floor(Int, f / (1 << 21)), 1, Threads.nthreads())
     if nt == 1
-        mul!(C, A, B, α, false)
+        mul!(C, A, B, α, β)
         return C
     end
     nc = clamp(n ÷ 32, 1, nt)
@@ -154,7 +159,7 @@ function _mul_blocks!(C::AbstractMatrix, A::AbstractMatrix, B::AbstractMatrix, �
         i, j = divrem(t - 1, nc)
         rows = i * m ÷ nr + 1:(i + 1) * m ÷ nr
         cols = j * n ÷ nc + 1:(j + 1) * n ÷ nc
-        mul!(view(C, rows, cols), view(A, rows, :), view(B, :, cols), α, false)
+        mul!(view(C, rows, cols), view(A, rows, :), view(B, :, cols), α, β)
     end
     return C
 end

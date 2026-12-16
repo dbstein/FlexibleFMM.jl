@@ -919,7 +919,7 @@ function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<
     next = Threads.Atomic{Int}(1)
     nblas = _blas_hold()
     try
-        @_threads for t in 1:length(ws)
+        @_threads for t in 1:min(length(ws), nblocks)     # (at most one task per block: `harmonics.jl`)
             G, Rw, _ = ws[t]
             while true
                 blk = Threads.atomic_add!(next, 1)
@@ -984,7 +984,7 @@ function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<
     nfar = size(c.C, 3)
     Mt = _bb_level_buffer(state, :bb_mt, rv, nl)
     Lt = _bb_level_buffer(state, :bb_lt, ru, nl)
-    mul!(Mt, c.Vt, view(Mp, :, off+1:off+nl))
+    _mul_blocks!(Mt, c.Vt, view(Mp, :, off+1:off+nl), true)     # (over the threads with BLAS held: the pass's)
     fill!(Lt, zero(S))
     lists = _class_lists(state, il, _bb_identity(nfar), nfar, off + 1)
     ws = _task_workspaces(state, max(ru, rv), _TASK_COLUMNS, 0)
@@ -992,7 +992,7 @@ function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<
     next = Threads.Atomic{Int}(1)
     nblas = _blas_hold()
     try
-        @_threads for t in 1:length(ws)
+        @_threads for t in 1:min(length(ws), nblocks)     # (at most one task per block: `harmonics.jl`)
             G, Rw, _ = ws[t]
             while true
                 blk = Threads.atomic_add!(next, 1)
@@ -1007,7 +1007,7 @@ function m2l_level!(pL::AbstractMatrix, m::BlackBox, ops::LevelOperators{T,R,X,<
     finally
         _blas_release(nblas)
     end
-    mul!(pL, c.U, Lt, true, true)
+    _mul_blocks!(pL, c.U, Lt, true, true)
     return pL
 end
 _bb_identity(n::Int) = get!(() -> collect(1:n), _BB_IDENTITY, n)

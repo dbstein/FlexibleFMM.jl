@@ -123,13 +123,18 @@ of about 1e-5 is reached by `nequiv ≈ 24–32` and more points add nothing
 
 ## Threading
 
-`@_threads` (`src/util.jl`: `Threads.@threads` with the session's schedule, below)
+`@_threads` (`src/util.jl`: a loop on ThreadTeams.jl's pool, or `Threads.@threads`, below)
 over contiguous chunks of leaves (`s2m!`) and of leaf-sorted targets (`evaluate`),
 with the threaded body in its own function:
 a variable that is assigned both inside a `@threads` body and in the enclosing
 function is one shared boxed variable, and tasks race on it. Every output element is
-written by exactly one task in a fixed order, so results are bitwise independent of
-the Julia thread count.
+written by exactly one task in a fixed order, so the loops' results are bitwise
+independent of the Julia thread count. The products split over the threads
+(`_mul_blocks!`, below) are not: their blocks follow the thread count, and OpenBLAS's
+sums at some shapes follow the blocks (the black box's compressed `Vt·M` for the
+Stokeslet at `p = 6`, 282 × 648 by 4096 columns, in 7 to 94 blocks of columns: up to
+2.7e-16 relative). A run on another number of threads agrees to rounding, and a
+rerun on the same number is bitwise equal.
 
 The number of thread regions per matvec matters as much as the work in them on
 many-core nodes. A region spawns one task per thread. Left free to run on any
@@ -147,10 +152,65 @@ host box code at 96 threads on the Genoa node went from 1.5 to 0.050 s (`paper`
 at tol 1e-4) and from 15 to 1.8 s (`many` at 1e-6), and the black box's Laplace
 matvec at `p = 6` from 141 to 93 ms (10⁶ uniform points, 800 per leaf); on the
 Icelake node pinning made the box code 15–37% slower on its small problems. The
-KernelAbstractions CPU backend (POCL) runs its kernels on threads of its own, which
-is why it scaled past the host on the Genoa node before the host's loops were
-pinned. The
-passes are therefore organised as few regions: one per level for S2M, one per
+KernelAbstractions CPU backend ran its kernels on POCL's own threads before
+KernelAbstractions 0.10, which is why it scaled past the host on the Genoa node
+before the host's loops were pinned.
+
+From KernelAbstractions 0.10 the CPU backend runs POCL's kernels on Julia's threads,
+through ThreadTeams.jl: one persistent worker task a thread of the `:default` pool,
+which spins for 100 µs after a loop and then sleeps. `@_threads` runs on the same
+pool (`_thread_schedule()` is `:teams`; `FLEXIBLEFMM_THREADS=static`, `dynamic` or
+`measure` restores `Threads.@threads` and the measurement above), so the package's
+loops and the kernels share one set of workers instead of handing the cores between
+two. A loop with little work costs 4–9 µs on the pool at 94 pinned threads of the
+Genoa node, against 0.19–0.55 ms as `Threads.@threads :static`. Two properties of
+the pool shape how the loops use it:
+
+- **The caller can run a worker's share.** Julia 1.12 adds an interactive thread to
+  `julia -t N`, and a script's or the REPL's main task runs there, outside the pool.
+  It runs a share itself when its worker has not started it within 2 µs, and at
+  `-t 64` on the 64 cores of the Icelake node (65 busy threads) such a share ran on a
+  core that a worker also used. With one share a worker (`schedule = :static`), the
+  particle FMM's self evaluation took 1.3–1.5 times as long as under
+  `Threads.@threads`. Workers therefore take their share in ranges of an eighth and,
+  once done, take what is left of the others' (`:steal`, `_team_range`): the self
+  evaluation then took 0.7–0.9 times `Threads.@threads`' time there.
+- **A worker that ran a share spins until the loop ends** (yielding every 5 µs),
+  where a task of `Threads.@threads` ends. The M2L's loops, whose tasks take blocks
+  of targets from a counter, start no more tasks than there are blocks: the black
+  box's compressed M2L at the deepest level has 32 blocks of 128 targets, and with a
+  task for every one of 64 workers the 32 without work spun through it and made it
+  1.2–1.3 times as long on the Icelake node (Stokes at `p = 6`, 10⁶ uniform points:
+  150 → 186–200 ms).
+
+Against the earlier schedules (`:static` on the Genoa node at 94 pinned threads,
+`:dynamic` on the Icelake node at 64), medians in one session: the box code's
+applications took 0.59–1.03 times as long on the Genoa node (the host, KA with the
+host's near field, KA; most where the stalls of the slower runs went, `flow` on KA
+210 → 148 ms) and 0.61–1.04 on the Icelake node; the particle black box's matvec,
+its passes holding BLAS (below), 0.89–0.98 on the Genoa node (Laplace and Stokes,
+`p = 4` and 6, four point sets) and 0.71–0.92 on the Icelake node (all twelve). In
+fresh processes, one run each (`bench/bench.jl` and
+`bench/method_comparison/ka_near_host.jl`; `FLEXIBLEFMM_THREADS=measure` for the
+earlier schedule, with `FLEXIBLEFMM_PRODUCTS=blas` for the particle FMM's earlier
+products), on the Genoa node: the particle matvec 0.78–0.97 at 96 unpinned threads
+and 0.74–1.00 at 94 pinned (`JULIA_EXCLUSIVE=1`), all twelve cases; the box code
+0.59–0.90 on the host, 0.80–1.00 on KA and 0.73–1.06 on KA with the host's near
+field at 94 pinned, and 0.63–1.10 at 96 unpinned, where `flow` on the host and
+`many` and `flow` on KA with the host's near field were 1.07–1.10 times slower.
+On the Icelake node: the particle matvec 0.68–0.92 at 64 unpinned threads and
+0.79–1.02 at 62 pinned; the box code 0.85–1.01 at 62 pinned, but at 64 unpinned
+`flow` took 1.11–1.27 times as long on KA and 1.09–1.17 on KA with the host's near
+field, in three runs each (old 219–227 and 188–199 ms, new 252–279 and 216–230).
+Runs vary by 10–20%. Both slower settings have one thread more than the cores (the
+interactive one), where a caller's share of a loop can run on a core a worker also
+uses (above); that this is the cause in the box code was not examined. Pinned with
+cores to spare, the box code took 0.68–0.97 of its time at `-t 96` unpinned with
+`JULIA_EXCLUSIVE=1 julia -t 94` on the Genoa node, and 0.63–0.96 of its time at
+`-t 64` with `-t 62` on the Icelake node; the particle matvec 0.94–1.08 and
+0.95–1.12.
+
+The passes are organised as few regions: one per level for S2M, one per
 level for the class-wise M2L of the harmonic methods (tasks take blocks of 32
 consecutive targets from a counter and do their own gather, product and scatter
 with per-task workspaces; the block size is fixed so that the chunking of the
@@ -161,17 +221,22 @@ the count to one and restores it afterwards (`_blas_hold`, `_blas_release`; abou
 tasks calling OpenBLAS on its own threads serialise on its queue; MKL and AOCL go
 further and start an OpenMP team for every thread that calls them, so 96 tasks ran
 96 × 96 threads (below, "Other BLAS libraries"). The large products between
-regions (M2M, L2L, the pseudo-inverse transforms) go to BLAS with its own threads by default, which is faster than
-splitting them over Julia threads on the M3 Max (`docs/kifmm.md`); with
-`OPENBLAS_NUM_THREADS=1` they are split over Julia threads instead
-(`column_blocks`), the configuration for a node whose Julia threads are kept
-spinning (`JULIA_THREAD_SLEEP_THRESHOLD=infinite`, a region then costs 3 ms on the
-Genoa node) and where OpenBLAS's own threads would be starved by them. It is a
-configuration to measure, not a default: on a 64-core Icelake node, where a
-region costs 40 µs, it is 1.5× slower (10⁶ sphere points, Stokes p = 6: matvec
-1.0 → 1.6 s, the pseudo-inverse transforms of the cube method 10× slower split
-over Julia threads than under OpenBLAS's 32 threads, and the spinning threads slow
-the working ones in the evaluation, 0.72 → 1.2 s). The transforms of the cube
+regions (M2M, L2L, the compressed M2L's `Vt·M` and `U·Lt`, the pseudo-inverse
+transforms) went to BLAS with its own threads, which was faster than splitting them
+over Julia threads on the M3 Max (`docs/kifmm.md`) and, with Julia's threads kept
+spinning (`JULIA_THREAD_SLEEP_THRESHOLD=infinite`, `OPENBLAS_NUM_THREADS=1`), 1.5
+times slower on the Icelake node (10⁶ sphere points, Stokes p = 6). A particle FMM's
+passes (`upward_pass!`, `downward_pass!`, and the device plan's on the CPU backend)
+now hold BLAS at one thread throughout and split those products over the Julia
+threads (`_passes_held`, `_mul_blocks!`, `column_blocks`), as the box code's
+application does (below), except under Accelerate or with
+`FLEXIBLEFMM_PRODUCTS=blas` (`_host_by_threads`). BLAS's own threads start after a
+loop of the Julia threads with those still on the cores: under AOCL on 94 pinned
+threads of the Genoa node an L2L of the black box's Laplace at `p = 6` (1728 × 216
+by 2964 columns), 1.1 ms alone, took up to 250 ms after an M2L loop, and the
+downward pass on 10⁶ clustered points 250–400 ms against 82–87 held. Held, the
+library's thread count no longer matters (below, "Other BLAS libraries"). Neither
+the M3 Max nor the workstation has been measured since. The transforms of the cube
 method's spectral translation are planned per box, single-threaded and
 unaligned, and run box by box in one region per transform (planned over the
 whole level with FFTW's threading, each execution spawned its tasks several
@@ -190,8 +255,8 @@ its own columns, M2M, L2L and the pseudo-inverse transforms included (`_mul_bloc
 split by rows and columns). On the Genoa node that is 3.3–5 TFlop/s against 1–1.4 for
 OpenBLAS's own threads, and the box code's planned runs became 1.9 to 4.8 times faster
 there (1.5 to 2.8 on the Icelake node). It is skipped under Accelerate (`_blas_accelerate()`), and
-`FLEXIBLEFMM_PRODUCTS=blas` restores the BLAS path for a session. The particle FMM's
-large products still go to BLAS's threads.
+`FLEXIBLEFMM_PRODUCTS=blas` restores the BLAS path for a session. A particle FMM's
+passes now hold BLAS too (above).
 
 On Apple silicon, `use_accelerate()` forwards BLAS and LAPACK to Accelerate for the
 session; the package never switches by itself. Its DGEMM runs on the matrix units of
@@ -262,16 +327,21 @@ the library's own threads.
   three times OpenBLAS's on its default 48 on the Genoa node (median 3.6 TFlop/s
   against 1.1).
 - **The particle black box** (10⁶ points, 800 per leaf, Laplace and Stokes at
-  `p = 4` and 6, uniform, sphere and clustered points). On the Genoa node AOCL is
+  `p = 4` and 6, uniform, sphere and clustered points). On the Genoa node AOCL was
   1.06 to 1.3 times faster than OpenBLAS in 7 of the 12 cases, but 1.7 to 3.5 times
   slower in three (Stokes at `p = 6` on the sphere, Laplace at `p = 6` and Stokes at
-  `p = 4` on clustered points: 600–850 ms against 230–350). Its downward pass is the
-  difference, under either waiting policy, so it comes from AOCL's threaded
-  products at those shapes. On the Icelake node MKL is 1.0 to 1.16 times faster
-  on Stokes and level on Laplace; on the workstation the three are within 5%.
+  `p = 4` on clustered points: 600–850 ms against 230–350). Its downward pass was the
+  difference, under either waiting policy: AOCL's threaded products there, started
+  right after a loop of the Julia threads, stalled for up to 250 ms. With the passes
+  holding BLAS at one thread ("Threading" above) AOCL took 0.82–1.13 times
+  OpenBLAS's time there (94 pinned threads, one run each): 1.07–1.22 times faster in
+  9 of the 12, those three included, level in two, and 1.13 times slower for Laplace
+  at `p = 6` on uniform points. On the Icelake node MKL was 1.0 to 1.16 times faster
+  on Stokes and level on Laplace, before the passes held BLAS; on the workstation the
+  three were within 5%.
 
-So OpenBLAS stays the default to measure against. AOCL is worth trying for box
-codes on AMD nodes, and MKL on Intel nodes, with the settings above. The products
+So OpenBLAS stays the default to measure against. AOCL is worth trying on AMD
+nodes, and MKL on Intel nodes, with the settings above. The products
 on Julia threads are the faster arrangement under each of them.
 
 ## Sources and targets

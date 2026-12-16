@@ -91,6 +91,13 @@ Start Julia with one thread per core. `-t auto` counts hardware threads, so on a
 machine with SMT it starts two per core: on a 16-core workstation the box code took
 1.27–1.37 times as long at `-t auto` (32 threads) as at `-t 16`.
 
+Julia 1.12 adds an interactive thread to `-t N`, so `-t` set to the number of cores
+starts one thread more than there are cores. On many-core nodes leave a core or two
+free and pin the threads: on a 96-core Genoa node `JULIA_EXCLUSIVE=1 julia -t 94` ran
+the box code in 0.68–0.97 of the time at `-t 96`, and on a 64-core Icelake node `-t 62`
+pinned in 0.63–0.96 of the time at `-t 64`; the particle FMM moved by at most 12%
+either way (`docs/framework.md`, "Threading").
+
 The BLAS library belongs to the whole Julia session, not to a package. Julia's BLAS
 calls go through libblastrampoline, and `using MKL` or `using AOCL`, in your code or
 in any package you load, before or after FlexibleFMM, sends every call of the
@@ -101,7 +108,7 @@ needs its own environment settings, set in the shell before Julia starts:
 |---|---|---|---|
 | OpenBLAS | Julia's default | `OPENBLAS_THREAD_TIMEOUT=4` | the baseline |
 | MKL | `using MKL` (MKL.jl, x86) | `KMP_BLOCKTIME=0` | box code 1.0–1.3× faster on an Icelake node; particle FMM level |
-| AOCL | `using AOCL` (AOCL.jl, Linux) | `OMP_WAIT_POLICY=PASSIVE` | box code 1.2–1.3× faster on a Genoa node; particle FMM 1.06–1.3× faster in 7 of 12 cases there, 1.7–3.5× slower in 3 |
+| AOCL | `using AOCL` (AOCL.jl, Linux) | `OMP_WAIT_POLICY=PASSIVE` | box code 1.2–1.3× faster on a Genoa node; particle FMM 1.07–1.22× faster in 9 of 12 cases there, 1.13× slower in 1 |
 | Accelerate | `use_accelerate()` (Apple silicon) | nothing | DGEMM on the matrix units |
 
 All of these libraries keep their threads spinning after a call, on the cores the

@@ -829,7 +829,7 @@ _zero!(A) = fill!(A, zero(eltype(A)))
 function _zero!(A::Array{T}) where {T}
     n = length(A)
     nt = Threads.nthreads()
-    (n < 1 << 19 || nt == 1 || ccall(:jl_in_threaded_region, Cint, ()) != 0) && return fill!(A, zero(T))
+    (n < 1 << 19 || nt == 1 || _in_threaded_loop()) && return fill!(A, zero(T))
     b = cld(n, nt)
     v = vec(A)
     @_threads for t in 1:nt
@@ -845,7 +845,7 @@ end
 const _SPLIT_HELD = Ref(1 << 24)
 function _split_gemm_ok(C, A)
     nt = Threads.nthreads()
-    nt > 1 && ccall(:jl_in_threaded_region, Cint, ()) == 0 && _host_by_threads(:auto) || return false
+    nt > 1 && !_in_threaded_loop() && _host_by_threads(:auto) || return false
     f = 2.0 * size(C, 1) * size(A, 2) * size(C, 2)
     return f >= (_blas_threads() == 1 ? _SPLIT_HELD[] : nt * _SPLIT_FLOPS[])
 end
@@ -934,10 +934,13 @@ function device_build_expansions!(plan::DevicePlan, ds; sorted::Bool=false)
 end
 # from inputs in the tree's order; `empty`: the translations to the targets without
 # points too (the empty leaves' locals are needed only away from the points)
+# (on the CPU backend BLAS on one thread throughout, as the host's passes: `_passes_held`)
 function _device_build_expansions!(plan::DevicePlan, ds, empty::Bool)
     _zero!(plan.locals)
-    return @_blas_scope _device_passes!(plan, (l, backend) -> _device_s2m!(plan, ds, l, backend),
-                                        (l, backend) -> _device_leaf_locals!(plan, l, backend); empty=empty)
+    return @_blas_scope _passes_held(get_backend(plan.multipoles) isa CPU) do
+        _device_passes!(plan, (l, backend) -> _device_s2m!(plan, ds, l, backend),
+                        (l, backend) -> _device_leaf_locals!(plan, l, backend); empty=empty)
+    end
 end
 # the leaf step of the upward pass from point sources: the multipoles of the
 # childless nodes of level l into plan.Mup[l]

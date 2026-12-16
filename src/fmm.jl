@@ -179,7 +179,7 @@ _s2m_sources!(pM::AbstractMatrix, state::FMMState, f::FMM, l::Int) =
 # fixed matrix per level).
 writes_multipoles(::Any) = false
 upward_pass!(state::FMMState, f::FMM, leaf_multipoles!::LM=_s2m_sources!) where {LM} =
-    @_blas_scope _upward_pass!(state, f, leaf_multipoles!)
+    @_blas_scope _passes_held(() -> _upward_pass!(state, f, leaf_multipoles!))
 function _upward_pass!(state::FMMState{S}, f::FMM{D}, leaf_multipoles!::LM) where {S,D,LM}
     tree = f.tree
     m = f.method
@@ -271,7 +271,8 @@ end
 
 const _NO_NODES = Int[]                 # never written (an `Int[]` at every pass allocates)
 # `empty_leaves=false`: no translations to the leaves without points, whose locals get a NaN (`build_expansions!`)
-downward_pass!(state::FMMState, f::FMM; empty_leaves::Bool=true) = @_blas_scope _downward_pass!(state, f, empty_leaves)
+downward_pass!(state::FMMState, f::FMM; empty_leaves::Bool=true) =
+    @_blas_scope _passes_held(() -> _downward_pass!(state, f, empty_leaves))
 function _downward_pass!(state::FMMState{S}, f::FMM{D}, empty_leaves::Bool) where {S,D}
     tree = f.tree
     m = f.method

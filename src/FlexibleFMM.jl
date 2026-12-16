@@ -7,6 +7,7 @@ using FFTW: FFTW, fft, fft!, ifft!, plan_fft!, plan_bfft!, plan_rfft, plan_brfft
 import ForwardDiff
 import Adapt
 import TOML
+import ThreadTeams
 
 include("util.jl")
 include("blas.jl")

@@ -165,9 +165,14 @@ The package has two solvers on one tree and one set of translation passes:
   numbers on a device runs its passes on the CPU and its evaluation on the device;
   the device box code takes dual densities. No reverse mode.
 - **`StokesFMMPlan`** (the JellySim-shaped API): the host only.
-- **Many-core CPUs:** the host's threaded loops take the session's faster schedule,
-  measured on the first one (`FLEXIBLEFMM_THREADS=static` or `dynamic` overrides it;
-  `docs/framework.md`). On 64 and 96 cores, KernelAbstractions' CPU backend runs the
+- **Many-core CPUs:** the host's threaded loops run on ThreadTeams.jl's pool, the one
+  KernelAbstractions' CPU backend runs its kernels on (`FLEXIBLEFMM_THREADS=static`,
+  `dynamic` or `measure` restores `Threads.@threads`; `docs/framework.md`,
+  "Threading"): against the earlier schedules the box code took 0.59–1.06 times as
+  long on the Genoa and Icelake nodes with a core or two free and the threads pinned,
+  and the particle FMM's matvec 0.68–1.02; with one thread a core (plus Julia 1.12's
+  interactive one) the box code's `flow` was up to 1.1 (Genoa) and 1.27 (Icelake)
+  times slower on KA. On 64 and 96 cores, KernelAbstractions' CPU backend runs the
   black box particle FMM at 0.63–0.95 times the host's time, its self evaluation on
   Julia threads with the host's loops (`_evaluate_leaves_threads!`, the default there,
   also on KernelAbstractions 0.9; 0.7–1.4 times through POCL's kernel before it),
@@ -177,13 +182,18 @@ The package has two solvers on one tree and one set of translation passes:
   both there. The host box code runs its products as single-threaded GEMMs on Julia
   threads under OpenBLAS (not under Accelerate; `FLEXIBLEFMM_PRODUCTS=blas` turns it
   off): 1.5 to 4.8 times faster on those nodes, and 2 to 3 times slower per core than
-  an M3 Max on the largest problems (`docs/boxcode.md`, "On many-core x86 nodes").
+  an M3 Max on the largest problems (`docs/boxcode.md`, "On many-core x86 nodes"). A
+  particle FMM's passes do the same (BLAS held through them, the products between
+  their loops split over the threads), so its results agree to rounding, not bitwise,
+  across Julia thread counts; not yet measured on the M3 Max or the workstation.
 - **MKL and AOCL** (loading MKL.jl or AOCL.jl) work, with `KMP_BLOCKTIME=0` and
   `OMP_WAIT_POLICY=PASSIVE` respectively: every threaded loop holds BLAS at one thread,
   without which their OpenMP teams per caller hung the box code's table build. AOCL
-  runs the box code 1.2–1.3 times faster on the Genoa node but some particle cases up
-  to 3.5 times slower; MKL is 1.0–1.3 times faster on the Icelake node; OpenBLAS stays
-  the default (`docs/framework.md`, "Other BLAS libraries").
+  runs the box code 1.2–1.3 times faster on the Genoa node, and the particle FMM, its
+  passes holding BLAS, 1.07–1.22 times faster in 9 of 12 cases (1.13 times slower in
+  one; up to 3.5 times slower in three before the hold); MKL is 1.0–1.3 times faster
+  on the Icelake node; OpenBLAS stays the default (`docs/framework.md`, "Other BLAS
+  libraries").
 
 ## 6. Gaps and failures
 
@@ -199,6 +209,7 @@ The package has two solvers on one tree and one set of translation passes:
   Stokes planner): `docs/notes/boxcode_cuda_to_metal.md` lists what to check.
 - **Failing tests:** Yukawa 2D on the device (compile); two "POCLBackend" naming
   checks in `test_plan.jl`; `test_fmm_laplace.jl:154`, a tolerance on the locals
-  too tight for OpenBLAS (the potentials agree to 1e-16); `test_boxcode.jl:882` on
-  96 threads of the Genoa node, the host application's allocations from level 3 to 4
-  3.1–3.6 times against a bound of 3 (its threaded loops' tasks).
+  too tight for OpenBLAS (the potentials agree to 1e-16; it passed in the last run on
+  the Genoa node). `test_boxcode.jl:882` (the host application's allocations from
+  level 3 to 4, which `Threads.@threads`' tasks took past its bound at 96 threads)
+  passes on ThreadTeams' pool, at 94 and 96 threads of the Genoa node.
