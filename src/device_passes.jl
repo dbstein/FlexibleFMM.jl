@@ -816,10 +816,14 @@ _gemm_add!(C, A, B) = mul!(C, A, B, true, true)
 # threads of a Genoa node (BLAS on 24), 1.2 to 3.0 against 0.7 to 1.3 on 64 of an Icelake one (BLAS on 16), but
 # for the few columns of the smallest (257 × 6912 by 6912 × 128: 0.97 against 0.29 there, 0.47 against 0.36 here;
 # bench/method_comparison/ka_cpu_gemm_split.jl). Not inside another threaded loop, below `_SPLIT_FLOPS[]` per
-# thread, nor with Accelerate (the matrix units, which threads would share).
-_gemm!(C::Matrix{T}, A::Matrix{T}, B::Matrix{T}) where {T<:LinearAlgebra.BlasFloat} =
+# thread, nor with Accelerate (the matrix units, which threads would share). On host matrices and views of them: the
+# black box's compressed M2L multiplies views of its buffers' columns, which went to one BLAS call, and under the
+# passes' BLAS hold (`_passes_held`) to one thread (its passes on 10⁶ uniform points, Stokeslet at p = 6, took 2470 ms
+# against 65 on 94 threads of a Genoa node, 1600 against 157 on 64 of an Icelake one).
+const _HostMatrix{T} = Union{Matrix{T},SubArray{T,2,Matrix{T}}}
+_gemm!(C::_HostMatrix{T}, A::_HostMatrix{T}, B::_HostMatrix{T}) where {T<:LinearAlgebra.BlasFloat} =
     _split_gemm_ok(C, A) ? _split_gemm!(C, A, B, false) : mul!(C, A, B)
-_gemm_add!(C::Matrix{T}, A::Matrix{T}, B::Matrix{T}) where {T<:LinearAlgebra.BlasFloat} =
+_gemm_add!(C::_HostMatrix{T}, A::_HostMatrix{T}, B::_HostMatrix{T}) where {T<:LinearAlgebra.BlasFloat} =
     _split_gemm_ok(C, A) ? _split_gemm!(C, A, B, true) : mul!(C, A, B, true, true)
 const _SPLIT_FLOPS = Ref(1 << 22)
 # An application's buffer zeroed: `fill!`, a launch on a device; on the CPU one thread fills at 9 to 28 GB/s (64
@@ -849,14 +853,18 @@ function _split_gemm_ok(C, A)
     f = 2.0 * size(C, 1) * size(A, 2) * size(C, 2)
     return f >= (_blas_threads() == 1 ? _SPLIT_HELD[] : nt * _SPLIT_FLOPS[])
 end
-# The blocks: rb row blocks × cb column blocks, at most a task a thread. By columns, at least 8 a task; by rows too
-# where A exceeds 64 MB (about √threads blocks of at least 256 rows: its blocks then fit the caches better: flow's
-# 10224 × 1275 and 7112 × 7112 operators at 3.4 to 4.0 TFlop/s on Genoa against 2.3 to 2.4 by columns alone), and
-# where the columns are too few for the threads.
+# The blocks: rb row blocks × cb column blocks, at most a task a thread. By columns, at least 8 a task, and about 128
+# where the product has few, the rest of the threads on its rows (at least 32 a block): a task of fewer columns
+# streams its block of A for little work (on 94 threads of a Genoa node, the near field's products of a few hundred
+# pairs, 1278 × 10200 by 288 columns, took 7.2 ms in 4 × 23 blocks of 13 columns and 3.2 in 47 × 2; 426 × 11475 by
+# 1024, 5.4 in 1 × 94 and 3.9 in 12 × 7; "flow" at 1e-5 took 124 ms an application with the host's near field, 108
+# so). By rows too where A exceeds 64 MB (about √threads blocks of at least 256 rows: flow's 10224 × 1275 and
+# 7112 × 7112 operators at 3.4 to 4.0 TFlop/s against 2.3 to 2.4 by columns alone).
 function _split_gemm_blocks(m::Int, k::Int, n::Int, bytesA::Int, nt::Int)
     rb = bytesA > 64 << 20 ? clamp(m ÷ 256, 1, isqrt(nt)) : 1
-    cb = clamp(n ÷ 8, 1, nt ÷ rb)
+    cb = min(clamp(n ÷ 8, 1, nt ÷ rb), max(1, round(Int, n / 128)))
     rb = clamp(nt ÷ cb, rb, max(1, m ÷ 32))
+    cb = clamp(nt ÷ rb, 1, max(1, n ÷ 8))
     return rb, cb
 end
 function _split_gemm!(C, A, B, add::Bool)

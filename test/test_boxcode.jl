@@ -946,7 +946,7 @@ end
     ud = similar(u1)
     @test mrd(volume_potential!(ud, dbc, b1.density), u1) < 1e-13
     @test mrd(volume_potential!(ud, dbc, g), ug) < 1e-13
-    dch = DeviceBoxCode(b1; chunk=64, near_chunk=8)
+    dch = DeviceBoxCode(b1; chunk=64, near_chunk=8, near_kernels=true)
     @test mrd(volume_potential!(ud, dch, g), ug) < 1e-13
     d32 = DeviceBoxCode(b1; eltype=Float32)
     @test mrd(volume_potential!(Matrix{Float32}(undef, size(g)), d32, Float32.(g)), ug) < 1e-5

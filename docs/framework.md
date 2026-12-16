@@ -228,7 +228,11 @@ spinning (`JULIA_THREAD_SLEEP_THRESHOLD=infinite`, `OPENBLAS_NUM_THREADS=1`), 1.
 times slower on the Icelake node (10⁶ sphere points, Stokes p = 6). A particle FMM's
 passes (`upward_pass!`, `downward_pass!`, and the device plan's on the CPU backend)
 now hold BLAS at one thread throughout and split those products over the Julia
-threads (`_passes_held`, `_mul_blocks!`, `column_blocks`), as the box code's
+threads (`_passes_held`, `_mul_blocks!`, `column_blocks`; the device plan's by
+`_gemm!`, on host matrices and views of them: while it took matrices alone, the
+black box's compressed M2L, which multiplies views, ran on one thread under the hold,
+and the device plan's passes on 10⁶ uniform points, Stokeslet at `p = 6`, took 2470
+ms against 65 on the Genoa node and 1600 against 157 on the Icelake node), as the box code's
 application does (below), except under Accelerate or with
 `FLEXIBLEFMM_PRODUCTS=blas` (`_host_by_threads`). BLAS's own threads start after a
 loop of the Julia threads with those still on the cores: under AOCL on 94 pinned

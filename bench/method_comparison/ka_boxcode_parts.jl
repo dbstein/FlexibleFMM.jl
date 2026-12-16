@@ -2,6 +2,7 @@
 # field and of the passes timed between two synchronizes, summed by kind, for the planned cases of
 # boxcode_stages_common.jl:
 #   OPENBLAS_THREAD_TIMEOUT=4 julia --project=. -t N bench/method_comparison/ka_boxcode_parts.jl [names...]
+# The near field is the kernels' (`near_kernels=true`; the CPU backend's own, by threads, has no such pieces).
 # The pieces are copies of `_device_volume_near!` and `_device_passes!` (with the box code's leaf steps and
 # translations by parent pairs) with a timer around each launch; "unsynced" is the stage as the application runs
 # it. Per piece: ms (best of ≥ 3 applications and 0.5 s, summed over the application's launches), the launches, and
@@ -204,7 +205,7 @@ end
 names = isempty(ARGS) ? ["paper", "two", "many", "flow"] : ARGS
 println(config_line())
 for (name, tol, bc) in stage_cases(names)
-    dbc = DeviceBoxCode(bc)
+    dbc = DeviceBoxCode(bc; near_kernels=true)
     be = get_backend(dbc.F)
     fv = randn(dbc.nv, dbc.nleaves); u = similar(fv)
     U = dbc.co ? dbc.C : u

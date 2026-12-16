@@ -1,7 +1,7 @@
 # The device box code's coarse-pair and translation GEMMs on the CPU backend, on their own arrays: alone (best of
 # repeats), right after the launch that fills their input (as an application runs them), after that launch and a
 # pause, and on fresh arrays of the same shapes; GFlop/s each. For a gap between the products in an application
-# and the same shapes in ka_cpu_gemm_split.jl.
+# and the same shapes in ka_cpu_gemm_split.jl. The coarse pairs' are the kernels' near field's (`near_kernels=true`).
 #   OPENBLAS_THREAD_TIMEOUT=4 julia --project=. -t N bench/method_comparison/ka_cpu_gemm_context.jl [names...]
 include(joinpath(@__DIR__, "boxcode_stages_common.jl"))
 using KernelAbstractions
@@ -37,7 +37,7 @@ function report(what, A, X, Y, fill_input!)
 end
 println(config_line())
 for (name, tol, bc) in stage_cases(isempty(ARGS) ? ["many", "flow"] : ARGS)
-    d = DeviceBoxCode(bc)
+    d = DeviceBoxCode(bc; near_kernels=true)
     be = get_backend(d.F)
     fv = randn(d.nv, d.nleaves); u = similar(fv)
     volume_potential!(u, d, fv)

@@ -5,7 +5,8 @@
 # products' outputs, skipped where the backend's GEMM does not read them), dens, passes (S2M, translations, L2T),
 # far, near, values. "products": the near field's products alone, as `_device_volume_near!` makes them, and the
 # same products with each slice's columns split over Julia threads with BLAS on one (the host's arrangement).
-# "GFlop": the near field's arithmetic on the device path, and the host's (one nq × nq product per pair).
+# "GFlop": the near field's arithmetic on the device path, and the host's (one nq × nq product per pair). The near
+# field is the kernels' (`near_kernels=true`), whose products these are.
 include(joinpath(@__DIR__, "boxcode_stages_common.jl"))
 using KernelAbstractions
 using FlexibleFMM: DeviceBoxCode, _zero_gemm_outputs!, _to_coefficients!, _device_volume_densities!, _device_volume_passes!,
@@ -66,7 +67,7 @@ split_mul3!(cat) = (Y, A, X) -> cat ? split_mul2!(reshape(Y, size(Y, 1), :), res
 names = isempty(ARGS) ? ["paper", "two", "many", "flow"] : ARGS
 println(config_line())
 for (name, tol, bc) in stage_cases(names)
-    dbc = DeviceBoxCode(bc)
+    dbc = DeviceBoxCode(bc; near_kernels=true)
     be = get_backend(dbc.F)
     fv = randn(dbc.nv, dbc.nleaves); u = similar(fv)
     U = dbc.co ? dbc.C : u

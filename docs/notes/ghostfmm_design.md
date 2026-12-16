@@ -482,6 +482,17 @@ From FlexibleFMM's measurements, in rough order of importance:
      on the same tables, plain Julia threads and BLAS, about 200 lines, with the
      symmetry classes' tables in place of a table per slot and child (22 tables against
      75 in 3D). The rest can stay KernelAbstractions.
+   - **The same on the device's own lists and tables** (2026-12-15; `NearByThreads`,
+     the CPU backend's default, `docs/boxcode.md`, "On the CPU backend"): tasks over the
+     Julia threads, each a block of 128 to 256 items of one list (a colleague slot with
+     only its colleagues that are leaves, so nothing padded; a class of pairs), gathered
+     into the thread's buffer in cache and multiplied in one BLAS call, then a loop
+     summing each target leaf's products into its column, the GPU kernels' tables,
+     permutations and sums. In fresh runs an application took 0.84–0.92 times the host
+     box code's on the Genoa node (94 threads pinned) and 0.92–1.07 on the Icelake node
+     (62 pinned), and its near field 0.73–1.47 and 1.03–1.44 times the host's. So
+     GhostFMM's box code needs no host arrangement and no symmetry-class tables of its own
+     on the CPU: about 250 lines over the arrays its GPU kernels read.
 
    The Mac, OpenBLAS on both paths (the box code on Accelerate, as bench/volume runs
    it), with KernelAbstractions 0.9's CPU backend (no local-memory tiles) for comparison:
@@ -615,9 +626,12 @@ From FlexibleFMM's measurements, in rough order of importance:
    to both paths (1.1–1.9 on 16 cores before them) and 0.9–1.3 times on the Mac in 3D,
    so no host path; with a CPU method for its near field (Julia threads on the same
    items) the black box takes 0.63–0.95 of the host black box's time on 64 and 96
-   cores. The box code through KernelAbstractions costs 1.0–2.3 times the host's on
-   Linux (1.5–5 before its CPU changes), 0.9–1.7 with a CPU method for its near field
-   but for the smallest case on the Icelake node; what is left is in open problem 1.
+   cores (0.50–0.90 since its passes hold BLAS and split their products). The box code
+   through KernelAbstractions costs 1.0–2.3 times the host's on Linux (1.5–5 before its
+   CPU changes), 0.9–1.7 with a CPU method for its near field but for the smallest case
+   on the Icelake node, and 0.84–1.07 with its near field by threads on its own lists
+   (`NearByThreads`; a core or two free, the threads pinned); what is left is in open
+   problem 1.
 2. **The particle FMM core** on KernelAbstractions:
    - the ghost-cell tree, the black box operators and their compression, the passes
      with their transposed mode, the near field;

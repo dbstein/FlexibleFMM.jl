@@ -1,6 +1,7 @@
 # The box code on a device, on KernelAbstractions' CPU backend (as the device tests of
 # this suite; bench/gpu/metal_boxcode.jl runs it on Metal): against the host box code
-# to rounding on adaptive and uniform trees, with every list cut into several chunks,
+# to rounding on adaptive and uniform trees, its near field by threads (the CPU's, in
+# one round and in several) and by the kernels (the GPUs'), with every list cut into several chunks,
 # against an exact solution, for complex, dual and single-precision densities, after
 # a non-finite density, and the errors; in two and in three dimensions; with the
 # kernel-independent methods and the black box.
@@ -26,8 +27,20 @@ box_poly(x, y) = 1 + x * y - 0.5 * y            # resolved by any tree of order 
     g = randn(rng, size(bc.density))
     v0 = volume_potential(bc, g)
     @test mrd(volume_potential!(u, dbc, g), v0) < 1e-13
-    # every list in several chunks: the plan's translations and both near lists
-    dch = DeviceBoxCode(bc; chunk=64, near_chunk=8)
+    # the near field by threads (`NearByThreads`), none of the kernels' buffers; in several rounds, on two buffers
+    @test dbc.threads !== nothing && isempty(dbc.X) && isempty(dbc.Xc)
+    @test length(dbc.threads.tasks) == length(dbc.threads.Y) == 1
+    FlexibleFMM._NEAR_ROUND_VALUES[] = (dbc.nq + dbc.ncomp) * cld(size(dbc.threads.Y[1], 2), 3)   # about 3 rounds
+    drs = try
+        DeviceBoxCode(bc)
+    finally
+        FlexibleFMM._NEAR_ROUND_VALUES[] = 0
+    end
+    @test length(drs.threads.tasks) >= 2 && length(drs.threads.Y) == 2
+    @test mrd(volume_potential!(u, drs, g), v0) < 1e-13
+    # the kernels (the GPUs' near field), every list in several chunks: the plan's translations and both near lists
+    dch = DeviceBoxCode(bc; chunk=64, near_chunk=8, near_kernels=true)
+    @test dch.threads === nothing
     @test length(bc.leaves) < 8 || dch.nleaves > 2 * dch.near_chunk
     adaptive && @test maximum(size(s, 2) for s in dch.fine_src) > 2 * dch.near_chunk
     adaptive && @test maximum(length, dch.coarse_chunks) > 2
@@ -161,7 +174,7 @@ end
     v0 = volume_potential(bc, g)
     @test mrd(volume_potential!(u, dbc, g), v0) < 1e-13
     # every list in several chunks; a chunk of pairs holds whole leaves
-    dch = DeviceBoxCode(bc; chunk=64, near_chunk=16)
+    dch = DeviceBoxCode(bc; chunk=64, near_chunk=16, near_kernels=true)
     @test all(length(c) > 2 for c in dch.fine_chunks)
     @test all(c[4] <= 27 for ch in dch.fine_chunks for c in ch)
     @test all(sum(c[2] for c in ch) == length(t) for (ch, t) in zip(dch.fine_chunks, dch.fine_tgt))
@@ -220,7 +233,7 @@ end
     v0 = volume_potential(bc, g)
     @test mrd(volume_potential!(u, dbc, g), v0) < 1e-13
     # every list in several chunks: a full one and the padded remainder (the 3D tree is too coarse for more)
-    dch = DeviceBoxCode(bc; chunk=64, near_chunk=16)
+    dch = DeviceBoxCode(bc; chunk=64, near_chunk=16, near_kernels=true)
     @test all(length(c) > 1 for c in dch.fine_chunks) && all(length(c) > 1 for c in dch.coarse_chunks)
     @test mrd(volume_potential!(u, dch, g), v0) < 1e-13
     @test mrd(volume_potential!(u, DeviceBoxCode(bc; host_near=true), g), v0) < 1e-13
@@ -243,7 +256,7 @@ end
     g = randn(rng, size(bc.density))
     v0 = volume_potential(bc, g)
     @test mrd(volume_potential!(u, dbc, g), v0) < 1e-12
-    dch = DeviceBoxCode(bc; chunk=64, near_chunk=16)
+    dch = DeviceBoxCode(bc; chunk=64, near_chunk=16, near_kernels=true)
     @test mrd(volume_potential!(u, dch, g), v0) < 1e-12
     # the host's near field (with a degree, on the coefficients)
     @test mrd(volume_potential!(u, DeviceBoxCode(bc; host_near=true), g), v0) < 1e-12

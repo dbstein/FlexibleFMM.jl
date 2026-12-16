@@ -1187,7 +1187,8 @@ where the batch writes them once per slot and the scatter reads them that often.
 16 cores of a Cascade Lake workstation in Float64 the same-level stage (gather,
 products, scatter) of "many 1e-5" went from 371 to 267 ms and of "flow 1e-5" from 196
 to 175, and chunks of 2^25 gathered values on the CPU (`_near_values`; 1024 leaves for
-"flow", 4096 for "many", against 512) took them to 239 and 111. On an RTX A6000
+"flow", 4096 for "many", against 512) took them to 239 and 111 (the CPU backend now
+runs its near field by threads instead: "On the CPU backend"). On an RTX A6000
 in Float32 an application of "paper 1e-3" took 0.348 ms against 0.410, "two 1e-5"
 1.95 against 2.12, "many 1e-5" 21.8 against 22.1 and "flow 1e-5" the same, with
 errors the same or smaller (`bench/method_comparison/cuda_near_cat.jl`). Other
@@ -1574,6 +1575,103 @@ for "flow"). What is left in "flow": the translations' products, 175 GFlop of de
 parent pairs at 2.9 TFlop/s (60 ms); POCL's first launch after a product, 2.2 ms
 where it reads the product's output (the scatter) or writes over what the product read
 (the next gather); and the near field (61 ms, the host's 70).
+
+**The near field by threads** (`NearByThreads`, 2026-12-15). With BLAS held, the
+kernels' near field still took 1.5 to 4.4 times the host's on the Genoa node (one
+session, 94 threads pinned: "paper" 3.3 ms against 0.75, "two" 15.4 against 6.4,
+"many" 74 against 47, "flow" 68 against 46), most of it in its products:
+
+- **The padded stack:** a slot for each of the 3^D colleagues, zero where one is
+  missing or refined. On these trees 50 to 75% of the slots hold a leaf, and the stack
+  does 1.2 to 1.3 times the host's flops (0.7, 15.7, 157 and 118 GFlop against 0.5,
+  12.3, 132 and 93).
+- **A round trip to memory:** a chunk's gathered block, hundreds of MB, is written out
+  and read back. The gathers alone ran at 780 GB/s, but a same-level GEMM took 2.25 ms
+  after its gather against 1.19 alone ("many": its same-level products 16 ms alone, 32
+  after their gathers).
+- **The split of a product with few columns** (`_split_gemm_blocks`): the pairs'
+  products have a few hundred columns, which the rule cut into tasks of 8 to 13 columns,
+  each streaming its whole block of the table for little work.
+
+Two changes:
+
+- **The split rule:** about 128 columns a task where a product has few, the other
+  threads on its rows (at least 32 a block). On the Genoa node 1278 × 10200 by 288
+  columns took 3.2 ms against 7.2, and 426 × 11475 by 1024 took 3.9 against 5.4; the
+  kernels' near field of "two" 12.1 ms against 15.9 and of "flow" 51.5 against 67.9,
+  and the application of "flow" with the host's near field 108 against 124 (its
+  translations).
+- **On the CPU backend the near field runs by threads** (`_near_by_threads!`), on the
+  kernels' lists and tables. A loop of the threads runs the products: tasks of 128 to
+  256 items of one list (a colleague slot, which holds only the colleagues that are
+  leaves, so nothing is padded; a class of pairs; a class of reversed pairs), each
+  gathered into its thread's buffer of about 2 MB, which stays in cache, and multiplied
+  by the list's table in one BLAS call into a buffer `Y` of the application's products.
+  A second loop sums them: tasks of target leaves, each adding its products into its
+  column of `u` through the pairs' inverse permutations, as the scatters do. Where `Y`
+  would exceed 1/256 of the machine's memory, every list is cut into rounds that run in
+  a pipeline on two `Y`s (round r's products and round r − 1's sums in one loop); none
+  of the bench's cases needs one on these nodes ("many": 1.2 GB). The kernels' buffers
+  are then not built. `near_kernels=true` keeps the kernels (for their tests), and so
+  does Accelerate (`_host_by_threads`).
+
+The potentials agree with the kernels' and the host's near field to rounding (to 2e-15
+of the host box code's, 8e-14 for "flow"; also in 12 to 48 rounds). In one session
+each (`jlrepl`; Genoa 94 threads pinned, Icelake 64 unpinned; medians of two runs), the
+near field, by threads / kernels / the host's, in ms, and the application's time over
+the host box code's, by threads / with the host's near field:
+
+| case | Genoa near | Genoa application | Icelake near | Icelake application |
+|---|---|---|---|---|
+| paper 1e-3 | 1.13 / 1.77 / 0.78 | 0.76–0.85 / 0.66–0.75 | 1.02 / 2.1 / 0.86 | 1.07–1.10 / 1.11–1.17 |
+| two 1e-5 | 6.5 / 12.4 / 6.5 | 0.88–0.89 / 0.93 | 9.5 / 21–31 / 7.6 | 1.01–1.14 / 0.87–0.99 |
+| many 1e-5 | 51 / 71 / 48 | 0.92–0.93 / 0.92 | 99–109 / 170 / 76–95 | 1.00–1.01 / 0.95–0.98 |
+| flow 1e-5 | 38 / 50 / 46–47 | 0.91 / 0.98 | 80–81 / 111–114 / 70–87 | 1.12–1.21 / 1.06–1.19 |
+
+In fresh processes (`ka_near_host.jl`, best of ≥ 3; `logs/ka_near_host_genoa.log` run 4,
+`logs/ka_near_host_icelake.log` run 4; `numactl --interleave=all` on the Genoa node), the
+application's time over the host box code's, by threads / kernels / with the host's near
+field (run 3 on the Genoa node, before: 1.65, 1.25, 1.42, 1.47 with the kernels):
+
+| case | Genoa, `-t 96` | Genoa, `-t 94` pinned | Icelake, `-t 64` | Icelake, `-t 62` pinned |
+|---|---|---|---|---|
+| paper 1e-3 | 0.92 / 1.39 / 0.91 | 0.90 / 1.20 / 0.78 | 1.09 / 1.36 / 1.12 | 1.07 / 1.28 / 1.03 |
+| two 1e-5 | 0.99 / 1.58 / 1.14 | 0.84 / 1.05 / 0.92 | 1.06 / 1.49 / 0.99 | 0.92 / 1.25 / 0.88 |
+| many 1e-5 | 1.13 / 1.71 / 1.27 | 0.89 / 1.05 / 0.93 | 1.10 / 1.37 / 0.93 | 0.96 / 1.10 / 0.85 |
+| flow 1e-5 | 1.23 / 1.58 / 1.40 | 0.92 / 1.06 / 1.00 | 1.13 / 1.35 / 1.08 | 0.99 / 1.05 / 0.99 |
+
+and the near field alone, by threads / the host's, in ms:
+
+| case | Genoa, `-t 96` | Genoa, `-t 94` pinned | Icelake, `-t 64` | Icelake, `-t 62` pinned |
+|---|---|---|---|---|
+| paper 1e-3 | 0.99 / 0.74 | 1.03 / 0.70 | 0.95 / 0.87 | 0.96 / 0.90 |
+| two 1e-5 | 7.95 / 10.9 | 6.51 / 6.33 | 8.92 / 7.23 | 8.96 / 6.96 |
+| many 1e-5 | 70.6 / 69.2 | 51.2 / 51.3 | 96.9 / 67.2 | 88.6 / 67.9 |
+| flow 1e-5 | 48.2 / 63.8 | 37.3 / 45.1 | 74.9 / 63.5 | 65.3 / 63.1 |
+
+On the Genoa node the near field by threads is the host's on "two" and "many" and below
+it on "flow", where a thread's tasks reuse the Stokeslet's tables (13 MB a class) that
+the host's reads per target leaf; "paper" (120 leaves) is 1.3 to 1.5 times the host's,
+under a millisecond. On the Icelake node it is 1.0 to 1.45 times the host's, most on
+"two" and "many": there the sums take 8 ms of "many"'s 100 or so, and the rest is the
+products, with `Y` (1.2 GB) written to memory and read back where the host's near field
+adds into its targets in cache; tasks of 128 colleagues were about 10% slower than of
+256 there too. The planner's device counts (`_device_counts`) model the kernels' near
+field: the CPU backend's wisdom needs `calibrate_boxcode` again.
+
+Tried and left:
+
+- **Each thread its own target leaves**, gathering and summing in cache, as the host's
+  near field: "many" about 50 ms, but "two" and "flow" slower (few leaves a thread, each
+  thread reading the Stokeslet's tables).
+- **Chunks of the targets, or rounds of one list after another:** "many" 73 to 83 ms
+  against 50. With 5 rounds against 1 (perf, the Genoa node) the instructions and the
+  fills from memory were the same (21.1 against 19.9·10⁹ instructions an application,
+  22 against 23·10⁶ fills) and the cycles 1.6 times as many: each loop ends with threads
+  idle, and a round of one kind of list loads the memory more than a mix of kinds.
+  Rounds pipelined on two `Y`s: 61.6 ms in 5, 56.8 in 3, 50.6 in 1.
+- **Tasks in the order of the target blocks:** no change. **Tasks of 64 colleagues:**
+  "flow" 49 ms against 34 at 128 and 36 at 256 (its tables reused less).
 
 ### FFT translations on a device (a prototype)
 

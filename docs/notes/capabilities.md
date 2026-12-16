@@ -2,8 +2,8 @@
 
 As of 2026-12-15 (`ka-cpu-perf`: the KernelAbstractions CPU path, the host's threaded
 loops, the host box code's products on Julia threads and the device box code's on the
-CPU backend, BLAS held through the device box code's application there, on top of
-`boxcode-cuda`).
+CPU backend, BLAS held through the device box code's application there and its near
+field by threads, on top of `boxcode-cuda`).
 Kept up to date as capabilities change.
 Where no test covered a combination, it was run once on an RTX A6000 on 2026-12-11
 and is marked "checked".
@@ -97,10 +97,15 @@ The package has two solvers on one tree and one set of translation passes:
 - **On a device:** Float32, Float64, complex and dual densities; Metal in Float32.
   Translations by parent pairs; `DeviceBoxCode(…; compress=true)` takes the particle
   FMM's compressed ones instead, 0.72–1.08 times as fast on CUDA (`docs/boxcode.md`).
-  On the CPU backend, `host_near=true` takes the host's near field in place of the
-  device's (Float64; 1.3–17 times faster there, the application 0.9–2.1 times the
-  host box code's; on the Genoa node 0.86–1.26 since the application holds BLAS at
-  one thread, the Icelake node not rerun).
+  On the CPU backend the near field runs by threads (`NearByThreads`: the kernels' lists
+  and tables, each thread gathering a block of a list's items in cache, nothing padded;
+  `near_kernels=true` runs the GPUs' kernels there instead): in fresh runs the
+  application 0.84–0.92 times the host box code's on the Genoa node with 94 pinned
+  threads (0.92–1.23 on 96 unpinned; 1.25–1.65 with the kernels before) and 0.92–1.07
+  on the Icelake node with 62 pinned (1.06–1.13 on 64), its near field 0.73–1.47 times
+  the host's on the Genoa node and 1.03–1.44 on the Icelake node (`docs/boxcode.md`, "On the CPU backend").
+  `host_near=true` takes the host's near field in its place (Float64); the application
+  by threads takes 0.86–1.18 times as long as with it.
 
 | method | host | GPU |
 |---|---|---|
@@ -173,11 +178,16 @@ The package has two solvers on one tree and one set of translation passes:
   and the particle FMM's matvec 0.68–1.02; with one thread a core (plus Julia 1.12's
   interactive one) the box code's `flow` was up to 1.1 (Genoa) and 1.27 (Icelake)
   times slower on KA. On 64 and 96 cores, KernelAbstractions' CPU backend runs the
-  black box particle FMM at 0.63–0.95 times the host's time, its self evaluation on
+  black box particle FMM at 0.50–0.69 times the host's time on 94 pinned Genoa threads
+  and 0.66–0.90 on 64 Icelake ones (10⁶ points, `p = 4` and 6; one session each), its
+  passes holding BLAS and splitting their products, those on views too (`_gemm!`;
+  0.63–0.95 before the hold), its self evaluation on
   Julia threads with the host's loops (`_evaluate_leaves_threads!`, the default there,
   also on KernelAbstractions 0.9; 0.7–1.4 times through POCL's kernel before it),
-  and the box code at 1.0–2.3 times (1.2–1.7 on the Genoa node with BLAS held through
-  its application and the scatters split by rows; `docs/boxcode.md`, "On the CPU backend";
+  and the box code at 1.0–2.3 times (0.84–0.92 on the Genoa node and 0.92–1.07 on the
+  Icelake node, a core or two free and the threads pinned, with BLAS held through its
+  application and its near field by threads;
+  `docs/boxcode.md`, "On the CPU backend";
   `docs/notes/ghostfmm_design.md`, open problem 1). `OPENBLAS_THREAD_TIMEOUT=4` helps
   both there. The host box code runs its products as single-threaded GEMMs on Julia
   threads under OpenBLAS (not under Accelerate; `FLEXIBLEFMM_PRODUCTS=blas` turns it

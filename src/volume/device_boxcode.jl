@@ -58,10 +58,15 @@
 # Measured on Metal (docs/boxcode.md): the near field of 4·10⁶ nodes takes 6 ms; the
 # plan's passes take the rest, and are bound by their number of launches (hence the
 # translations of all levels as one list, `merge_levels`).
+#
+# On KernelAbstractions' CPU backend the near field runs by threads instead (`NearByThreads`,
+# below): the same lists and tables, each thread gathering a block of a list's items in cache
+# and multiplying them on one BLAS thread, no colleague slot padded, and each target's
+# products summed into its column once. The kernels stay for the GPUs (`near_kernels`).
 
 """
     DeviceBoxCode(bc::BoxCode, to=identity; eltype, chunk=32768, merge_levels=true, near_chunk, compress=false, cut=0,
-                  pairs=true, host_near=false)
+                  pairs=true, host_near=false, near_kernels=false)
 
 The data of `bc` on a device (`to` moves arrays: `MtlArray`, `CuArray`; `identity`
 runs on KernelAbstractions' CPU backend): a `DevicePlan` of its tree and method (a
@@ -75,8 +80,12 @@ operators and tables in it, and its rounding then bounds the accuracy: in `Float
 a few `1e-6` of `scale` with the Laplace kernels and `1e-5` with `Stokeslet3D`),
 `chunk` and `merge_levels`
 the plan's (the default chunk is the fastest measured for the short expansions of
-two dimensions), and `near_chunk` the leaves per GEMM of the near field (by default
-about 4·10⁶ gathered values). `compress`: the cube method's translations compressed
+two dimensions), and `near_chunk` the leaves per GEMM of the near field's kernels (by default
+about 4·10⁶ gathered values). On KernelAbstractions' CPU backend the near field runs by
+threads (`NearByThreads`: each thread a block of a list's items, gathered in cache and
+multiplied on one BLAS thread, no colleague slot padded, each target's products summed
+once), but under Accelerate and with `near_kernels=true`, which runs the GPUs' kernels
+there (for their tests). `compress`: the cube method's translations compressed
 as the particle FMM's (sibling groups and lists by offset) in place of the parent
 pairs, and `cut` their relative cutoff (0: the method's default, far below a box
 code's tolerance; the black box's is its own `tol`). `pairs`: the compressed translations (the black box's, or the
@@ -85,9 +94,9 @@ their slots have 16 pairs each on average (`_BB_PAIR_MIN`) and their operators f
 by sibling groups and lists. `host_near`: on KernelAbstractions' CPU backend, the host box code's near field
 (`_near!`: each Julia thread its own target leaves, in blocks of 32 to 256 columns that stay in cache, the symmetry
 classes' tables, BLAS on one thread) in place of the device's, on the same densities; for an element type of the
-host's tables only (`Float64`), and without building the device's near tables and buffers. On 96 cores of a Genoa
-node and 64 of an Icelake one it took an application from 1.2–8 times the host box code's time to 0.9–2.1
-(`docs/boxcode.md`, "On the CPU backend"). `DeviceBoxCode(plan)` builds the box code of a `plan_boxcode` for a
+host's tables only (`Float64`), and without building the device's near tables and buffers. The near field by
+threads has since taken 0.7–1.5 times its time on a Genoa and an Icelake node, and the application with it 0.86–1.18
+times the time with `host_near` (`docs/boxcode.md`, "On the CPU backend"). `DeviceBoxCode(plan)` builds the box code of a `plan_boxcode` for a
 device, on its device and in its element type.
 
     volume_potential!(u, dbc, fv)
@@ -95,7 +104,7 @@ device, on its device and in its element type.
 `u` and `fv` are device matrices of `eltype`, `order^D × nleaves`, as on the host
 (with a degree too: values at the nodes in and out).
 """
-struct DeviceBoxCode{PL,M,B,VI,MI,V,BL,H}
+struct DeviceBoxCode{PL,M,B,VI,MI,V,BL,H,NT}
     plan::PL
     nq::Int                               # rows per leaf: its nodes (with a degree its coefficients), for each component
     ncomp::Int
@@ -136,12 +145,13 @@ struct DeviceBoxCode{PL,M,B,VI,MI,V,BL,H}
     blocks::BL                            # the translations by parent pairs (`BlockM2L`), or nothing: the plan's own
     runs::Dict{Any,Any}                   # the backend's replays of applications (`_run_application!`)
     host::H                               # `host_near`: (the host box code, a workspace on `F`), or nothing
+    threads::NT                           # the near field by threads on the CPU backend (`NearByThreads`), or nothing
 end
 
 function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_eltype(bc.fmm.method), chunk::Integer=32768,
                        merge_levels::Bool=true, near_chunk::Integer=_near_chunk(Val(D), _leaf_rows(bc), to),
                        block_m2l::Bool=true, compress::Bool=false, cut::Real=0, pairs::Bool=true,
-                       host_near::Bool=false) where {D,T}
+                       host_near::Bool=false, near_kernels::Bool=false) where {D,T}
     near_chunk >= 1 || throw(ArgumentError("near_chunk must be positive"))
     cut >= 0 || throw(ArgumentError("cut must be nonnegative"))
     f = bc.fmm
@@ -236,9 +246,13 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     B = typeof(mk3(1, 1, 1))
     X = Dict{Tuple{Int,Int},B}()
     Y = Dict{Tuple{Int,Int},B}()
-    lens = host_near ? Tuple{Int,Int}[] : [(ncol, _near_len(near_chunk, nleaves - a + 1)) for a in 1:near_chunk:nleaves]
+    # on the CPU backend the near field by threads (`NearByThreads`), but under Accelerate (whose matrix units the
+    # threads would share, `_host_by_threads`) and with `near_kernels`: then none of the kernels' buffers
+    by_threads = !host_near && !near_kernels && get_backend(plan.multipoles) isa CPU && _host_by_threads(:auto)
+    kernels = !host_near && !by_threads
+    lens = kernels ? [(ncol, _near_len(near_chunk, nleaves - a + 1)) for a in 1:near_chunk:nleaves] : Tuple{Int,Int}[]
     for ch in chunks, k in eachindex(ch)
-        push!(lens, (nc, _fine_len(pair_chunk, ch, k)))
+        kernels && push!(lens, (nc, _fine_len(pair_chunk, ch, k)))
     end
     cat = _near_concatenated(get_backend(plan.multipoles), TO)  # the products of one slice (`_near_products!`)
     for (ns, len) in lens
@@ -246,7 +260,7 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
         get!(() -> mk3(nq, len, ns), X, (ns, len))
     end
     Xc = Dict{Int,M}(); Yc = Dict{Int,M}()
-    for ch in cchunks, k in eachindex(ch)
+    for ch in (kernels ? cchunks : empty(cchunks)), k in eachindex(ch)
         len = _fine_len(pair_chunk, ch, k)
         get!(() -> mk(nq, len), Xc, len)
         get!(() -> mk(nc * (nq + nk), len), Yc, len)
@@ -254,20 +268,27 @@ function DeviceBoxCode(bc::BoxCode{D,T}, to=identity; eltype::Type=operator_elty
     idx(v) = to(Int32.(v))
     Fn = mk(nq, nnodes(tree))
     host = host_near ? (bc, _host_near_workspace(bc, Fn)) : nothing
-    return DeviceBoxCode{typeof(plan),M,B,typeof(idx(Int[])),typeof(to(same_src)),typeof(to(R[])),typeof(bm),typeof(host)}(
+    # the lists as the struct holds them (`NearByThreads` reads them on the host: the CPU backend's arrays are its)
+    lists = (same_src=to(same_src), fine_tgt=[idx(ft[cl]) for cl in used], fine_first=[idx(ff[cl]) for cl in used],
+             fine_perm=[idx(fp[cl]) for cl in used], coarse_perm=[idx([sc.perm[k] for (_, _, k) in cr[cl]]) for cl in cused],
+             coarse_block=[to(reshape(b, nc, :)) for b in cblock], coarse_tgt=[to(reshape(t, nc, :)) for t in ctgt],
+             coarse_first=[to(f) for f in cfirst])
+    threads = by_threads ? NearByThreads{TO}(nq, nk, fine, lists, Val(D)) : nothing
+    return DeviceBoxCode{typeof(plan),M,B,typeof(idx(Int[])),typeof(to(same_src)),typeof(to(R[])),typeof(bm),typeof(host),
+                         typeof(threads)}(
         plan, nq, nk, nleaves, bc.level_columns, Fn, idx(bc.leaves),
         [l >= 3 ? up(bc.S2M[l]) : mk(1, 1) for l in 1:L],   # the pseudo-inverse folded in (`_fold_s2m`)
         [l >= 3 ? up(plan.pinv ? _fold_l2t(f.ops[l].extra, bc.L2T[l]) : bc.L2T[l]) : mk(1, 1) for l in 1:L],
         [mk(nq, size(plan.pM[l], 2)) for l in 1:L], [mk(nq, size(plan.pLq[l], 2)) for l in 1:L],
-        same, to(same_src), fine, [idx(ft[cl]) for cl in used], [idx(ff[cl]) for cl in used],
-        [to(reshape(fs[cl], nc, :)) for cl in used], [idx(fp[cl]) for cl in used], chunks,
-        coarse, [idx([B for (_, B, _) in cr[cl]]) for cl in cused], [idx([sc.perm[k] for (_, _, k) in cr[cl]]) for cl in cused],
-        [to(reshape(b, nc, :)) for b in cblock], [to(reshape(t, nc, :)) for t in ctgt], [to(f) for f in cfirst], cchunks,
+        same, lists.same_src, fine, lists.fine_tgt, lists.fine_first,
+        [to(reshape(fs[cl], nc, :)) for cl in used], lists.fine_perm, chunks,
+        coarse, [idx([B for (_, B, _) in cr[cl]]) for cl in cused], lists.coarse_perm,
+        lists.coarse_block, lists.coarse_tgt, lists.coarse_first, cchunks,
         to(Int32.(nt.nodes)), to(Int32.(nt.invnodes)), up(nt.sgn), up(nt.invsgn),
         to(R.(w .^ bc.wpow)), to(R.(bc.clog .* log.(w))), Int(near_chunk), X, Y, Xc, Yc,
         nk * length(bc.xhat), co, co ? up(_component_block(bc.A, nk)) : mk(0, 0), co ? up(_component_block(bc.V, nk)) : mk(0, 0),
         co ? mk(nq, nleaves) : mk(0, 0),
-        bm, Dict{Any,Any}(), host)
+        bm, Dict{Any,Any}(), host, threads)
 end
 # The host's near field on the device box code's densities by node `F` (the CPU backend's arrays are the host's): a
 # `BoxWorkspace` of the near field's buffers alone, the host's for its threads (`_near_threads!`) and for its pieces
@@ -671,6 +692,253 @@ end
     end
 end
 
+# ---- the near field by threads, on KernelAbstractions' CPU backend ----
+#
+# The kernels above have a GPU's shape: a chunk of thousands of leaves gathered into one buffer, one GEMM, a scatter.
+# On a CPU that buffer is hundreds of MB, written to memory and read back, and the colleagues' stack is padded with
+# zeros wherever a colleague is missing or refined (a quarter to a third of its products on the bench's trees). By
+# threads instead, over the lists (a colleague slot; a class of pairs with a refined colleague's children; a class
+# of the reversed pairs):
+#   1. tasks over the Julia threads, each a block of a list's items, in the lists' order (consecutive tasks, which
+#      ThreadTeams' pool gives one thread, share a table): the task gathers its items' densities into its thread's
+#      buffer, which stays in cache, and one BLAS call (BLAS on one thread) writes their products into Y. A slot's
+#      list holds only its colleagues that are leaves, so nothing is padded;
+#   2. a task per block of target leaves: each leaf's products summed, through the pairs' inverse permutations, into
+#      its column of u, which no other task writes.
+# Y holds every product of an application where it fits `_near_round_values`; else the items of every list are cut
+# into rounds, each a fraction of every list (all kinds of task in each), and the rounds run in a pipeline on two Ys:
+# one loop of the threads makes round r's products and sums round r - 1's, the two interleaved so that every thread
+# takes both. On 94 threads of a Genoa node, "many" (15,800 leaves, 1.2 GB of products in Float64) took 50.6 ms in
+# one round, 56.8 in three and 61.6 in five; the rounds one after the other, in loops of their own, 65.5 and 82.5
+# (each loop ends with threads idle, and a round of one kind of list loads the memory more than a mix does).
+# The same tables, permutations and sums as the kernels': the potentials agree with theirs to rounding.
+struct NearByThreads{T}
+    nb::Int                                  # the colleagues of a task; a task of pairs takes nb ÷ 2^D of them
+    tasks::Vector{Vector{NTuple{5,Int}}}     # per round: (list kind, slot or class, first item, items, first column of Y)
+    src::Vector{Vector{Int32}}               # per colleague slot: the source node of each item, in the targets' order
+    fine::Vector{Matrix{T}}                  # per class of pairs: its tables side by side, (nq + ncomp) × 2^D·nq
+    tfirst::Vector{Vector{Int}}              # per round, per target leaf column: its products, tfirst[r][t]:tfirst[r][t+1]-1
+    tcol::Vector{Int32}                      # a product's column of Y in its round
+    tperm::Vector{Int32}                     # its pair's permutation (a column of `nodes`), 0 for a colleague
+    Y::Vector{Matrix{T}}                     # the products of a round, (nq + ncomp) × its columns; two with several rounds
+    Xs::Vector{Matrix{T}}                    # per thread: a task's densities of colleagues or reversed pairs, nq × nb
+    Xf::Vector{Matrix{T}}                    # per thread: those of its pairs' children, 2^D·nq × nb ÷ 2^D
+end
+const _NEAR_SAME, _NEAR_FINE, _NEAR_COARSE = 1, 2, 3
+# A task's colleagues: about 2^18 values gathered, at least 128 so that a task reuses its table (the Stokeslet's at
+# q = 10, degree 12, 13 MB: "flow" 49 ms at 64 a task, 34 at 128, 36 at 256 on the Genoa node), at most 256.
+const _NEAR_TASK_VALUES = 1 << 18
+_near_task_items(nq::Int) = clamp(prevpow(2, max(1, _NEAR_TASK_VALUES ÷ nq)), 128, 256)
+# The products of a round, in values: 1/256 of the machine's memory in the element type (two Ys with several rounds,
+# under 1% of it), at least 2^25 values; `_NEAR_ROUND_VALUES[]` in place of that where positive (the tests)
+const _NEAR_ROUND_VALUES = Ref(0)
+_near_round_values(::Type{T}) where {T} =
+    _NEAR_ROUND_VALUES[] > 0 ? _NEAR_ROUND_VALUES[] : max(1 << 25, Int(Sys.total_memory() ÷ (256 * sizeof(T))))
+# `l`: the near lists as the device box code has them (on the CPU backend, host arrays)
+function NearByThreads{T}(nq::Int, nk::Int, fine, l, ::Val{D}) where {T,D}
+    nc = 1 << D
+    rq = nq + nk
+    n = size(l.same_src, 2)
+    nb = _near_task_items(nq)
+    np = max(1, nb ÷ nc)
+    # the lists: (kind, slot or class, items, columns of Y an item); a slot's items its colleagues that are leaves, in
+    # the order of their targets
+    stgt = [Int32[c for c in 1:n if l.same_src[k, c] != 0] for k in axes(l.same_src, 1)]
+    src = [Int32[l.same_src[k, c] for c in stgt[k]] for k in eachindex(stgt)]
+    lists = NTuple{4,Int}[]
+    for k in eachindex(stgt)
+        isempty(stgt[k]) || push!(lists, (_NEAR_SAME, k, length(stgt[k]), 1))
+    end
+    for cl in eachindex(l.fine_first)
+        push!(lists, (_NEAR_FINE, cl, Int(l.fine_first[cl][end]) - 1, 1))
+    end
+    for cl in eachindex(l.coarse_first)
+        push!(lists, (_NEAR_COARSE, cl, Int(l.coarse_first[cl][end]) - 1, nc))
+    end
+    # f(target leaf column, column of Y from the first item's, permutation) for the items a:b of a list: a reversed
+    # pair reaches its refined colleague's children, child j through block coarse_block[j, p] of its products
+    function contribs(f, kind, id, a, b)
+        if kind == _NEAR_SAME
+            for i in a:b
+                f(Int(stgt[id][i]), i - a, 0)
+            end
+        elseif kind == _NEAR_FINE
+            ft, ff, fp = l.fine_tgt[id], l.fine_first[id], l.fine_perm[id]
+            q = searchsortedlast(ff, a)
+            for p in a:b
+                while ff[q+1] <= p
+                    q += 1
+                end
+                f(Int(ft[q]), p - a, Int(fp[p]))
+            end
+        else
+            cf, ct, cb, cp = l.coarse_first[id], l.coarse_tgt[id], l.coarse_block[id], l.coarse_perm[id]
+            r = searchsortedlast(cf, a)
+            for p in a:b
+                while cf[r+1] <= p
+                    r += 1
+                end
+                for j in 1:nc
+                    f(Int(ct[j, r]), nc * (p - a) + Int(cb[j, p]) - 1, Int(cp[p]))
+                end
+            end
+        end
+    end
+    # the rounds: round r takes the items (r-1)·ni÷R+1 : r·ni÷R of every list
+    R = max(1, cld(sum(ni * w for (_, _, ni, w) in lists; init=0), max(nc, _near_round_values(T) ÷ rq)))
+    tasks = [NTuple{5,Int}[] for _ in 1:R]
+    contrib = [[Tuple{Int32,Int32}[] for _ in 1:n] for _ in 1:R]
+    ncols = 0
+    for r in 1:R
+        y = 0
+        c = contrib[r]
+        for (kind, id, ni, w) in lists
+            a, b = (r - 1) * ni ÷ R + 1, r * ni ÷ R
+            a > b && continue
+            blk = kind == _NEAR_SAME ? nb : np
+            for s in a:blk:b
+                push!(tasks[r], (kind, id, s, min(blk, b - s + 1), y + w * (s - a) + 1))
+            end
+            contribs((t, o, h) -> push!(c[t], (Int32(y + o + 1), Int32(h))), kind, id, a, b)
+            y += w * (b - a + 1)
+        end
+        ncols = max(ncols, y)
+    end
+    tfirst = Vector{Int}[]
+    off = 0
+    for c in contrib
+        push!(tfirst, off .+ cumsum([1; length.(c)]))
+        off += sum(length, c)
+    end
+    nth = Threads.maxthreadid()
+    return NearByThreads{T}(nb, tasks, src, [reshape(A, rq, :) for A in fine], tfirst,
+                            Int32[first(x) for c in contrib for v in c for x in v],
+                            Int32[last(x) for c in contrib for v in c for x in v],
+                            [Matrix{T}(undef, rq, ncols) for _ in 1:min(R, 2)], [Matrix{T}(undef, nq, nb) for _ in 1:nth],
+                            [Matrix{T}(undef, nc * nq, np) for _ in 1:nth])
+end
+function _near_by_threads!(u, dbc::DeviceBoxCode, nt::NearByThreads)
+    R = length(nt.tasks)
+    nblas = _blas_hold()
+    try
+        for r in 1:R+1                         # round r's products, round r - 1's sums
+            Ya = nt.Y[mod1(r, length(nt.Y))]
+            Yb = nt.Y[mod1(r - 1, length(nt.Y))]
+            tasks = r <= R ? nt.tasks[r] : NTuple{5,Int}[]
+            tf = r > 1 ? nt.tfirst[r-1] : nothing
+            _near_round!(u, dbc, nt, tasks, Ya, tf, Yb)
+        end
+    finally
+        _blas_release(nblas)
+    end
+    return u
+end
+# one loop of the threads: the tasks of a round (odd iterations) and the sums of the previous one (`tf`; even
+# iterations, blocks of target leaves), interleaved: ThreadTeams' pool gives each thread a range of the iterations
+function _near_round!(u, dbc::DeviceBoxCode, nt::NearByThreads, tasks, Ya, tf, Yb)
+    n1 = length(tasks)
+    nl = dbc.nleaves
+    nblk = tf === nothing ? 0 : clamp(max(n1, 4 * Threads.nthreads()), 1, max(1, nl))
+    @_threads for i in 1:2*max(n1, nblk)
+        k = (i + 1) >> 1
+        if isodd(i)
+            k <= n1 && _near_task!(Ya, dbc, nt, tasks[k])
+        elseif k <= nblk
+            for t in ((k-1)*nl÷nblk+1):(k*nl÷nblk)
+                _near_target!(u, Yb, dbc, nt, tf, t)
+            end
+        end
+    end
+    return u
+end
+# a task: its items' densities gathered into the thread's buffer, their products into Y (a buffer is its thread's
+# alone: a task does not yield, so it ends on the thread it started on)
+function _near_task!(Y, dbc::DeviceBoxCode, nt::NearByThreads{T}, (kind, l, a, m, y)::NTuple{5,Int}) where {T}
+    nq = dbc.nq
+    F = dbc.F
+    id = Threads.threadid()
+    if kind == _NEAR_SAME
+        X = nt.Xs[id]
+        src = nt.src[l]
+        @inbounds for j in 1:m
+            s = Int(src[a+j-1])
+            @simd for i in 1:nq
+                X[i, j] = F[i, s]
+            end
+        end
+        mul!(view(Y, :, y:y+m-1), view(dbc.same, :, :, l), view(X, :, 1:m))
+    elseif kind == _NEAR_FINE
+        X = nt.Xf[id]
+        src, perm, nodes, sgn = dbc.fine_src[l], dbc.fine_perm[l], dbc.nodes, dbc.sgn
+        nc = size(src, 1)
+        @inbounds for j in 1:m
+            p = a + j - 1
+            h = Int(perm[p])
+            for c in 1:nc
+                s = Int(src[c, p])
+                o = (c - 1) * nq
+                @simd for i in 1:nq
+                    X[o+i, j] = sgn[i, h] * F[nodes[i, h], s]
+                end
+            end
+        end
+        Yt = view(Y, :, y:y+m-1)
+        if _near_concatenated(CPU(), T)           # one sum over the children (as the kernels: `_near_concatenated`)
+            mul!(Yt, nt.fine[l], view(X, :, 1:m))
+        else                                      # a sum per child, added
+            for c in 1:nc
+                mul!(Yt, view(dbc.fine[l], :, :, c), view(X, (c-1)*nq+1:c*nq, 1:m), true, c > 1)
+            end
+        end
+    else
+        X = nt.Xs[id]
+        src, perm, nodes, sgn = dbc.coarse_src[l], dbc.coarse_perm[l], dbc.nodes, dbc.sgn
+        @inbounds for j in 1:m
+            p = a + j - 1
+            h = Int(perm[p])
+            s = Int(src[p])
+            @simd for i in 1:nq
+                X[i, j] = sgn[i, h] * F[nodes[i, h], s]
+            end
+        end
+        A = dbc.coarse[l]                         # 2^D blocks of (nq + ncomp) rows: a pair's products, 2^D columns of Y
+        mul!(reshape(view(Y, :, y:y+(size(A, 1)÷size(Y, 1))*m-1), size(A, 1), m), A, view(X, :, 1:m))
+    end
+    return nothing
+end
+# u[i, t] += α[t]·Σ s·(Y[k, j] + β[t]·Y[nq+a, j]) over the products j of the leaf t in the round (`tf`), k = invnodes[i, h]
+# and s = invsgn[i, h] through its pair's permutation h (k = i, s = 1 for a colleague), a the component of row k;
+# with a degree the β term falls on the first coefficient of each component alone (as `_pair_scatter!`)
+function _near_target!(u, Y, dbc::DeviceBoxCode, nt::NearByThreads, tf::Vector{Int}, t::Int)
+    nq, nk, co = dbc.nq, dbc.ncomp, dbc.co
+    nn = nq ÷ nk
+    invnodes, invsgn = dbc.invnodes, dbc.invsgn
+    αt, βt = dbc.α[t], dbc.β[t]
+    b1 = co ? zero(βt) : βt                      # the β of a component's rows after its first
+    @inbounds for q in tf[t]:tf[t+1]-1
+        j = Int(nt.tcol[q])
+        h = Int(nt.tperm[q])
+        if h == 0
+            for a in 1:nk
+                o = (a - 1) * nn
+                w = Y[nq+a, j]
+                u[o+1, t] += αt * (Y[o+1, j] + βt * w)
+                @simd for i in o+2:o+nn
+                    u[i, t] += αt * (Y[i, j] + b1 * w)
+                end
+            end
+        else
+            for i in 1:nq
+                k = Int(invnodes[i, h])
+                w = nk == 1 ? nq + 1 : nq + (k - 1) ÷ nn + 1
+                b = (i - 1) % nn == 0 ? βt : b1
+                u[i, t] += αt * invsgn[i, h] * (Y[k, j] + b * Y[w, j])
+            end
+        end
+    end
+    return u
+end
+
 # the GEMM outputs of the box code, zeroed like the plan's (`_zero_gemm_outputs!`)
 function _zero_gemm_outputs!(dbc::DeviceBoxCode)
     _gemm_reads_output(dbc.F) || return dbc
@@ -713,6 +981,7 @@ function _device_volume_far!(u, dbc::DeviceBoxCode, backend)
 end
 function _device_volume_near!(u, dbc::DeviceBoxCode, backend)
     dbc.host === nothing || return _near!(u, dbc.host...)
+    dbc.threads === nothing || return _near_by_threads!(u, dbc, dbc.threads)
     nq = dbc.nq
     nn = Int32(nq ÷ dbc.ncomp)
     ch = dbc.near_chunk
