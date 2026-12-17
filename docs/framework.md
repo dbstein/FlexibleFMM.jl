@@ -182,6 +182,17 @@ the pool shape how the loops use it:
   task for every one of 64 workers the 32 without work spun through it and made it
   1.2–1.3 times as long on the Icelake node (Stokes at `p = 6`, 10⁶ uniform points:
   150 → 186–200 ms).
+- **The pool compiles its machinery for each type of loop body.** Every `@_threads`
+  site, in every type combination of the code around it, is a new closure. Passed as
+  it is, a new loop's first call compiled for 0.44 s on an M3 Max and 0.88 s on the
+  Genoa node, and the main suite took twice as long. `@_threads` therefore hands its
+  body to every schedule untyped (`_LoopBody`, run by `_threads_run`). A new loop
+  then compiles in 8 ms on the M3 Max and 15–18 ms on the Genoa and Icelake nodes. The
+  cost is a dynamic call for each range a worker takes, with its bounds boxed: 8–9 KB
+  for a loop of 1000 iterations at 62–94 threads, and 3–40 KB for a box code's
+  application. No box code's application caused a collection in 20 runs. Applications
+  took 0.89–1.10 times as long (`bench/method_comparison/logs/threads_fix_genoa.log`
+  and `threads_fix_icelake.log`), and the main suite 0.53–0.57 times.
 
 Against the earlier schedules (`:static` on the Genoa node at 94 pinned threads,
 `:dynamic` on the Icelake node at 64), medians in one session: the box code's

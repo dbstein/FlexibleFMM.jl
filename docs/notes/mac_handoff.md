@@ -415,7 +415,7 @@ For the cluster to restore within the budget, once the budget is met:
   (`test_boxcode.jl:288-292` passes `refine_tol` explicitly); `test_harmonics.jl:284-289` passes if
   the callback never runs.
 
-### The `_threads_run` fix, proposed and not applied: the diff of `src/util.jl`
+### The `_threads_run` fix: the diff of `src/util.jl` (applied on the cluster, see the next section)
 
 Against 4213943. It was measured as written here, without the comments (the suite, the
 extended files, step 4's `p2` arm, `threads_compile.jl` and `threads_loop_overhead.jl`).
@@ -543,3 +543,94 @@ extended files, step 4's `p2` arm, `threads_compile.jl` and `threads_loop_overhe
  # threaded loop, the pool's or `Threads.@threads`' (`jl_in_threaded_region` does not see the pool's loops): a
  # product there is not split over the threads
 ```
+
+## The cluster's measurements of the two fixes (2026-12-17)
+
+From the agent on the cluster, for the Mac. **`_threads_run` is no slower on 62 and 94
+threads, and roughly halves the suite there too.** The diff above was applied to 4c27f6e
+in a worktree, unchanged, and compared with `threadteams` as pushed (4c27f6e). The minimal
+fix was included in the first three measurements.
+
+- **Genoa:** 94 pinned threads of its 96 cores (`JULIA_EXCLUSIVE=1`,
+  `numactl --interleave=all`).
+- **Icelake:** 62 pinned threads of its 64 cores.
+- **Software:** Julia 1.12.6, OpenBLAS.
+- **Logs:** `bench/method_comparison/logs/threads_fix_genoa.log` and
+  `threads_fix_icelake.log`.
+
+**A new loop's first call** (`threads_compile.jl`, median of 23 loops):
+
+| `@_threads` | Genoa | Icelake | M3 Max, above |
+|---|---|---|---|
+| as pushed | 884 ms | 1061 ms | 437–463 ms |
+| minimal fix | 146 ms | 171 ms | 84–87 ms |
+| `_threads_run` | 15 ms | 18 ms | 8–10 ms |
+
+`FLEXIBLEFMM_THREADS=measure` gives the same times to within 2% in all three.
+
+**A compiled loop** (`threads_loop_overhead.jl`, the medians of two rounds):
+
+| loop | Genoa: as pushed / minimal / `_threads_run` | Icelake: the same three |
+|---|---|---|
+| 12 iterations | 2.7–2.9 / 3.5–4.4 / 3.1–4.2 µs | 1.8–4.5 / 1.8–4.0 / 2.2–2.3 µs |
+| 1000 iterations | 27–30 / 28–29 / 27–29 µs | 18–20 / 19–21 / 17–20 µs |
+| 600 nested loops of 100 | 41–42 / 38–39 / 36–38 µs | 39–46 / 40–41 / 40 µs |
+
+- **Allocations:** both fixes allocate 32 B for 12 iterations, 8–9 KB for 1000 (1.6 KB on
+  the Mac: more threads take more ranges) and 20–22 KB for the nested loops. As pushed,
+  nothing.
+
+**An application's allocations and collections** (`bench/method_comparison/app_allocations.jl`,
+new). Each case ran 20 times in one process: the box code's plans of
+`logs/boxcode_stages_plans.txt`, host and KA. The particle FMM (10⁶ uniform points,
+ppl 800, up + down + self) ran 10 times.
+
+| application | as pushed | either fix |
+|---|---|---|
+| host box code, Genoa | 67–285 KB | 70–305 KB |
+| host box code, Icelake | 56–199 KB | 59–219 KB |
+| KA box code, Genoa | 2–8 KB | 5–44 KB |
+| KA box code, Icelake | 2–8 KB | 5–30 KB |
+| particle FMM, Laplace bb:6 / Stokes bb:4 | 7.8 / 23.5 MB | 2–10 KB more |
+
+- **No collection** in any box code's 20 applications, in any variant.
+- **The particle FMM** collects once in 10 applications in all three (5–10 ms).
+- **No FunctionWrapper is needed.**
+
+**Applications, `_threads_run` ÷ as pushed.** Fresh processes, three rounds alternating
+(as pushed first, then `_threads_run` first, then as pushed first). The commands are step
+4's, under OpenBLAS.
+
+| path | Genoa, best of 3 / median | Icelake, best of 3 / median |
+|---|---|---|
+| host box code (8 cases) | 0.89–1.02 / 0.89–1.03 | 0.98–1.10 / 0.98–1.05 |
+| KA box code, `plan=rule` (8 cases) | 0.97–1.03 / 0.97–1.02 | 0.96–1.01 / 1.00–1.06 |
+| particle FMM (12 cases) | 0.99–1.02 / 0.99–1.01 | 1.00–1.01 / 1.00–1.01 |
+
+- **Icelake's 1.10** is the host's `two` at 1e-3: 6.9 ms against 6.3, where the
+  as-pushed version also ran 7.0 in one round.
+- **Genoa's host box code moved by up to 24% between rounds of one version.** The
+  as-pushed version ran `many` 1e-5 at 127–145 ms and `two` 1e-5 at 19–24, so one round
+  alone can show either version 20% slower.
+
+**The main suite** (`clean_test --worktree --budget 540`, `-t auto`, unpinned; all 2032
+pass in every run):
+
+| `@_threads` | Genoa (96 threads) | Icelake (64) | M3 Max, above |
+|---|---|---|---|
+| as pushed | 1735 s | 2063 s | 986 s |
+| `_threads_run` | 982 s | 1142 s | 524 s |
+
+On the cluster the suite stays over the Mac's 540 s budget even with the fix. Compiling
+is about twice as slow on these nodes as on the Mac: a new loop takes 1.9 times as long
+on Genoa and 2.3 times on Icelake.
+
+**Applied.** The user chose `_threads_run`. The diff above is now in `src/util.jl` on
+`threadteams`, exactly as written: the file is byte-identical to the one measured here.
+`docs/framework.md` (the ThreadTeams section) describes it. What is left for the Mac:
+
+1. `git pull`, then `clean_test --budget 540` (the staged files, now including the fix),
+   once on OpenBLAS and once with `FLEXIBLEFMM_BLAS=accelerate`. The prototype took 524 s.
+2. If it meets the budget, restore the coverage listed under "The test suite: coverage
+   the merge and the restructure dropped", with the user, within the budget.
+3. Report back; then this note is deleted and `threadteams` goes to `main`.

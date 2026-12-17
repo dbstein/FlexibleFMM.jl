@@ -1,0 +1,315 @@
+# docs/notes/mac_handoff.md, "The cluster's measurements of the two fixes": @_threads as pushed (tt, 4c27f6e), the minimal fix (min)
+# and _threads_run (run, the note's diff), on a Genoa node, 94 pinned threads (JULIA_EXCLUSIVE=1, numactl --interleave=all), 2026-12-17.
+# Fresh processes; the alternating rounds are step 4's commands; the main suite is clean_test --worktree at -t auto, unpinned.
+
+==== precompile (06:56:39)
+tt precompile 5.09 s
+min precompile 11.99 s
+run precompile 9.50 s
+
+==== threads_compile.jl, -t 94 pinned (06:57:05)
+-- tt, pool
+schedule teams: a new loop's first call 884.2 ms (median of 23; in Float32, another type combination, 902.6 ms), its second 35.0 µs
+-- tt, measure
+schedule static: a new loop's first call 893.1 ms (median of 23; in Float32, another type combination, 916.2 ms), its second 312.8 µs
+-- min, pool
+schedule teams: a new loop's first call 145.6 ms (median of 23; in Float32, another type combination, 147.5 ms), its second 29.8 µs
+-- min, measure
+schedule static: a new loop's first call 151.1 ms (median of 23; in Float32, another type combination, 152.8 ms), its second 414.3 µs
+-- run, pool
+schedule teams: a new loop's first call 15.0 ms (median of 23; in Float32, another type combination, 15.8 ms), its second 28.5 µs
+-- run, measure
+schedule static: a new loop's first call 15.1 ms (median of 23; in Float32, another type combination, 16.3 ms), its second 411.6 µs
+
+==== threads_loop_overhead.jl, -t 94 pinned, two rounds (06:59:14)
+-- tt
+schedule teams
+12 iterations            median     2.71 µs (10th percentile     2.57),      0 bytes a call
+1000 iterations          median    30.43 µs (10th percentile    26.02),      0 bytes a call
+600 nested loops of 100  median    41.72 µs (10th percentile    39.01),      0 bytes a call
+-- min
+schedule teams
+12 iterations            median     3.55 µs (10th percentile     3.15),     32 bytes a call
+1000 iterations          median    28.08 µs (10th percentile    22.74),   8784 bytes a call
+600 nested loops of 100  median    39.03 µs (10th percentile    37.27),  22080 bytes a call
+-- run
+schedule teams
+12 iterations            median     4.19 µs (10th percentile     3.17),     32 bytes a call
+1000 iterations          median    28.67 µs (10th percentile    25.99),   9200 bytes a call
+600 nested loops of 100  median    37.86 µs (10th percentile    36.16),  22080 bytes a call
+-- run
+schedule teams
+12 iterations            median     3.11 µs (10th percentile     2.80),     32 bytes a call
+1000 iterations          median    27.01 µs (10th percentile    24.75),   9360 bytes a call
+600 nested loops of 100  median    35.78 µs (10th percentile    34.33),  22080 bytes a call
+-- min
+schedule teams
+12 iterations            median     4.39 µs (10th percentile     3.46),     32 bytes a call
+1000 iterations          median    28.55 µs (10th percentile    25.88),   9040 bytes a call
+600 nested loops of 100  median    37.72 µs (10th percentile    35.96),  22080 bytes a call
+-- tt
+schedule teams
+12 iterations            median     2.94 µs (10th percentile     2.64),      0 bytes a call
+1000 iterations          median    26.83 µs (10th percentile    23.80),      0 bytes a call
+600 nested loops of 100  median    41.13 µs (10th percentile    38.67),      0 bytes a call
+
+==== allocations of applications (06:59:47)
+-- tt
+CPU znver4 (96 hardware threads, code for native), Julia threads 94, GC threads 94, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+tree /mnt/home/dstein/repos/FlexibleFMM.jl, schedule teams
+host paper 0.001             median      3.47 ms (min      3.39, max      5.40) |       66.7 KB an application |   0 GCs in 20,    0.00 ms GC in all
+KA   paper 0.001             median      3.29 ms (min      3.20, max      4.27) |        2.3 KB an application |   0 GCs in 20,    0.00 ms GC in all
+host two 1.0e-5              median     19.25 ms (min     17.91, max     36.95) |      199.8 KB an application |   0 GCs in 20,    0.00 ms GC in all
+KA   two 1.0e-5              median     17.25 ms (min     16.43, max     18.29) |        3.7 KB an application |   0 GCs in 20,    0.00 ms GC in all
+host many 1.0e-5             median    120.64 ms (min    118.97, max    166.80) |      284.7 KB an application |   0 GCs in 20,    0.00 ms GC in all
+KA   many 1.0e-5             median    109.87 ms (min    107.72, max    115.05) |        8.4 KB an application |   0 GCs in 20,    0.00 ms GC in all
+host flow 1.0e-5             median    106.72 ms (min    103.66, max    112.36) |      151.2 KB an application |   0 GCs in 20,    0.00 ms GC in all
+KA   flow 1.0e-5             median     97.90 ms (min     96.80, max     99.83) |        3.9 KB an application |   0 GCs in 20,    0.00 ms GC in all
+particle laplace bb:6        median     90.13 ms (min     89.67, max    114.61) |     7834.0 KB an application |   1 GCs in 10,    6.57 ms GC in all
+particle stokes bb:4         median    163.82 ms (min    163.71, max    169.85) |    23459.0 KB an application |   1 GCs in 10,    6.13 ms GC in all
+-- run
+CPU znver4 (96 hardware threads, code for native), Julia threads 94, GC threads 94, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+tree /mnt/home/dstein/repos/FlexibleFMM-ab-run, schedule teams
+host paper 0.001             median      3.46 ms (min      3.37, max      5.07) |       69.6 KB an application |   0 GCs in 20,    0.00 ms GC in all
+KA   paper 0.001             median      3.27 ms (min      3.21, max      4.28) |        5.1 KB an application |   0 GCs in 20,    0.00 ms GC in all
+host two 1.0e-5              median     20.63 ms (min     18.92, max     37.04) |      212.8 KB an application |   0 GCs in 20,    0.00 ms GC in all
+KA   two 1.0e-5              median     17.51 ms (min     16.22, max     19.06) |       14.8 KB an application |   0 GCs in 20,    0.00 ms GC in all
+host many 1.0e-5             median    127.21 ms (min    125.24, max    130.52) |      304.8 KB an application |   0 GCs in 20,    0.00 ms GC in all
+KA   many 1.0e-5             median    115.71 ms (min    113.94, max    121.80) |       44.1 KB an application |   0 GCs in 20,    0.00 ms GC in all
+host flow 1.0e-5             median    107.27 ms (min    105.20, max    121.64) |      164.3 KB an application |   0 GCs in 20,    0.00 ms GC in all
+KA   flow 1.0e-5             median     98.11 ms (min     97.17, max    100.16) |       15.5 KB an application |   0 GCs in 20,    0.00 ms GC in all
+particle laplace bb:6        median    109.53 ms (min     90.46, max    132.42) |     7843.8 KB an application |   1 GCs in 10,    7.26 ms GC in all
+particle stokes bb:4         median    165.33 ms (min    164.46, max    172.83) |    23468.8 KB an application |   1 GCs in 10,    7.73 ms GC in all
+-- min
+CPU znver4 (96 hardware threads, code for native), Julia threads 94, GC threads 94, BLAS threads 48 (OpenBLAS core Cooperlake), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+tree /mnt/home/dstein/repos/FlexibleFMM-ab-min, schedule teams
+host paper 0.001             median      3.44 ms (min      3.39, max      4.63) |       69.6 KB an application |   0 GCs in 20,    0.00 ms GC in all
+KA   paper 0.001             median      3.37 ms (min      3.23, max      4.28) |        5.1 KB an application |   0 GCs in 20,    0.00 ms GC in all
+host two 1.0e-5              median     19.94 ms (min     17.81, max     42.23) |      212.9 KB an application |   0 GCs in 20,    0.00 ms GC in all
+KA   two 1.0e-5              median     17.40 ms (min     17.03, max     20.40) |       14.8 KB an application |   0 GCs in 20,    0.00 ms GC in all
+host many 1.0e-5             median    119.15 ms (min    117.68, max    122.23) |      304.8 KB an application |   0 GCs in 20,    0.00 ms GC in all
+KA   many 1.0e-5             median    108.87 ms (min    107.71, max    114.33) |       43.5 KB an application |   0 GCs in 20,    0.00 ms GC in all
+host flow 1.0e-5             median    110.02 ms (min    106.64, max    138.26) |      164.3 KB an application |   0 GCs in 20,    0.00 ms GC in all
+KA   flow 1.0e-5             median     98.16 ms (min     96.44, max    121.97) |       15.5 KB an application |   0 GCs in 20,    0.00 ms GC in all
+particle laplace bb:6        median     91.42 ms (min     90.88, max    105.62) |     7844.8 KB an application |   1 GCs in 10,    8.52 ms GC in all
+particle stokes bb:4         median    164.74 ms (min    164.31, max    173.28) |    23469.8 KB an application |   1 GCs in 10,    7.89 ms GC in all
+
+==== round 1, tt: host box code (07:07:15)
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.91 build   1.17 first  0.0111 run   0.0037 s |   16.39 M/s  0.171 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.86 build   2.76 first  0.0225 run   0.0136 s |   11.72 M/s  0.122 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.92 build   0.42 first  0.0188 run   0.0047 s |   63.97 M/s  0.666 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.41 build   1.34 first  0.0370 run   0.0198 s |   51.40 M/s  0.535 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   3.80 build   0.52 first  0.1581 run   0.0375 s |   88.17 M/s  0.918 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  10.11 build   1.44 first  0.5243 run   0.1310 s |   87.93 M/s  0.916 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.36 build   7.46 first  0.1770 run   0.0429 s |   24.70 M/s  0.257 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   2.93 build  12.65 first  0.2128 run   0.1068 s |   24.99 M/s  0.260 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== round 1, tt: ka_cpu box code (07:10:22)
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.17 first  0.0082 run   0.0040 s |   30.90 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   1.24 first  0.7166 run   0.0126 s |   29.82 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.16 first  0.0071 run   0.0059 s |   31.83 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.94 first  0.0342 run   0.0260 s |   36.44 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.46 first  0.0387 run   0.0378 s |   66.82 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.87 first  0.1690 run   0.1634 s |   57.74 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   3.15 first  0.0345 run   0.0338 s |   16.81 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   9.24 first  0.6930 run   0.2261 s |   12.33 M/s | off  0.44 tol·scale
+
+==== round 1, tt: particle (07:13:27)
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree   141.1 | first   201.5 | up     2.9 | down     7.2 | self    53.8 | matvec    63.9 ms (  163 kpts/s/core) | with tree   205.0 ms (   51)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree   150.8 | first   222.6 | up     3.4 | down    29.4 | self    54.5 | matvec    87.3 ms (  119 kpts/s/core) | with tree   238.1 ms (   44)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree   120.1 | first   281.2 | up     3.8 | down    59.1 | self    88.3 | matvec   151.2 ms (   69 kpts/s/core) | with tree   271.3 ms (   38)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    94.7 | first   381.5 | up    12.2 | down   187.9 | self    88.5 | matvec   288.7 ms (   36 kpts/s/core) | with tree   383.4 ms (   27)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree   122.0 | first    88.6 | up     2.5 | down     9.2 | self    59.9 | matvec    71.6 ms (  145 kpts/s/core) | with tree   193.6 ms (   54)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    58.5 | first   162.2 | up     7.1 | down    33.1 | self    59.6 | matvec    99.8 ms (  104 kpts/s/core) | with tree   158.3 ms (   66)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    55.7 | first   164.2 | up     5.4 | down    53.3 | self    94.5 | matvec   153.2 ms (   68 kpts/s/core) | with tree   208.9 ms (   50)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    83.5 | first   298.6 | up    22.6 | down   161.6 | self    95.7 | matvec   279.9 ms (   37 kpts/s/core) | with tree   363.3 ms (   29)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree   174.2 | first   177.1 | up     6.5 | down    28.5 | self    70.1 | matvec   105.0 ms (   99 kpts/s/core) | with tree   279.2 ms (   37)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   171.6 | first   274.9 | up    20.9 | down    94.1 | self    70.6 | matvec   185.6 ms (   56 kpts/s/core) | with tree   357.3 ms (   29)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree   157.3 | first   360.8 | up    18.4 | down   143.8 | self   112.3 | matvec   274.4 ms (   38 kpts/s/core) | with tree   431.7 ms (   24)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   172.7 | first   718.6 | up    77.1 | down   421.8 | self   113.8 | matvec   612.6 ms (   17 kpts/s/core) | with tree   785.3 ms (   13)
+
+==== round 1, run: host box code (07:14:39)
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.84 build   0.93 first  0.0213 run   0.0034 s |   18.18 M/s  0.189 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.77 build   2.73 first  0.0272 run   0.0138 s |   11.56 M/s  0.120 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.80 build   0.39 first  0.0116 run   0.0048 s |   63.57 M/s  0.662 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.54 build   1.60 first  0.0290 run   0.0238 s |   42.71 M/s  0.445 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   3.78 build   0.43 first  0.1894 run   0.0374 s |   88.43 M/s  0.921 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan   9.93 build   1.71 first  0.4851 run   0.1478 s |   77.91 M/s  0.812 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.09 build   7.59 first  0.0667 run   0.0448 s |   23.63 M/s  0.246 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   2.90 build  12.99 first  0.1414 run   0.1130 s |   23.62 M/s  0.246 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== round 1, run: ka_cpu box code (07:16:49)
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.28 first  0.0052 run   0.0040 s |   31.06 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   1.17 first  0.7032 run   0.0120 s |   31.51 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.15 first  0.0078 run   0.0060 s |   31.47 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   1.09 first  0.0428 run   0.0261 s |   36.32 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.53 first  0.0398 run   0.0386 s |   65.44 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.73 first  0.1717 run   0.1621 s |   58.23 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   2.14 first  0.0346 run   0.0338 s |   16.82 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   8.80 first  0.6838 run   0.2235 s |   12.47 M/s | off  0.44 tol·scale
+
+==== round 1, run: particle (07:19:17)
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree   199.4 | first   592.6 | up     1.3 | down     7.1 | self    53.4 | matvec    61.9 ms (  168 kpts/s/core) | with tree   261.2 ms (   40)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    86.3 | first   179.6 | up     3.1 | down    31.0 | self    54.7 | matvec    88.8 ms (  117 kpts/s/core) | with tree   175.2 ms (   59)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree   105.9 | first   263.8 | up     3.2 | down    59.8 | self    87.9 | matvec   150.9 ms (   69 kpts/s/core) | with tree   256.8 ms (   41)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    45.3 | first   400.8 | up    14.1 | down   188.2 | self    87.6 | matvec   289.9 ms (   36 kpts/s/core) | with tree   335.2 ms (   31)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree   113.7 | first   135.6 | up     2.7 | down     9.2 | self    59.1 | matvec    71.0 ms (  147 kpts/s/core) | with tree   184.6 ms (   56)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    77.3 | first   114.4 | up     6.5 | down    33.8 | self    59.5 | matvec    99.8 ms (  104 kpts/s/core) | with tree   177.2 ms (   59)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    53.6 | first   210.4 | up     5.4 | down    53.0 | self    93.7 | matvec   152.1 ms (   68 kpts/s/core) | with tree   205.7 ms (   51)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree   102.0 | first   349.0 | up    22.9 | down   165.9 | self    95.3 | matvec   284.1 ms (   37 kpts/s/core) | with tree   386.1 ms (   27)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree   201.8 | first   213.4 | up     6.3 | down    29.2 | self    70.1 | matvec   105.5 ms (   99 kpts/s/core) | with tree   307.4 ms (   34)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   169.6 | first   223.0 | up    20.6 | down    92.7 | self    70.6 | matvec   183.9 ms (   57 kpts/s/core) | with tree   353.5 ms (   29)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree   173.4 | first   359.9 | up    18.8 | down   142.5 | self   112.6 | matvec   273.9 ms (   38 kpts/s/core) | with tree   447.3 ms (   23)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   125.1 | first   710.2 | up    76.7 | down   420.9 | self   113.2 | matvec   610.9 ms (   17 kpts/s/core) | with tree   736.0 ms (   14)
+
+==== round 2, run: host box code (07:20:02)
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.85 build   1.13 first  0.0136 run   0.0033 s |   18.56 M/s  0.193 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.75 build   2.48 first  0.0613 run   0.0135 s |   11.80 M/s  0.123 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.96 build   0.40 first  0.0231 run   0.0048 s |   63.47 M/s  0.661 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.44 build   1.64 first  0.0327 run   0.0187 s |   54.19 M/s  0.564 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   3.71 build   0.46 first  0.1993 run   0.0372 s |   88.82 M/s  0.925 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan   9.88 build   1.46 first  0.4597 run   0.1211 s |   95.15 M/s  0.991 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.34 build   7.27 first  0.1111 run   0.0418 s |   25.31 M/s  0.264 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   2.67 build  13.31 first  0.1690 run   0.1096 s |   24.36 M/s  0.254 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== round 2, run: ka_cpu box code (07:22:01)
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.27 first  0.0052 run   0.0039 s |   31.22 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   1.22 first  0.8157 run   0.0120 s |   31.49 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.14 first  0.0096 run   0.0060 s |   31.35 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   1.03 first  0.0435 run   0.0255 s |   37.17 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.44 first  0.0385 run   0.0376 s |   67.23 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   2.00 first  0.1723 run   0.1617 s |   58.35 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   3.09 first  0.0360 run   0.0332 s |   17.11 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   9.04 first  0.6813 run   0.2226 s |   12.52 M/s | off  0.44 tol·scale
+
+==== round 2, run: particle (07:24:31)
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree   201.6 | first   543.6 | up     1.3 | down     7.0 | self    53.3 | matvec    61.6 ms (  169 kpts/s/core) | with tree   263.2 ms (   40)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    94.2 | first   204.6 | up     3.2 | down    29.6 | self    54.9 | matvec    87.6 ms (  119 kpts/s/core) | with tree   181.8 ms (   57)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    38.7 | first   189.0 | up     3.3 | down    62.2 | self    86.9 | matvec   152.5 ms (   68 kpts/s/core) | with tree   191.2 ms (   54)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    50.2 | first   444.6 | up    13.3 | down   187.6 | self    88.0 | matvec   289.0 ms (   36 kpts/s/core) | with tree   339.2 ms (   31)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    92.6 | first    86.6 | up     2.7 | down     9.2 | self    59.1 | matvec    71.1 ms (  147 kpts/s/core) | with tree   163.7 ms (   64)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    54.1 | first   108.9 | up     6.7 | down    32.9 | self    59.6 | matvec    99.2 ms (  105 kpts/s/core) | with tree   153.3 ms (   68)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    76.4 | first   188.3 | up     5.3 | down    52.7 | self    93.9 | matvec   151.9 ms (   69 kpts/s/core) | with tree   228.3 ms (   46)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    49.2 | first   316.0 | up    22.5 | down   159.7 | self    94.9 | matvec   277.1 ms (   38 kpts/s/core) | with tree   326.3 ms (   32)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree   117.8 | first   170.6 | up     6.5 | down    29.1 | self    70.0 | matvec   105.6 ms (   99 kpts/s/core) | with tree   223.4 ms (   47)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   137.7 | first   247.2 | up    20.6 | down    93.7 | self    70.6 | matvec   184.8 ms (   56 kpts/s/core) | with tree   322.5 ms (   32)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree   118.5 | first   337.8 | up    18.6 | down   142.3 | self   113.8 | matvec   274.7 ms (   38 kpts/s/core) | with tree   393.2 ms (   26)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   102.5 | first   755.7 | up    78.3 | down   423.5 | self   114.8 | matvec   616.5 ms (   17 kpts/s/core) | with tree   719.0 ms (   14)
+
+==== round 2, tt: host box code (07:25:16)
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.91 build   0.80 first  0.0106 run   0.0038 s |   16.33 M/s  0.170 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.84 build   2.64 first  0.0770 run   0.0135 s |   11.79 M/s  0.123 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   1.11 build   0.45 first  0.0165 run   0.0048 s |   62.81 M/s  0.654 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.53 build   1.60 first  0.1321 run   0.0239 s |   42.49 M/s  0.443 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   3.90 build   0.54 first  0.1800 run   0.0370 s |   89.36 M/s  0.931 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  10.88 build   1.58 first  0.4025 run   0.1446 s |   79.63 M/s  0.830 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.43 build   7.67 first  0.0633 run   0.0455 s |   23.26 M/s  0.242 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   2.94 build  13.22 first  0.2292 run   0.1121 s |   23.82 M/s  0.248 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== round 2, tt: ka_cpu box code (07:28:14)
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.25 first  0.0051 run   0.0040 s |   30.69 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   1.15 first  0.7161 run   0.0120 s |   31.32 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.16 first  0.0086 run   0.0059 s |   31.64 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   1.12 first  0.0366 run   0.0249 s |   38.06 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.47 first  0.0391 run   0.0379 s |   66.74 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.92 first  0.1717 run   0.1627 s |   58.00 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   3.14 first  0.0346 run   0.0337 s |   16.83 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   9.20 first  0.6854 run   0.2240 s |   12.44 M/s | off  0.44 tol·scale
+
+==== round 2, tt: particle (07:31:18)
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree   112.3 | first   135.5 | up     1.4 | down     7.4 | self    53.2 | matvec    62.0 ms (  168 kpts/s/core) | with tree   174.4 ms (   60)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree   160.2 | first   170.7 | up     3.2 | down    29.3 | self    55.2 | matvec    87.7 ms (  119 kpts/s/core) | with tree   247.9 ms (   42)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    99.4 | first   244.4 | up     3.4 | down    59.6 | self    87.2 | matvec   150.1 ms (   69 kpts/s/core) | with tree   249.5 ms (   42)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree   125.4 | first   396.0 | up    13.7 | down   188.8 | self    88.8 | matvec   291.3 ms (   36 kpts/s/core) | with tree   416.7 ms (   25)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree   106.2 | first   112.6 | up     1.9 | down     9.3 | self    59.2 | matvec    70.4 ms (  148 kpts/s/core) | with tree   176.6 ms (   59)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    85.5 | first   118.2 | up     6.1 | down    34.0 | self    59.7 | matvec    99.9 ms (  104 kpts/s/core) | with tree   185.4 ms (   56)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    52.7 | first   162.4 | up     5.3 | down    54.1 | self    94.2 | matvec   153.7 ms (   68 kpts/s/core) | with tree   206.4 ms (   50)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    56.9 | first   308.9 | up    22.5 | down   166.1 | self    95.4 | matvec   284.0 ms (   37 kpts/s/core) | with tree   341.0 ms (   31)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree   215.7 | first   257.7 | up     6.6 | down    29.3 | self    70.3 | matvec   106.2 ms (   98 kpts/s/core) | with tree   322.0 ms (   32)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   184.2 | first   227.6 | up    20.7 | down    94.8 | self    70.7 | matvec   186.2 ms (   56 kpts/s/core) | with tree   370.4 ms (   28)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree   166.6 | first   364.9 | up    18.9 | down   145.9 | self   112.6 | matvec   277.4 ms (   38 kpts/s/core) | with tree   444.0 ms (   23)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   105.4 | first   709.9 | up    73.5 | down   426.2 | self   113.2 | matvec   613.0 ms (   17 kpts/s/core) | with tree   718.4 ms (   15)
+
+==== round 3, tt: host box code (07:32:30)
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.94 build   0.86 first  0.0115 run   0.0037 s |   16.73 M/s  0.174 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.85 build   2.82 first  0.0786 run   0.0128 s |   12.49 M/s  0.130 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.94 build   0.41 first  0.0138 run   0.0047 s |   63.85 M/s  0.665 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.54 build   1.61 first  0.1313 run   0.0193 s |   52.54 M/s  0.547 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   3.90 build   0.48 first  0.1917 run   0.0375 s |   88.08 M/s  0.917 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  10.68 build   1.65 first  0.3884 run   0.1268 s |   90.85 M/s  0.946 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.37 build   7.62 first  0.1177 run   0.0420 s |   25.19 M/s  0.262 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.07 build  12.88 first  0.3310 run   0.1068 s |   24.99 M/s  0.260 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== round 3, tt: ka_cpu box code (07:35:26)
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.25 first  0.0049 run   0.0040 s |   30.81 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   1.25 first  0.7109 run   0.0116 s |   32.46 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.15 first  0.0077 run   0.0060 s |   31.46 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.97 first  0.0371 run   0.0241 s |   39.21 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.47 first  0.0394 run   0.0378 s |   66.78 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.95 first  0.1680 run   0.1644 s |   57.41 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   3.08 first  0.0370 run   0.0342 s |   16.59 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   9.22 first  0.6862 run   0.2218 s |   12.56 M/s | off  0.44 tol·scale
+
+==== round 3, tt: particle (07:38:30)
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree   170.6 | first   206.6 | up     1.4 | down     7.1 | self    53.9 | matvec    62.4 ms (  167 kpts/s/core) | with tree   233.0 ms (   45)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree   101.5 | first   163.8 | up     3.1 | down    29.9 | self    53.8 | matvec    86.8 ms (  120 kpts/s/core) | with tree   188.3 ms (   55)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree   118.5 | first   315.3 | up     3.5 | down    59.1 | self    86.9 | matvec   149.5 ms (   70 kpts/s/core) | with tree   267.9 ms (   39)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree   116.1 | first   367.9 | up    12.0 | down   187.4 | self    88.5 | matvec   287.8 ms (   36 kpts/s/core) | with tree   403.9 ms (   26)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    89.3 | first    89.3 | up     2.6 | down     9.0 | self    59.2 | matvec    70.9 ms (  147 kpts/s/core) | with tree   160.1 ms (   65)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree   105.6 | first   141.1 | up     6.7 | down    33.5 | self    59.6 | matvec    99.8 ms (  104 kpts/s/core) | with tree   205.4 ms (   51)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    50.1 | first   159.8 | up     5.4 | down    51.9 | self    93.8 | matvec   151.1 ms (   69 kpts/s/core) | with tree   201.2 ms (   52)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    83.8 | first   296.6 | up    23.0 | down   163.9 | self    95.4 | matvec   282.3 ms (   37 kpts/s/core) | with tree   366.1 ms (   28)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree   183.3 | first   184.3 | up     6.6 | down    28.7 | self    70.1 | matvec   105.4 ms (   99 kpts/s/core) | with tree   288.6 ms (   36)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   172.2 | first   276.0 | up    20.6 | down    92.8 | self    70.9 | matvec   184.3 ms (   57 kpts/s/core) | with tree   356.5 ms (   29)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree   157.9 | first   363.5 | up    18.4 | down   144.8 | self   112.3 | matvec   275.5 ms (   38 kpts/s/core) | with tree   433.3 ms (   24)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree    98.7 | first   653.0 | up    72.1 | down   415.8 | self   113.6 | matvec   601.5 ms (   17 kpts/s/core) | with tree   700.2 ms (   15)
+
+==== round 3, run: host box code (07:39:42)
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.87 build   1.06 first  0.0108 run   0.0033 s |   18.61 M/s  0.194 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.77 build   2.56 first  0.0274 run   0.0130 s |   12.31 M/s  0.128 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.85 build   0.38 first  0.0183 run   0.0047 s |   64.34 M/s  0.670 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.42 build   1.25 first  0.1272 run   0.0197 s |   51.53 M/s  0.537 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   3.65 build   0.45 first  0.1712 run   0.0388 s |   85.13 M/s  0.887 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  10.00 build   1.56 first  0.4786 run   0.1276 s |   90.25 M/s  0.940 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.19 build   7.33 first  0.0570 run   0.0420 s |   25.17 M/s  0.262 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   2.83 build  13.07 first  0.1609 run   0.1090 s |   24.50 M/s  0.255 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== round 3, run: ka_cpu box code (07:41:41)
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.23 first  0.0054 run   0.0039 s |   31.60 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   1.07 first  0.6987 run   0.0119 s |   31.78 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.09 first  0.0082 run   0.0060 s |   31.13 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.97 first  0.0423 run   0.0245 s |   38.62 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.46 first  0.0401 run   0.0371 s |   68.04 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.85 first  0.1727 run   0.1645 s |   57.35 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   1.98 first  0.0361 run   0.0335 s |   16.92 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   9.07 first  0.6824 run   0.2200 s |   12.66 M/s | off  0.44 tol·scale
+
+==== round 3, run: particle (07:44:09)
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree   202.3 | first   532.5 | up     1.4 | down     7.6 | self    53.9 | matvec    62.9 ms (  166 kpts/s/core) | with tree   265.2 ms (   39)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree   133.5 | first   165.1 | up     3.2 | down    29.4 | self    54.9 | matvec    87.6 ms (  119 kpts/s/core) | with tree   221.1 ms (   47)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree   114.2 | first   293.3 | up     3.3 | down    59.9 | self    87.1 | matvec   150.2 ms (   69 kpts/s/core) | with tree   264.5 ms (   39)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    60.5 | first   398.8 | up    12.5 | down   187.3 | self    87.6 | matvec   287.4 ms (   36 kpts/s/core) | with tree   347.9 ms (   30)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree   163.0 | first    81.4 | up     2.5 | down     9.6 | self    59.1 | matvec    71.2 ms (  146 kpts/s/core) | with tree   234.2 ms (   44)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    53.9 | first   108.7 | up     6.7 | down    33.3 | self    59.9 | matvec   100.0 ms (  104 kpts/s/core) | with tree   153.8 ms (   68)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    77.0 | first   186.3 | up     5.4 | down    53.3 | self    93.8 | matvec   152.5 ms (   68 kpts/s/core) | with tree   229.5 ms (   45)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    49.8 | first   319.1 | up    23.2 | down   161.1 | self    94.9 | matvec   279.1 ms (   37 kpts/s/core) | with tree   328.9 ms (   32)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree   163.2 | first   215.0 | up     7.0 | down    29.7 | self    70.5 | matvec   107.1 ms (   97 kpts/s/core) | with tree   270.3 ms (   39)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   166.0 | first   221.3 | up    21.1 | down    95.5 | self    70.6 | matvec   187.2 ms (   56 kpts/s/core) | with tree   353.2 ms (   29)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree   152.8 | first   335.1 | up    18.4 | down   145.7 | self   112.2 | matvec   276.4 ms (   38 kpts/s/core) | with tree   429.2 ms (   24)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree    90.7 | first   776.5 | up    76.1 | down   427.0 | self   113.6 | matvec   616.8 ms (   17 kpts/s/core) | with tree   707.5 ms (   15)
+
+==== main suite, run (clean_test --worktree, -t auto, unpinned) (07:44:54)
+clean_test: the working tree of /mnt/home/dstein/repos/FlexibleFMM-ab-run
+Test Summary: | Pass  Total      Time
+FlexibleFMM   | 2032   2032  14m53.9s
+clean_test: PASSED in 982 s wall, 9012 s CPU (9.2 cores busy), threads=auto, budget 540 s
+clean_test: OVER BUDGET by 442 s
+
+==== main suite, tt (clean_test --worktree, -t auto, unpinned) (08:01:16)
+clean_test: the working tree of /mnt/home/dstein/repos/FlexibleFMM.jl
+Test Summary: | Pass  Total      Time
+FlexibleFMM   | 2032   2032  28m37.9s
+clean_test: PASSED in 1735 s wall, 10295 s CPU (5.9 cores busy), threads=auto, budget 540 s
+clean_test: OVER BUDGET by 1195 s
+
+==== done (08:30:11)

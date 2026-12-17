@@ -49,51 +49,86 @@ macro _threads(args...)
     x, itr = loop.args[1].args
     body = loop.args[2]
     hold = length(args) == 2
-    err = gensym("err")                     # the loop's body may use a variable of any name
-    nb, v, a, b = gensym("nblas"), gensym("itr"), gensym("a"), gensym("b")
+    v, a, b = gensym("itr"), gensym("a"), gensym("b")     # the loop's body may use a variable of any name
     M = @__MODULE__
     return esc(quote
-        if ccall(:jl_in_threaded_region, Cint, ()) != 0
-            Threads.@threads :dynamic $loop
-        elseif $M._thread_schedule() === :teams
-            # (nested in a loop of the pool it runs serially, and holds nothing)
-            local $nb = $(hold ? :($M._in_team_loop() ? 1 : $M._blas_hold()) : 1)
-            try
-                local $v = $itr
-                $M._team_range(length($v)) do $a, $b
+        let $v = $itr
+            $M._threads_run($M._LoopBody(function ($a::Int, $b::Int)
                     for $x in view($v, ($a:$b) .+ (firstindex($v) - 1))
                         $body
                     end
-                end
-            finally
-                $M._blas_release($nb)
-            end
-        else
-            local $nb = $(hold ? :($M._blas_hold()) : 1)
-            try
-                if $M._thread_schedule() === :static
-                    try
-                        Threads.@threads :static $loop
-                    catch $err
-                        $err isa ErrorException && occursin("cannot be used concurrently", $err.msg) || rethrow()
-                        Threads.@threads :dynamic $loop
-                    end
-                else
-                    Threads.@threads :dynamic $loop
-                end
-            finally
-                $M._blas_release($nb)
-            end
+                    return nothing
+                end), length($v), $hold)
         end
     end)
 end
-# `f(first, last)` over contiguous ranges covering `1:n` on the pool, each worker starting on its own share as
+# A loop's body, `f(first, last)` over a range of its iterations, untyped, so that the schedules (`_threads_run`: the
+# pool's machinery, `Threads.@threads`) compile once a session, not once a loop. Specialized on each loop's closure,
+# the first call of a new loop (a call site, or a type combination of the code around it) compiled for 440–460 ms on
+# an M3 Max on the pool and 88 ms as `Threads.@threads` (each schedule's expansion of the loop), and the main suite
+# took 986 s against 524; untyped 9 ms, at a dynamic call a range
+struct _LoopBody
+    f::Any
+end
+(l::_LoopBody)(a::Int, b::Int) = (l.f(a, b); nothing)
+# `body` over `1:n` by the session's schedule (`_thread_schedule`)
+function _threads_run(body::_LoopBody, n::Int, hold::Bool)
+    if ccall(:jl_in_threaded_region, Cint, ()) != 0
+        _chunks_dynamic(body, n)
+    elseif _thread_schedule() === :teams
+        # (nested in a loop of the pool it runs serially, and holds nothing)
+        nb = hold && !_in_team_loop() ? _blas_hold() : 1
+        try
+            _team_range(body, n)
+        finally
+            _blas_release(nb)
+        end
+    else
+        nb = hold ? _blas_hold() : 1
+        try
+            if _thread_schedule() === :static
+                try
+                    _chunks_static(body, n)
+                catch err
+                    err isa ErrorException && occursin("cannot be used concurrently", err.msg) || rethrow()
+                    _chunks_dynamic(body, n)
+                end
+            else
+                _chunks_dynamic(body, n)
+            end
+        finally
+            _blas_release(nb)
+        end
+    end
+    return nothing
+end
+# `body(first, last)` over contiguous ranges covering `1:n` on the pool, each worker starting on its own share as
 # `Threads.@threads :static` places them, and taking what is left of the others' once done with it (`:steal`, in
 # ranges of an eighth of a share). With one share a worker (`:static`), a share the caller took over ran late: at
 # `-t 64` on the 64 cores of an Icelake node (65 threads with Julia 1.12's interactive one) the caller, not a worker
 # of the pool, runs a share whose worker has not started within 2 µs, on a core a worker runs on too, and the
 # particle FMM's self evaluation took 1.3–1.5 times as long as under `Threads.@threads`; with stealing 0.7–0.9
-_team_range(f::F, n::Int) where {F} = (ThreadTeams.foreach_range(f, n; schedule=:steal); nothing)
+_team_range(body::_LoopBody, n::Int) = (ThreadTeams.foreach_range(body, n; schedule=:steal); nothing)
+# `Threads.@threads` over `1:n`: a task a thread, the k-th on the k-th contiguous chunk, as it splits a range
+@inline function _chunk(k::Int, nt::Int, n::Int)
+    q, r = divrem(n, nt)
+    lo = (k - 1) * q + min(k - 1, r) + 1
+    return lo, lo + q - (k > r)
+end
+function _chunks_static(body::_LoopBody, n::Int)
+    nt = Threads.nthreads()
+    Threads.@threads :static for k in 1:nt
+        lo, hi = _chunk(k, nt, n)
+        lo <= hi && body(lo, hi)
+    end
+end
+function _chunks_dynamic(body::_LoopBody, n::Int)
+    nt = Threads.nthreads()
+    Threads.@threads :dynamic for k in 1:nt
+        lo, hi = _chunk(k, nt, n)
+        lo <= hi && body(lo, hi)
+    end
+end
 # Inside a loop of the pool (or, on one thread, anywhere), where a loop of the pool runs serially; and inside any
 # threaded loop, the pool's or `Threads.@threads`' (`jl_in_threaded_region` does not see the pool's loops): a
 # product there is not split over the threads
