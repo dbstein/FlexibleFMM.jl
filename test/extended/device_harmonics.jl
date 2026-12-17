@@ -4,7 +4,8 @@
 # bases of `_bb_full`), the far-field data and flags of the other methods' plans, and the Stokes
 # harmonics, dense and low rank (the coupling of the four expansions, groups, three outputs).
 # Main-suite coverage: the harmonic passes for Laplace in Float64, compressed, by class and low
-# rank, in test_device_harmonics.jl; the Float32 device kernels in test_device.jl (evaluation);
+# rank, and the Stokes harmonics' compressed plan (the coupling, the pressure at targets), in
+# test_device_harmonics.jl; the Float32 device kernels in test_device.jl (evaluation);
 # the cube method's and the black box's plans in test_device_passes.jl.
 include(joinpath(@__DIR__, "definitions.jl"))
 include_definitions(joinpath(@__DIR__, "..", "test_device_harmonics.jl"))   # BOXH, relmax

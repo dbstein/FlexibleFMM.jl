@@ -1,10 +1,10 @@
 # Device evaluation on KernelAbstractions' CPU backend (POCL): the kernel of a work-item per
 # target (`_evaluate_kernel!`) at targets and at the sources, against the threaded host
 # evaluation on the same tree, for the cube method in Float64, Float32 and with dual
-# positions; the index tables in Int32; POCL's sincos. The evaluation by leaves
+# positions; the index tables in Int32; POCL's sincos, on the host and compiled by POCL. The evaluation by leaves
 # (`_evaluate_leaves_kernel!`) runs in `device_matvec!` (test_device_passes.jl); the
 # evaluator with three components and in 2D is in test/extended/device_evaluation.jl.
-using FlexibleFMM: locate, nlevels
+using FlexibleFMM: locate, nlevels, @kernel, @index, @Const, CPU, synchronize
 rng = Xoshiro(44)
 
 @testset "device evaluation, Laplace 3D: at targets and at the sources, potential and gradient" begin
@@ -67,6 +67,11 @@ end
     @test edual < 1e-14  # measured 0 (the Float64 run: 1.1e-15)
 end
 
+@kernel function ksincos_kernel!(s, c, @Const(x))
+    i = @index(Global)
+    @inbounds s[i], c[i] = FlexibleFMM._ksincos(x[i])
+end
+
 # POCL's `_ksincos` (src/device.jl): Base's `sincos` bit for bit across its reduction's branches (multiples of π/4 and
 # π/2, Cody–Waite's ranges, `sin` and `cos` from 2²⁰·π/2), signed zeros, NaN and ±Inf
 @testset "Base's sincos without Payne–Hanek" begin
@@ -78,4 +83,13 @@ end
     @test all(x -> isequal(FlexibleFMM._sincos_medium(-x), sincos(-x)), xs)
     @test_throws DomainError FlexibleFMM._sincos_medium(Inf)
     @test_throws DomainError FlexibleFMM._sincos_medium(-Inf)
+    # compiled by POCL in a kernel, through the overlay: Base's bit for bit below 2²⁰·π/2 (POCL's builtin `sincos`
+    # differs from Base's at 17% of these), POCL's builtin `sin` and `cos` above (OpenCL's bound 4 ulp; measured 1)
+    xk = filter(isfinite, xs)
+    sk, ck = similar(xk), similar(xk)
+    ksincos_kernel!(CPU(), 256)(sk, ck, xk; ndrange=length(xk))
+    synchronize(CPU())
+    med = [Base.Math.poshighword(x) < 0x413921fb for x in xk]
+    @test all(i -> isequal((sk[i], ck[i]), sincos(xk[i])), findall(med))
+    @test all(i -> abs(sk[i] - sin(xk[i])) <= 4eps(sin(xk[i])) && abs(ck[i] - cos(xk[i])) <= 4eps(cos(xk[i])), findall(.!med))
 end

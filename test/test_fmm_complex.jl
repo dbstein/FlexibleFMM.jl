@@ -6,7 +6,7 @@
 # check-map resonance at k·w ≈ 3.40 (kifmm.jl). The wavenumber scan is in
 # test/extended/2d_helmholtz_scan.jl. Not repeated here, since no method code branches on
 # them: Yukawa end to end (its KI pipeline is test_rings.jl's, checked against an
-# analytic solution; its BB operators are checked in test_operators_bbfmm.jl) and complex
+# analytic solution; its BB operators take Laplace's path, test_operators_bbfmm.jl) and complex
 # densities with a real kernel on KI and BB (generic products; the square method, which
 # branches on them, keeps them in test_cubeki.jl).
 using FlexibleFMM: nlevels, operator_eltype

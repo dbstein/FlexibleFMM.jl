@@ -489,3 +489,19 @@ Slowest test sets by own time (excluding nested test sets), top 8:
       0.29     0.29         5  the black box's Stokeslet with one extension: stresslets alone, p = 4
 Total: 3.1 s wall, 0.1 s compiling (3%), 0.7 s GC, 13.8 GB allocated
 Tests: 20 passed, 0 failed, 0 errored, 0 broken; 4 test sets; threads: 12
+
+==== 2026-12-17: clean_test on threadteams b0e3716 (the _threads_run fix), the staged files, all cores
+-- openblas
+FlexibleFMM   | 2032   2032  8m42.5s
+clean_test: PASSED in 535 s wall, 1865 s CPU (3.5 cores busy), threads=auto, budget 540 s
+-- accelerate
+FlexibleFMM   | 2026   2026  8m16.6s
+clean_test: PASSED in 502 s wall, 898 s CPU (1.8 cores busy), threads=auto, budget 540 s
+
+==== 2026-12-17: the same with the coverage restored and the budget at 560 s
+-- openblas
+FlexibleFMM   | 2044   2044  9m01.0s
+clean_test: PASSED in 547 s wall, 1886 s CPU (3.4 cores busy), threads=auto, budget 560 s
+-- accelerate
+FlexibleFMM   | 2038   2038  8m34.9s
+clean_test: PASSED in 520 s wall, 933 s CPU (1.8 cores busy), threads=auto, budget 560 s

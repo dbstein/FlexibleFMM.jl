@@ -281,12 +281,15 @@ end
         full[cidx(n, m)] = complex(vr, vi); nothing
     end
     e = 0.0
+    seen = Tuple{Int,Int}[]
     for m in 0:p
         _fold_chain(nothing, x, m, p, tb) do _, n, mm, vr, vi
+            push!(seen, (n, mm))
             e = max(e, abs(complex(vr, vi) - full[cidx(n, mm)]) / max(abs(full[cidx(n, mm)]), floatmin()))
             nothing
         end
     end
+    @test seen == [(n, m) for m in 0:p for n in m:p]                       # each entry of order m >= 0 once, up the chain
     # the per-order accumulation equals the full one for charges, dipoles and tuples
     for τ in (1.7, Dipole(P3(0.5, -1.2, 0.8)), (0.6, Dipole(P3(-0.3, 0.9, 1.1))))
         a = zeros((p + 1)^2); _accumulate!(a, x, p, tb, τ)

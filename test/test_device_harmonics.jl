@@ -3,10 +3,11 @@
 # memory on POCL, `_s2m_harmonic_local_kernel!`), the locals, the matvec (the evaluation by
 # leaves) and the evaluation at other targets (`_evaluate_harmonic_kernel!`: potential and
 # gradient), with the class representatives dense and low rank: the main suite's smoke set, the
-# spherical harmonics for Laplace. One order (p = 8) for all runs: the local S2M kernel takes it
-# as a type parameter. In test/extended/device_harmonics.jl, to run when device code changes: the
-# Stokes harmonics (the coupling of the four expansions; velocity, pressure and velocity gradient)
-# and the Float32 run.
+# spherical harmonics for Laplace, and the Stokes harmonics' default plan (the coupling of the four
+# expansions, the pressure at targets). One order (p = 8) for all runs: the local S2M kernel takes
+# it as a type parameter. In test/extended/device_harmonics.jl, to run when device code changes:
+# the Stokes harmonics by class, through the groups and low rank, their velocity and velocity
+# gradient at targets, and the Float32 run.
 using FlexibleFMM: DeviceHarmonic, BBCompressedM2L, nlevels
 rng = Xoshiro(46)
 const BOXH = (P3(0, 0, 0), 1.0)
@@ -77,4 +78,24 @@ end
     end
     @test e_l < 1.5e-14  # measured 1.5e-15
     @test e_u < 8e-15  # measured 7.9e-16
+end
+
+@testset "Stokes harmonics, dense p = 8, compressed: the coupling of the four expansions; the pressure at targets" begin
+    N = 1000
+    pts = mixed_points3(rng, N)
+    τ = [(randn(rng, P3), Stresslet(randn(rng, P3), normalize(randn(rng, P3))), Doublet(randn(rng, P3))) for _ in 1:N]
+    targets = uniform_points3(rng, 200)
+    f = FMM(StokesHarmonics(Stokeslet3D(); p=8), pts; ppl=10, bbox=BOXH)
+    @test nlevels(f) >= 5
+    st = build_expansions(f, pts, τ)
+    ds = (sources=st.sources[1], τ=st.τ[1])
+    plan = DevicePlan(f)
+    @test plan.nb == 4 && plan.blocks isa BBCompressedM2L
+    device_build_expansions!(plan, ds; sorted=true)
+    @test relmax(plan.multipoles, st.multipoles) < 2e-15  # measured 1.7e-16
+    @test relmax(plan.locals, st.locals) < 6e-15  # measured 5.4e-16
+    dsl = (locals=plan.locals, sources=ds.sources, τ=ds.τ)
+    up = evaluate!(zeros(200), plan.dev, dsl, targets, Int32.(locate(f.tree, targets)); output=Pressure())
+    @test mrd(up, evaluate(f, st, targets; output=Pressure())) < 2e-16  # measured 1.8e-17
+    @test mrd(device_matvec!(zeros(P3, N), plan, ds; sorted=true), evaluate_at_sources(f, st)) < 1.5e-16  # measured 1.3e-17
 end

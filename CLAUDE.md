@@ -4,8 +4,8 @@
 
 Follow the julia-tests skill, with these differences.
 
-- **Budget:** 540 s (9 minutes), set in the first comment of `test/runtests.jl`. Pass it to
-  the clean run: `clean_test --budget 540`.
+- **Budget:** 560 s (9 min 20 s), set in the first comment of `test/runtests.jl`. Pass it to
+  the clean run: `clean_test --budget 560`.
 - **Run the extended tests of what you change.** The main suite checks a smoke set only, so
   these paths are not covered at commit:
   - device code (`src/device*.jl`, `src/tree/device_builder.jl`, `src/volume/device_*.jl`):

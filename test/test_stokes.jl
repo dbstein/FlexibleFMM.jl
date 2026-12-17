@@ -187,7 +187,7 @@ end
 @testset "P: the JellySim-shaped API, :ki and :bb" begin
     # on the density types of runs N (:ki, all three singularities) and O (:bb, stokeslets
     # and doublets; its extensions, on by default, off): the weights, the source-and-target pass, the one-shot forms,
-    # the errors. The black box's extensions through the front end: test_3d.jl (R6)
+    # the errors; the black box with its extensions on (stresslets in, the pressure out). In 3D: test_3d.jl (R6)
     N = 1500
     pts = mixed_points(rng, N)
     tg = uniform_points(rng, 200)
@@ -228,8 +228,17 @@ end
     @test mrd(vt, direct(K2, pts, τw, tg)) < 2e-11    # measured 1.6e-12
     # pressure
     pt = zeros(length(tg))
+    pref = direct(K2, pts, τ3, tg; output=Pressure())
     stokes_fmm_eval!(pt, plan; all3..., output=Pressure())
-    @test mrd(pt, direct(K2, pts, τ3, tg; output=Pressure())) < 5e-10   # measured 5.1e-11
+    @test mrd(pt, pref) < 5e-10   # measured 5.1e-11
+    # the black box with its extensions, the front end's default (the plans above turn them off to share run O's
+    # cache): at p = 8, its own operators; the stresslets' rows and the 2D pressure of the extended Stokeslet
+    pb = StokesFMMPlan(pts; targets=tg, method=:bb, p=8, ppl=20)
+    vbs = Vector{P2}(undef, N)
+    stokes_fmm_eval_src_trg!(vbs, vt, pb; all3...)
+    eb = max(mrd(vbs, ref3s), mrd(vt, ref3))
+    stokes_fmm_eval!(pt, pb; all3..., output=Pressure())
+    @test max(eb, mrd(pt, pref)) < 3e-7          # measured 2.7e-8 (the velocity), 2.6e-8 (the pressure)
     # one-shot forms: matrix input, self by identity of the arrays, targets (the last
     # without the cache: the plan's own operators and box)
     u1 = StokesFMMKernel(reduce(hcat, pts); all3..., nequiv=60, ppl=20, cache=ki_stokes_cache)

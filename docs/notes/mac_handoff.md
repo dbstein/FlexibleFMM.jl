@@ -634,3 +634,41 @@ on Genoa and 2.3 times on Icelake.
 2. If it meets the budget, restore the coverage listed under "The test suite: coverage
    the merge and the restructure dropped", with the user, within the budget.
 3. Report back; then this note is deleted and `threadteams` goes to `main`.
+
+## The Mac's last steps (2026-12-17): done
+
+1. **The suite with the fix (b0e3716).** `clean_test --budget 540`, the staged files, all
+   cores: OpenBLAS 535 s, 2032 passed; `FLEXIBLEFMM_BLAS=accelerate` 502 s, 2026 passed
+   (the 6 `NearByThreads` checks skip). The prototype had taken 524 s on the same
+   `src/util.jl`: runs of one tree differ by about 11 s.
+2. **The coverage restored, with the user.** Each addition was timed in the suite's
+   conditions (a fresh process, check-bounds, 12 threads), as its own wall time:
+   - the 2D black box with its extensions, the front end's default, in test P
+     (`test_stokes.jl`): stresslets in and the 2D pressure out, at p = 8 with its own
+     operators; 3.2 s;
+   - the Stokes harmonics on the device (`test_device_harmonics.jl`): the default plan,
+     the coupling of the four expansions, the pressure at targets; 6.5 s;
+   - `_ksincos` compiled by POCL in a kernel (`test_device.jl`): Base's bit for bit
+     below 2²⁰·π/2, where POCL's builtin `sincos` differs at 17% of the arguments, so
+     an overlay gone inert fails; above, `_sincos_medium`'s documented builtins, within
+     1 ulp; 0.35 s;
+   - the black box's pairs in several batches (`_BB_PAIR_LB`), in `test_boxcode.jl`'s
+     2D Stokes device run; 0.1 s;
+   - the weak checks: NaN in `test_kernels.jl`, `_fold_chain`'s callbacks counted in
+     `test_harmonics.jl`, a `BoxCode` with the default 3D `refine_tol` against the
+     ladder's rung at 10·tol (0.3 s);
+   - the records: `extended/3d_cube_dual_float32.jl` and `test_fmm_complex.jl` named
+     the wrong cover, `test_boxcode.jl` the wrong extended file; the extended files now
+     name the covers restored.
+3. **Not restored, on purpose** (each recorded in its extended file): the black box's
+   Float64 plan in Float32 on the device (9.3 s; its device kernels are generic in the
+   element type, and the device box code runs in Float32 on the cube in the main
+   suite); Helmholtz 3D through a `DevicePlan` (8.5 s, all of it device compilation;
+   the complex element type runs with Laplace's complex densities, the overlay in the
+   check above); Laplace 2D (generic in the components).
+4. **The budget, raised by the user to 560 s** (`test/runtests.jl`, `CLAUDE.md`). With
+   the additions: OpenBLAS 547 s, 2044 passed; Accelerate 520 s, 2038 passed.
+
+Still open from the review above, not part of this merge: the CPU backend's calibration
+times its stages without the hold applications take, `_passes_held` under Accelerate,
+and the dead `_KA_POCL`. This note can now be deleted and `threadteams` merged.

@@ -142,7 +142,7 @@ end
             wstress = max(wstress, abs(pf - pp) / terms)
         end
         dv = (; wL, wS, wsrc, wgrad, wstress)
-        @test isempty([k => v for (k, v) in pairs(dv) if v > tol])      # on failure, the bodies over the tolerance
+        @test isempty([k => v for (k, v) in pairs(dv) if !(v <= tol)])  # on failure, the bodies over the tolerance (or NaN)
         @test wpres <= ptol
     end
     # dual numbers (the relaxed root's derivative) and allocation

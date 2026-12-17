@@ -4,7 +4,8 @@
 # positions, self evaluation), and Laplace in Float32. The code is dimension-generic:
 # the main suite runs Dual positions through the kernel-independent methods in 2D
 # (test_forwarddiff.jl, test_cubeki.jl) and through the Stokes harmonics in 3D
-# (test_harmonics_stokes.jl, R12), Float32 through the cube in 2D (test_float32.jl) and
+# (test_harmonics_stokes.jl, R12), Float32 through the kernel-independent method in 2D
+# (test_float32.jl, run G; the square method's in test/extended/2d_square.jl) and
 # through the spherical harmonics in 3D (test_harmonics.jl, R9).
 let
     rng = Xoshiro(339)

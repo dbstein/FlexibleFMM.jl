@@ -4,8 +4,10 @@
 # Stokeslet in 3D; every list in chunks by the GPUs' kernels; the host's near field; a Float64 plan
 # in Float32; the translations by pairs of parents in one batch and in several, and by the sibling
 # groups and lists. Main-suite coverage, test_boxcode.jl ("2D Stokes: a polynomial density ..."):
-# the black box on the Stokeslet's 2D box code on the device, by pairs (forced) and by groups, every
-# list in chunks.
+# the black box on the Stokeslet's 2D box code on the device, by pairs (forced, in one batch and in
+# several) and by groups, every list in chunks. None for the black box's plan in Float32 (its device
+# kernels are generic in the element type; the device box code in Float32 runs on the cube method in
+# test_boxcode.jl) or for a kernel of one component (generic in the components).
 rng = Xoshiro(152)
 
 @testset "black box device box code against the host's: $name" for (name, K, f, bbox, p, kw) in (

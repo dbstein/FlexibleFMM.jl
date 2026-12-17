@@ -290,6 +290,8 @@ end
     r2 = lad.rungs[3]
     @test (r2.degree, r2.refine_tol) == (nothing, 1e-2) && bl.fmm.tree.cell == r2.tree.cell && bl.fmm.tree.leaf == r2.tree.leaf
     @test fresh(10 * 1e-5, nothing)[1].cell == lad.rungs[1].tree.cell && length(bl.leaves) < count(lad.rungs[1].tree.leaf)
+    bd = BoxCode(K, g; bbox=bb, tol=1e-5, order=q)
+    @test bd.fmm.tree.cell == lad.rungs[1].tree.cell && bd.fmm.tree.leaf == lad.rungs[1].tree.leaf
     @test_throws ArgumentError BoxCode(K, g; bbox=bb, tol=1e-5, refine_tol=0.0)
     @test_throws ArgumentError BoxCode(K, g; bbox=bb, tol=1e-5, refine_tol=NaN)
     # a polynomial both bases hold: no box has a tail or an interpolation error, so every rung is the uniform tree of
@@ -708,8 +710,8 @@ end
     # the black box on a device (KernelAbstractions' CPU backend), the host's to rounding: the plan's compressed
     # translations and tensor passes, the box code's leaf steps (no pseudo-inverse); every list in chunks by the
     # GPUs' kernels; the translations by pairs of parents (forced: where the slots have `_BB_PAIR_MIN` pairs on
-    # average) and by the sibling groups and lists. In 3D, with a degree, in Float32 and the pairs in several
-    # batches: test/extended/device_boxcode.jl
+    # average) in one batch and in several, and by the sibling groups and lists. In 3D, with a degree and a Float64
+    # plan in Float32: test/extended/device_boxcode_blackbox.jl
     dbc = DeviceBoxCode(bc)
     @test dbc.blocks === nothing && !dbc.plan.pinv
     g = randn(Xoshiro(17), size(bc.density))
@@ -718,17 +720,21 @@ end
     e = max(mrd(volume_potential!(ud, dbc, bc.density), u), mrd(volume_potential!(ud, dbc, g), ug))
     e = max(e, mrd(volume_potential!(ud, DeviceBoxCode(bc; chunk=64, near_chunk=16, near_kernels=true), g), ug))
     pm = FlexibleFMM._BB_PAIR_MIN[]
-    dp = try
+    dp, dpb = try
         FlexibleFMM._BB_PAIR_MIN[] = 0
-        DeviceBoxCode(bc)
+        d1 = DeviceBoxCode(bc)
+        FlexibleFMM._BB_PAIR_LB[] = 4                   # the pairs in several batches
+        d1, DeviceBoxCode(bc)
     finally
         FlexibleFMM._BB_PAIR_MIN[] = pm
+        FlexibleFMM._BB_PAIR_LB[] = 0
     end
     b = dp.plan.blocks
     @test any(!isnothing, b.pairs) && all(isempty, b.groups) && all(isnothing, b.lists)
+    @test any(pr -> pr !== nothing && length(pr.kb) > 1, dpb.plan.blocks.pairs)
     dg = DeviceBoxCode(bc; pairs=false)
     @test all(isnothing, dg.plan.blocks.pairs)
-    e = max(e, mrd(volume_potential!(ud, dp, g), ug), mrd(volume_potential!(ud, dg, g), ug))
+    e = max(e, mrd(volume_potential!(ud, dp, g), ug), mrd(volume_potential!(ud, dpb, g), ug), mrd(volume_potential!(ud, dg, g), ug))
     @test e < 2e-13  # measured 1.7e-14
 end
 
