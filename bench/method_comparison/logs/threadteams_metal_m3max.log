@@ -1,0 +1,186 @@
+# docs/notes/mac_handoff.md step 5 on the M3 Max, 2026-12-17: Metal 1.13.0 (bench/gpu's environment, FlexibleFMM
+# developed from the threadteams worktree, 4213943), julia -t auto. metal_checks.jl stops at its check 3, which reads
+# Metal 1.11's MPSGraphs._matmul_graph_cache; the run after it reads Metal 1.13's graph_cache instead (the one-line
+# change now made in bench/gpu/metal_checks.jl). The box code bench and the volume bench are also run on c818a79 (the previous merge, Metal
+# 1.13.0, KernelAbstractions 0.10.9) for comparison. Precompilation lines and the planner's wisdom warnings are dropped.
+
+==== bench/gpu/metal_checks.jl
+ERROR: LoadError: UndefVarError: `_matmul_graph_cache` not defined in `Metal.MPSGraphs`
+Suggestion: check for spelling errors or missing imports.
+Stacktrace:
+ [1] getproperty
+   @ ./Base_compiler.jl:47 [inlined]
+ [2] graphs()
+   @ Main bench/gpu/metal_checks.jl:77
+ [3] top-level scope
+   @ bench/gpu/metal_checks.jl:89
+ [4] include(mod::Module, _path::String)
+   @ Base ./Base.jl:306
+ [5] exec_options(opts::Base.JLOptions)
+   @ Base ./client.jl:317
+ [6] _start()
+   @ Base ./client.jl:550
+in expression starting at bench/gpu/metal_checks.jl:86
+Metal device: Apple M3 Max
+1. after a NaN density the next application equals a clean one, bitwise: true
+2. builds at 12 new point counts that compiled anything: 2 (compile times 0.0 0.0 0.0 0.0 0.0 0.0 0.03 0.08 0.0 0.0 0.0 0.0 s): true
+
+==== bench/gpu/metal_checks.jl, check 3 through Metal 1.13's graph cache
+Metal device: Apple M3 Max
+1. after a NaN density the next application equals a clean one, bitwise: true
+2. builds at 12 new point counts that compiled anything: 2 (compile times 0.0 0.0 0.0 0.0 0.0 0.0 0.03 0.07 0.0 0.0 0.0 0.0 s): true
+3. GEMM graphs added over 19 rebuilds: 3; new padded shapes 6, new shapes without padding 26: true
+4. a rebuild adds nothing to the cache's device operators (19 entries), plan 0.035 s: true
+all checks passed
+
+==== bench/gpu/metal_boxcode.jl
+Metal device: Apple M3 Max, Julia threads 12
+Laplace2D   squares order  6   5 levels    256 leaves    341 nodes  N =     9216 | host 0.0003 s =  31.2 M/s | Metal 0.0006 s =   14.4 M/s (0.5x), plan 10.46 s | against the host 1.4e-06 scale | error 1.7e+01 (host 1.7e+01) = 4.4e+04 tol·scale
+uniform trees (min_level = max_level), two Gaussians:
+Laplace2D   circles order  8   8 levels  16384 leaves  21845 nodes  N =  1048576 | host 0.0136 s =  77.4 M/s | Metal 0.0030 s =  353.8 M/s (4.6x), plan 1.63 s | against the host 3.1e-07 scale | error 1.6e-05 (host 1.6e-05) = 0.054 tol·scale
+Laplace2D   circles order  8   9 levels  65536 leaves  87381 nodes  N =  4194304 | host 0.0464 s =  90.4 M/s | Metal 0.0101 s =  415.5 M/s (4.6x), plan 0.06 s | against the host 3.9e-07 scale | error 1.8e-05 (host 1.8e-05) = 0.059 tol·scale
+Laplace2D   squares order  6  10 levels 262144 leaves 349525 nodes  N =  9437184 | host 0.1026 s =  92.0 M/s | Metal 0.0310 s =  303.9 M/s (3.3x), plan 0.05 s | against the host 5.4e-07 scale | error 9.3e-06 (host 9.2e-06) = 0.031 tol·scale
+Laplace2D   squares order  8   8 levels  16384 leaves  21845 nodes  N =  1048576 | host 0.0089 s = 117.4 M/s | Metal 0.0030 s =  353.3 M/s (3.0x), plan 0.01 s | against the host 3.7e-07 scale | error 1.5e-05 (host 1.5e-05) = 0.049 tol·scale
+Laplace2D   squares order  8   9 levels  65536 leaves  87381 nodes  N =  4194304 | host 0.0342 s = 122.7 M/s | Metal 0.0100 s =  418.4 M/s (3.4x), plan 0.02 s | against the host 4.9e-07 scale | error 8.4e-06 (host 8.5e-06) = 0.027 tol·scale
+Laplace2D   squares order  8  10 levels 262144 leaves 349525 nodes  N = 16777216 | host 0.1396 s = 120.1 M/s | Metal 0.0387 s =  433.3 M/s (3.6x), plan 0.04 s | against the host 7.2e-07 scale | error 9.3e-06 (host 9.5e-06) = 0.03 tol·scale
+Laplace2D   squares order 12   8 levels  16384 leaves  21845 nodes  N =  2359296 | host 0.0145 s = 163.0 M/s | Metal 0.0058 s =  404.0 M/s (2.5x), plan 0.01 s | against the host 3.9e-07 scale | error 2.8e-05 (host 2.8e-05) = 0.09 tol·scale
+Laplace2D   squares order 16   8 levels  16384 leaves  21845 nodes  N =  4194304 | host 0.0325 s = 129.2 M/s | Metal 0.0078 s =  539.5 M/s (4.2x), plan 0.02 s | against the host 3.7e-07 scale | error 8.9e-06 (host 8.7e-06) = 0.029 tol·scale
+adaptive, 400 Gaussians of widths 0.002 to 0.03:
+Laplace2D   circles order  6  10 levels   6958 leaves   9277 nodes  N =   250488 | host 0.0069 s =  36.4 M/s | Metal 0.0016 s =  159.9 M/s (4.4x), plan 0.06 s | against the host 1.2e-08 scale | error 5.4e-03 (host 5.4e-03) = 0.14 tol·scale
+Laplace2D   squares order  6  10 levels   6958 leaves   9277 nodes  N =   250488 | host 0.0039 s =  65.0 M/s | Metal 0.0016 s =  159.2 M/s (2.4x), plan 0.02 s | against the host 1.6e-08 scale | error 5.4e-03 (host 5.4e-03) = 0.14 tol·scale
+Laplace2D   squares order  8   9 levels   5545 leaves   7393 nodes  N =   354880 | host 0.0034 s = 104.9 M/s | Metal 0.0016 s =  223.4 M/s (2.1x), plan 0.01 s | against the host 1.4e-08 scale | error 1.9e-03 (host 1.9e-03) = 0.048 tol·scale
+three dimensions, two Gaussians of widths 0.06 and 0.03, adaptive:
+Laplace3D   cubes   order  6   6 levels    715 leaves    817 nodes  N =   154440 | host 0.0050 s =  31.0 M/s | Metal 0.0019 s =   82.9 M/s (2.7x), plan 5.29 s | against the host 6.2e-07 scale | error 4.3e-04 (host 4.3e-04) = 0.064 tol·scale
+Laplace3D   cubes   order  4   6 levels   1086 leaves   1241 nodes  N =    69504 | host 0.0030 s =  23.5 M/s | Metal 0.0012 s =   57.9 M/s (2.5x), plan 0.01 s | against the host 6.4e-07 scale | error 2.2e-04 (host 2.2e-04) = 0.034 tol·scale
+Laplace3D   cubes   order  4   8 levels   3095 leaves   3537 nodes  N =   198080 | host 0.0083 s =  24.0 M/s | Metal 0.0026 s =   76.0 M/s (3.2x), plan 0.01 s | against the host 1.0e-06 scale | error 1.5e-04 (host 1.5e-04) = 0.24 tol·scale
+Laplace3D   cubes   order  6   7 levels   2255 leaves   2577 nodes  N =   487080 | host 0.0272 s =  17.9 M/s | Metal 0.0064 s =   75.7 M/s (4.2x), plan 0.06 s | against the host 9.7e-07 scale | error 2.1e-06 (host 2.0e-06) = 0.031 tol·scale
+Laplace3D   cubes   order  8   6 levels    876 leaves   1001 nodes  N =   448512 | host 0.0251 s =  17.9 M/s | Metal 0.0050 s =   90.2 M/s (5.0x), plan 0.08 s | against the host 9.6e-07 scale | error 2.0e-06 (host 2.0e-06) = 0.03 tol·scale
+Laplace3D   cubes   order 12   5 levels    281 leaves    321 nodes  N =   485568 | host 0.0710 s =   6.8 M/s | Metal 0.0103 s =   47.4 M/s (6.9x), plan 0.47 s | against the host 3.0e-06 scale | error 2.5e-06 (host 2.4e-06) = 0.036 tol·scale
+Stokeslets, a flow of two Gaussian stream functions; N counts the components:
+Stokeslet2D squares order 10   6 levels    115 leaves    153 nodes  N =    23000 | host 0.0014 s =  17.0 M/s | Metal 0.0012 s =   18.7 M/s (1.1x), plan 1.62 s | against the host 1.6e-07 scale | error 1.6e-03 (host 1.6e-03) = 0.12 tol·scale
+Stokeslet2D squares order  8   8 levels  16384 leaves  21845 nodes  N =  2097152 | host 0.0187 s = 112.4 M/s | Metal 0.0060 s =  351.9 M/s (3.1x), plan 0.04 s | against the host 2.3e-07 scale | error 1.8e-03 (host 1.8e-03) = 0.13 tol·scale
+Stokeslet2D squares order  8   9 levels  65536 leaves  87381 nodes  N =  8388608 | host 0.0777 s = 108.0 M/s | Metal 0.0207 s =  405.3 M/s (3.8x), plan 0.07 s | against the host 2.1e-07 scale | error 1.8e-03 (host 1.9e-03) = 0.14 tol·scale
+Stokeslet2D squares order 10   6 levels    115 leaves    153 nodes  N =    23000 | host 0.0014 s =  16.9 M/s | Metal 0.0012 s =   18.7 M/s (1.1x), plan 0.08 s | against the host 1.6e-07 scale | error 1.6e-03 (host 1.6e-03) = 0.12 tol·scale
+Stokeslet2D circles order 10   6 levels    115 leaves    153 nodes  N =    23000 | host 0.0014 s =  16.2 M/s | Metal 0.0013 s =   18.0 M/s (1.1x), plan 1.23 s | against the host 1.2e-07 scale | error 5.9e-04 (host 5.9e-04) = 0.044 tol·scale
+Stokeslet3D cubes   order  6   5 levels    505 leaves    577 nodes  N =   327240 | host 0.0233 s =  14.0 M/s | Metal 0.0037 s =   87.6 M/s (6.2x), plan 2.51 s | against the host 7.5e-07 scale | error 1.0e-02 (host 1.0e-02) = 0.063 tol·scale
+Stokeslet3D cubes   order  6   6 levels    876 leaves   1001 nodes  N =   567648 | host 0.0829 s =   6.8 M/s | Metal 0.0103 s =   54.9 M/s (8.0x), plan 0.21 s | against the host 9.5e-07 scale | error 6.2e-04 (host 6.2e-04) = 0.038 tol·scale
+Stokeslet3D cubes   order  8   6 levels    876 leaves   1001 nodes  N =  1345536 | host 0.2294 s =   5.9 M/s | Metal 0.0251 s =   53.6 M/s (9.1x), plan 0.52 s | against the host 1.4e-06 scale | error 6.2e-04 (host 6.2e-04) = 0.37 tol·scale
+a non-finite density, then a clean one:
+Laplace2D   squares order  8   9 levels    334 leaves    445 nodes  N =    21376 | host 0.0007 s =  32.5 M/s | Metal 0.0008 s =   27.8 M/s (0.9x), plan 0.01 s | against the host 4.3e-07 scale | error 9.5e-06 (host 9.7e-06) = 0.031 tol·scale
+   non-finite outputs with the bad density: 21376 of 21376
+   the next application equals the clean one bitwise: true
+the device's memory, three box codes built, applied and dropped:
+Laplace3D   cubes   order  8   6 levels    876 leaves   1001 nodes  N =   448512 | host 0.0249 s =  18.0 M/s | Metal 0.0049 s =   91.6 M/s (5.1x), plan 0.10 s | against the host 9.6e-07 scale | error 2.0e-06 (host 2.0e-06) = 0.03 tol·scale
+Laplace3D   cubes   order  8   6 levels    876 leaves   1001 nodes  N =   448512 | host 0.0280 s =  16.0 M/s | Metal 0.0049 s =   91.2 M/s (5.7x), plan 0.11 s | against the host 9.6e-07 scale | error 2.0e-06 (host 2.0e-06) = 0.03 tol·scale
+Laplace3D   cubes   order  8   6 levels    876 leaves   1001 nodes  N =   448512 | host 0.0282 s =  15.9 M/s | Metal 0.0049 s =   92.0 M/s (5.8x), plan 0.06 s | against the host 9.6e-07 scale | error 2.0e-06 (host 2.0e-06) = 0.03 tol·scale
+   272 MB held by one, -6 MB left after the three are dropped
+
+==== bench/gpu/metal_boxcode.jl (c818a79, the same script)
+Metal device: Apple M3 Max, Julia threads 12
+Laplace2D   squares order  6   5 levels    256 leaves    341 nodes  N =     9216 | host 0.0005 s =  17.9 M/s | Metal 0.0005 s =   17.9 M/s (1.0x), plan 10.27 s | against the host 1.4e-06 scale | error 1.7e+01 (host 1.7e+01) = 4.4e+04 tol·scale
+uniform trees (min_level = max_level), two Gaussians:
+Laplace2D   circles order  8   8 levels  16384 leaves  21845 nodes  N =  1048576 | host 0.0198 s =  53.1 M/s | Metal 0.0030 s =  354.0 M/s (6.7x), plan 1.57 s | against the host 3.1e-07 scale | error 1.6e-05 (host 1.6e-05) = 0.054 tol·scale
+Laplace2D   circles order  8   9 levels  65536 leaves  87381 nodes  N =  4194304 | host 0.0761 s =  55.1 M/s | Metal 0.0101 s =  417.1 M/s (7.6x), plan 0.06 s | against the host 3.9e-07 scale | error 1.8e-05 (host 1.8e-05) = 0.059 tol·scale
+Laplace2D   squares order  6  10 levels 262144 leaves 349525 nodes  N =  9437184 | host 0.0943 s = 100.1 M/s | Metal 0.0310 s =  304.6 M/s (3.0x), plan 0.04 s | against the host 5.4e-07 scale | error 9.3e-06 (host 9.2e-06) = 0.031 tol·scale
+Laplace2D   squares order  8   8 levels  16384 leaves  21845 nodes  N =  1048576 | host 0.0124 s =  84.6 M/s | Metal 0.0030 s =  354.5 M/s (4.2x), plan 0.01 s | against the host 3.7e-07 scale | error 1.5e-05 (host 1.5e-05) = 0.049 tol·scale
+Laplace2D   squares order  8   9 levels  65536 leaves  87381 nodes  N =  4194304 | host 0.0365 s = 114.9 M/s | Metal 0.0101 s =  416.1 M/s (3.6x), plan 0.02 s | against the host 4.9e-07 scale | error 8.4e-06 (host 8.5e-06) = 0.027 tol·scale
+Laplace2D   squares order  8  10 levels 262144 leaves 349525 nodes  N = 16777216 | host 0.1409 s = 119.1 M/s | Metal 0.0387 s =  433.5 M/s (3.6x), plan 0.04 s | against the host 7.2e-07 scale | error 9.3e-06 (host 9.5e-06) = 0.03 tol·scale
+Laplace2D   squares order 12   8 levels  16384 leaves  21845 nodes  N =  2359296 | host 0.0163 s = 144.5 M/s | Metal 0.0058 s =  404.0 M/s (2.8x), plan 0.02 s | against the host 3.9e-07 scale | error 2.8e-05 (host 2.8e-05) = 0.09 tol·scale
+Laplace2D   squares order 16   8 levels  16384 leaves  21845 nodes  N =  4194304 | host 0.0395 s = 106.2 M/s | Metal 0.0078 s =  540.7 M/s (5.1x), plan 0.01 s | against the host 3.7e-07 scale | error 8.9e-06 (host 8.7e-06) = 0.029 tol·scale
+adaptive, 400 Gaussians of widths 0.002 to 0.03:
+Laplace2D   circles order  6  10 levels   6958 leaves   9277 nodes  N =   250488 | host 0.0079 s =  31.5 M/s | Metal 0.0016 s =  159.8 M/s (5.1x), plan 0.06 s | against the host 1.2e-08 scale | error 5.4e-03 (host 5.4e-03) = 0.14 tol·scale
+Laplace2D   squares order  6  10 levels   6958 leaves   9277 nodes  N =   250488 | host 0.0046 s =  54.6 M/s | Metal 0.0016 s =  159.6 M/s (2.9x), plan 0.01 s | against the host 1.6e-08 scale | error 5.4e-03 (host 5.4e-03) = 0.14 tol·scale
+Laplace2D   squares order  8   9 levels   5545 leaves   7393 nodes  N =   354880 | host 0.0042 s =  83.7 M/s | Metal 0.0016 s =  223.3 M/s (2.7x), plan 0.02 s | against the host 1.4e-08 scale | error 1.9e-03 (host 1.9e-03) = 0.048 tol·scale
+three dimensions, two Gaussians of widths 0.06 and 0.03, adaptive:
+Laplace3D   cubes   order  6   6 levels    715 leaves    817 nodes  N =   154440 | host 0.0045 s =  34.0 M/s | Metal 0.0019 s =   83.2 M/s (2.5x), plan 4.62 s | against the host 6.2e-07 scale | error 4.3e-04 (host 4.3e-04) = 0.064 tol·scale
+Laplace3D   cubes   order  4   6 levels   1086 leaves   1241 nodes  N =    69504 | host 0.0038 s =  18.4 M/s | Metal 0.0012 s =   58.2 M/s (3.2x), plan 0.01 s | against the host 6.4e-07 scale | error 2.2e-04 (host 2.2e-04) = 0.034 tol·scale
+Laplace3D   cubes   order  4   8 levels   3095 leaves   3537 nodes  N =   198080 | host 0.0091 s =  21.8 M/s | Metal 0.0026 s =   75.9 M/s (3.5x), plan 0.01 s | against the host 1.0e-06 scale | error 1.5e-04 (host 1.5e-04) = 0.24 tol·scale
+Laplace3D   cubes   order  6   7 levels   2255 leaves   2577 nodes  N =   487080 | host 0.0280 s =  17.4 M/s | Metal 0.0064 s =   75.5 M/s (4.3x), plan 0.04 s | against the host 9.7e-07 scale | error 2.1e-06 (host 2.0e-06) = 0.031 tol·scale
+Laplace3D   cubes   order  8   6 levels    876 leaves   1001 nodes  N =   448512 | host 0.0257 s =  17.4 M/s | Metal 0.0049 s =   91.5 M/s (5.3x), plan 0.10 s | against the host 9.6e-07 scale | error 2.0e-06 (host 2.0e-06) = 0.03 tol·scale
+Laplace3D   cubes   order 12   5 levels    281 leaves    321 nodes  N =   485568 | host 0.0837 s =   5.8 M/s | Metal 0.0103 s =   47.0 M/s (8.1x), plan 0.45 s | against the host 3.0e-06 scale | error 2.5e-06 (host 2.4e-06) = 0.036 tol·scale
+Stokeslets, a flow of two Gaussian stream functions; N counts the components:
+Stokeslet2D squares order 10   6 levels    115 leaves    153 nodes  N =    23000 | host 0.0016 s =  14.0 M/s | Metal 0.0012 s =   18.5 M/s (1.3x), plan 1.61 s | against the host 1.6e-07 scale | error 1.6e-03 (host 1.6e-03) = 0.12 tol·scale
+Stokeslet2D squares order  8   8 levels  16384 leaves  21845 nodes  N =  2097152 | host 0.0242 s =  86.5 M/s | Metal 0.0060 s =  351.1 M/s (4.1x), plan 0.05 s | against the host 2.3e-07 scale | error 1.8e-03 (host 1.8e-03) = 0.13 tol·scale
+Stokeslet2D squares order  8   9 levels  65536 leaves  87381 nodes  N =  8388608 | host 0.0895 s =  93.7 M/s | Metal 0.0208 s =  404.0 M/s (4.3x), plan 0.06 s | against the host 2.1e-07 scale | error 1.8e-03 (host 1.9e-03) = 0.14 tol·scale
+Stokeslet2D squares order 10   6 levels    115 leaves    153 nodes  N =    23000 | host 0.0016 s =  14.1 M/s | Metal 0.0012 s =   18.6 M/s (1.3x), plan 0.08 s | against the host 1.6e-07 scale | error 1.6e-03 (host 1.6e-03) = 0.12 tol·scale
+Stokeslet2D circles order 10   6 levels    115 leaves    153 nodes  N =    23000 | host 0.0015 s =  15.2 M/s | Metal 0.0012 s =   19.0 M/s (1.2x), plan 1.17 s | against the host 1.2e-07 scale | error 5.9e-04 (host 5.9e-04) = 0.044 tol·scale
+Stokeslet3D cubes   order  6   5 levels    505 leaves    577 nodes  N =   327240 | host 0.0274 s =  11.9 M/s | Metal 0.0037 s =   88.0 M/s (7.4x), plan 2.49 s | against the host 7.5e-07 scale | error 1.0e-02 (host 1.0e-02) = 0.063 tol·scale
+Stokeslet3D cubes   order  6   6 levels    876 leaves   1001 nodes  N =   567648 | host 0.0844 s =   6.7 M/s | Metal 0.0104 s =   54.8 M/s (8.1x), plan 0.22 s | against the host 9.5e-07 scale | error 6.2e-04 (host 6.2e-04) = 0.038 tol·scale
+Stokeslet3D cubes   order  8   6 levels    876 leaves   1001 nodes  N =  1345536 | host 0.2276 s =   5.9 M/s | Metal 0.0252 s =   53.3 M/s (9.0x), plan 0.46 s | against the host 1.4e-06 scale | error 6.2e-04 (host 6.2e-04) = 0.37 tol·scale
+a non-finite density, then a clean one:
+Laplace2D   squares order  8   9 levels    334 leaves    445 nodes  N =    21376 | host 0.0011 s =  19.3 M/s | Metal 0.0008 s =   27.2 M/s (1.4x), plan 0.01 s | against the host 4.3e-07 scale | error 9.5e-06 (host 9.7e-06) = 0.031 tol·scale
+   non-finite outputs with the bad density: 21376 of 21376
+   the next application equals the clean one bitwise: true
+the device's memory, three box codes built, applied and dropped:
+Laplace3D   cubes   order  8   6 levels    876 leaves   1001 nodes  N =   448512 | host 0.0291 s =  15.4 M/s | Metal 0.0049 s =   91.6 M/s (6.0x), plan 0.09 s | against the host 9.6e-07 scale | error 2.0e-06 (host 2.0e-06) = 0.03 tol·scale
+Laplace3D   cubes   order  8   6 levels    876 leaves   1001 nodes  N =   448512 | host 0.0308 s =  14.6 M/s | Metal 0.0049 s =   91.5 M/s (6.3x), plan 0.06 s | against the host 9.6e-07 scale | error 2.0e-06 (host 2.0e-06) = 0.03 tol·scale
+Laplace3D   cubes   order  8   6 levels    876 leaves   1001 nodes  N =   448512 | host 0.0302 s =  14.9 M/s | Metal 0.0049 s =   91.7 M/s (6.2x), plan 0.11 s | against the host 9.6e-07 scale | error 2.0e-06 (host 2.0e-06) = 0.03 tol·scale
+   272 MB held by one, -0 MB left after the three are dropped
+
+==== bench/gpu/metal_matvec.jl
+Metal device: Apple M3 Max, Julia threads 12, N 100000, ppl 200, tol 0.0, fast false
+Laplace3D    matvec: CPU 0.055 s, Metal 0.010 s (5.5x; expansions 0.006 s) | plan build 15.6 s | vs CPU 7.9e-07, vs direct 9.2e-06 (CPU vs direct 9.5e-06)
+Stokeslet3D  matvec: CPU 0.404 s, Metal 0.037 s (11.0x; expansions 0.027 s) | plan build 4.2 s | vs CPU 6.8e-07, vs direct 4.3e-06 (CPU vs direct 3.5e-06)
+
+==== bench/volume/bench.jl problem=two,many,flow tol=1e-3,1e-4 plan=estimate device=metal (threadteams)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, metal in Float32, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("MetalBackend", 0, "Float32", ""): the shipped BoxWisdom(MetalBackend, Float32, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8)
+wisdom of Stokeslet3D for ("MetalBackend", 0, "Float32", ""): the shipped BoxWisdom(MetalBackend, Float32, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8), scaled
+two       tol 1e-03 estimate  | q 10 n 13 p4    rt 5.5e-03 | L  5 leaves      281 N     281000 | plan   0.62 build   1.11 first  0.5139 run   0.0022 s |  129.07 M/s | off  0.26 tol·scale | pred run   0.0049 off  0.85 (shipped)
+two       tol 1e-04 estimate  | q 11 n 14 p6    rt 1.4e-03 | L  5 leaves      358 N     476498 | plan   0.48 build   2.14 first  0.5866 run   0.0034 s |  138.70 M/s | off  0.33 tol·scale | pred run   0.0067 off  0.74 (shipped)
+many      tol 1e-03 estimate  | q  8 n 10 p4    rt 4.7e-03 | L  8 leaves     9955 N    5096960 | plan   5.22 build   0.69 first  0.1467 run   0.0200 s |  254.97 M/s | off  0.22 tol·scale | pred run   0.0380 off  1.00 (shipped)
+many      tol 1e-04 estimate  | q 10 n 13 p6    rt 1.2e-03 | L  8 leaves     8520 N    8520000 | plan   8.27 build   1.77 first  0.0956 run   0.0401 s |  212.63 M/s | off  0.28 tol·scale | pred run   0.0936 off  0.98 (shipped)
+flow      tol 1e-03 estimate  | q 11 n 14 p6    rt 8.7e-03 | L  5 leaves      274 N    1094082 | plan   1.39 build  20.91 first  0.6527 run   0.0134 s |   81.81 M/s | off  0.19 tol·scale | pred run   0.0223 off  0.70 (shipped)
+flow      tol 1e-04 estimate  | q 11 n 13 p6    rt 2.6e-04 | L  5 leaves      617 N    2463681 | plan   1.89 build  18.65 first  0.3251 run   0.0184 s |  134.15 M/s | off  0.23 tol·scale | pred run   0.0406 off  0.91 (shipped)
+
+==== bench/volume/bench.jl problem=two,many,flow tol=1e-3,1e-4 plan=estimate device=metal (c818a79)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, metal in Float32, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("MetalBackend", 0, "Float32", ""): the shipped BoxWisdom(MetalBackend, Float32, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8)
+wisdom of Stokeslet3D for ("MetalBackend", 0, "Float32", ""): the shipped BoxWisdom(MetalBackend, Float32, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8), scaled
+two       tol 1e-03 estimate  | q 10 n 13 p4    rt 5.5e-03 | L  5 leaves      281 N     281000 | plan   0.75 build   1.31 first  0.5365 run   0.0022 s |  127.35 M/s | off  0.26 tol·scale | pred run   0.0049 off  0.85 (shipped)
+two       tol 1e-04 estimate  | q 11 n 14 p6    rt 1.4e-03 | L  5 leaves      358 N     476498 | plan   0.55 build   2.24 first  0.5444 run   0.0035 s |  137.78 M/s | off  0.33 tol·scale | pred run   0.0067 off  0.74 (shipped)
+many      tol 1e-03 estimate  | q  8 n 10 p4    rt 4.7e-03 | L  8 leaves     9955 N    5096960 | plan   5.73 build   0.72 first  0.1740 run   0.0200 s |  254.23 M/s | off  0.22 tol·scale | pred run   0.0380 off  1.00 (shipped)
+many      tol 1e-04 estimate  | q 10 n 13 p6    rt 1.2e-03 | L  8 leaves     8520 N    8520000 | plan   9.11 build   1.92 first  0.0887 run   0.0401 s |  212.25 M/s | off  0.28 tol·scale | pred run   0.0936 off  0.98 (shipped)
+flow      tol 1e-03 estimate  | q 11 n 14 p6    rt 8.7e-03 | L  5 leaves      274 N    1094082 | plan   1.47 build  21.08 first  0.6300 run   0.0134 s |   81.70 M/s | off  0.19 tol·scale | pred run   0.0223 off  0.70 (shipped)
+flow      tol 1e-04 estimate  | q 11 n 13 p6    rt 2.6e-04 | L  5 leaves      617 N    2463681 | plan   1.97 build  19.41 first  0.3099 run   0.0184 s |  134.05 M/s | off  0.23 tol·scale | pred run   0.0406 off  0.91 (shipped)
+
+==== the black box by parent pairs on Metal (forced, _BB_PAIR_MIN[] = 0) against pairs=false and the host
+src/FlexibleFMM.jl, 12 threads, Apple M3 Max
+Laplace 2D             as chosen            density  0/10   Metal−host 1.31e-06  KA32−host 1.39e-06  Metal−KA32 7.76e-07
+Laplace 2D             as chosen            random   0/10   Metal−host 1.25e-06  KA32−host 1.16e-06  Metal−KA32 4.46e-07
+Laplace 2D             pairs forced         density  8/10   Metal−host 1.31e-06  KA32−host 1.39e-06  Metal−KA32 8.36e-07
+Laplace 2D             pairs forced         random   8/10   Metal−host 8.38e-07  KA32−host 8.38e-07  Metal−KA32 2.06e-07
+Laplace 2D             pairs=false          density  0/10   Metal−host 1.31e-06  KA32−host 1.39e-06  Metal−KA32 7.76e-07
+Laplace 2D             pairs=false          random   0/10   Metal−host 1.25e-06  KA32−host 1.16e-06  Metal−KA32 4.46e-07
+Laplace 2D             forced, chunk 64/16  density  8/10   Metal−host 1.31e-06  KA32−host 1.39e-06  Metal−KA32 8.36e-07
+Laplace 2D             forced, chunk 64/16  random   8/10   Metal−host 8.38e-07  KA32−host 8.38e-07  Metal−KA32 2.06e-07
+Laplace 2D: pass (< 1e-5)
+Laplace 3D             as chosen            density  1/6    Metal−host 6.69e-07  KA32−host 7.88e-07  Metal−KA32 4.20e-07
+Laplace 3D             as chosen            random   1/6    Metal−host 6.78e-07  KA32−host 6.62e-07  Metal−KA32 2.57e-07
+Laplace 3D             pairs forced         density  1/6    Metal−host 6.69e-07  KA32−host 7.88e-07  Metal−KA32 4.20e-07
+Laplace 3D             pairs forced         random   1/6    Metal−host 6.78e-07  KA32−host 6.62e-07  Metal−KA32 2.57e-07
+Laplace 3D             pairs=false          density  0/6    Metal−host 6.91e-07  KA32−host 7.88e-07  Metal−KA32 4.79e-07
+Laplace 3D             pairs=false          random   0/6    Metal−host 6.36e-07  KA32−host 6.26e-07  Metal−KA32 6.43e-07
+Laplace 3D             forced, chunk 64/16  density  1/6    Metal−host 6.69e-07  KA32−host 7.88e-07  Metal−KA32 4.20e-07
+Laplace 3D             forced, chunk 64/16  random   1/6    Metal−host 6.78e-07  KA32−host 6.62e-07  Metal−KA32 2.57e-07
+Laplace 3D: pass (< 1e-5)
+Laplace 3D, a degree   as chosen            density  1/6    Metal−host 7.26e-07  KA32−host 6.68e-07  Metal−KA32 3.00e-07
+Laplace 3D, a degree   as chosen            random   1/6    Metal−host 9.99e-07  KA32−host 1.06e-06  Metal−KA32 2.89e-07
+Laplace 3D, a degree   pairs forced         density  1/6    Metal−host 7.26e-07  KA32−host 6.68e-07  Metal−KA32 3.00e-07
+Laplace 3D, a degree   pairs forced         random   1/6    Metal−host 9.99e-07  KA32−host 1.06e-06  Metal−KA32 2.89e-07
+Laplace 3D, a degree   pairs=false          density  0/6    Metal−host 6.68e-07  KA32−host 6.08e-07  Metal−KA32 3.75e-07
+Laplace 3D, a degree   pairs=false          random   0/6    Metal−host 1.09e-06  KA32−host 1.09e-06  Metal−KA32 4.81e-07
+Laplace 3D, a degree   forced, chunk 64/16  density  1/6    Metal−host 7.26e-07  KA32−host 6.68e-07  Metal−KA32 3.00e-07
+Laplace 3D, a degree   forced, chunk 64/16  random   1/6    Metal−host 9.99e-07  KA32−host 1.06e-06  Metal−KA32 2.89e-07
+Laplace 3D, a degree: pass (< 1e-5)
+Stokes 3D              as chosen            density  1/5    Metal−host 1.24e-06  KA32−host 7.28e-07  Metal−KA32 7.32e-07
+Stokes 3D              as chosen            random   1/5    Metal−host 1.16e-06  KA32−host 8.59e-07  Metal−KA32 8.40e-07
+Stokes 3D              pairs forced         density  1/5    Metal−host 1.24e-06  KA32−host 7.28e-07  Metal−KA32 7.32e-07
+Stokes 3D              pairs forced         random   1/5    Metal−host 1.16e-06  KA32−host 8.59e-07  Metal−KA32 8.40e-07
+Stokes 3D              pairs=false          density  0/5    Metal−host 1.24e-06  KA32−host 8.75e-07  Metal−KA32 7.32e-07
+Stokes 3D              pairs=false          random   0/5    Metal−host 1.17e-06  KA32−host 9.37e-07  Metal−KA32 8.92e-07
+Stokes 3D              forced, chunk 64/16  density  1/5    Metal−host 1.24e-06  KA32−host 7.28e-07  Metal−KA32 7.32e-07
+Stokes 3D              forced, chunk 64/16  random   1/5    Metal−host 1.16e-06  KA32−host 8.59e-07  Metal−KA32 8.40e-07
+Stokes 3D: pass (< 1e-5)

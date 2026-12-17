@@ -1,5 +1,4 @@
-# Measured: 181 s first run in a fresh session after testutils.jl, on 96 threads of a Genoa node
-# (about 3.4 times the Mac's for the same files; not yet measured on the Mac).
+# Measured: 109 s first run in a fresh session after testutils.jl, 4.9 s second (12 threads).
 # The black box in the device box code beyond the main suite's smoke set; run when device code
 # changes: Laplace in 3D, with a degree (the coefficients, the host's near field on them), the
 # Stokeslet in 3D; every list in chunks by the GPUs' kernels; the host's near field; a Float64 plan

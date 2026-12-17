@@ -1,4 +1,4 @@
-# Measured: 72 s first run in a fresh session after testutils.jl (96 threads of a Genoa node).
+# Measured: 41 s first run in a fresh session after testutils.jl, 3.2 s second (12 threads).
 # The black box's Stokeslet with one extension, end to end against direct sums on clustered
 # sources: stresslets alone (`stresslets=true`, `_BBStokes{1}`: translations of 3 rows by 4
 # columns) and the pressure alone (`pressure=true`, `_BBStokes{2}`: 4 rows by 3 columns), each

@@ -1,6 +1,4 @@
-# Measured: 102 s first run in a fresh session after testutils.jl, 6.1 s second (12 threads), before
-# the forced pairs, the host near field on the Stokeslet and the kernels in chunks; with them, 404 s
-# first run on 96 threads of a Genoa node (about 3.4 times the Mac's for the same files).
+# Measured: 241 s first run in a fresh session after testutils.jl, 8.4 s second (12 threads).
 # The device box code beyond the main suite's smoke set; run when device code changes: 3D (by
 # parent pairs, compressed, by pairs of parents forced, every list in chunks, a Float64 plan in
 # Float32), the Stokeslet's two components in 2D (the classes of 26 and 25 points), complex and

@@ -1,0 +1,491 @@
+# docs/notes/mac_handoff.md steps 2 and 3 on the M3 Max (12 threads), 2026-12-16/17.
+# The main suite through the julia-tests skill's clean_test (--worktree --budget 540): threadteams (4213943) under
+# OpenBLAS and under FLEXIBLEFMM_BLAS=accelerate; then 4213943 with each fix of @_threads (minimal: _LoopBody in
+# _team_range; _threads_run: the diff at the end of docs/notes/mac_handoff.md), OpenBLAS. Summary lines only.
+
+==== threadteams, OpenBLAS
+clean_test: the working tree of the threadteams worktree (4213943)
+Test Summary: | Pass  Total      Time
+FlexibleFMM   | 2032   2032  16m20.1s
+clean_test: PASSED in 986 s wall, 2275 s CPU (2.3 cores busy), threads=auto, budget 540 s
+clean_test: OVER BUDGET by 446 s
+
+==== threadteams, FLEXIBLEFMM_BLAS=accelerate
+clean_test: the working tree of the threadteams worktree (4213943)
+Test Summary: | Pass  Total      Time
+FlexibleFMM   | 2026   2026  15m33.4s
+clean_test: PASSED in 939 s wall, 1328 s CPU (1.4 cores busy), threads=auto, budget 540 s
+clean_test: OVER BUDGET by 399 s
+
+==== minimal fix, OpenBLAS
+clean_test: the working tree of 4213943 with the minimal fix
+Test Summary: | Pass  Total      Time
+FlexibleFMM   | 2032   2032  10m15.3s
+clean_test: PASSED in 627 s wall, 1943 s CPU (3.1 cores busy), threads=auto, budget 540 s
+clean_test: OVER BUDGET by 87 s
+
+==== _threads_run fix, OpenBLAS
+clean_test: the working tree of 4213943 with the _threads_run fix
+Test Summary: | Pass  Total     Time
+FlexibleFMM   | 2032   2032  8m33.7s
+clean_test: PASSED in 524 s wall, 1836 s CPU (3.5 cores busy), threads=auto, budget 540 s
+
+# The main suite file by file (time_tests.jl in a fresh process, --check-bounds=yes, no startup file, 12 threads,
+# OpenBLAS): threadteams (4213943), then tests-restructure alone (ef0d5b8). The 'BoxCode: ... do not meet the
+# tolerance' and wisdom warnings are dropped.
+
+==== threadteams (4213943)
+
+Files (inclusive times; nested includes indented):
+    time s  compile   GC s alloc GB  file
+    966.52      88%  24.82  269.01   runtests.jl
+      0.21      51%   0.00    0.02     ../testutils.jl
+      0.08      34%   0.00    0.00       tree_checks.jl
+      0.07      84%   0.00    0.01       box_problems.jl
+      0.04      41%   0.00    0.01       operator_checks.jl
+      2.62      99%   0.03    0.29     ../test_util.jl
+     27.23     100%   0.43    5.10     ../test_kernels.jl
+      1.45      97%   0.01    0.30     ../test_chebyshev.jl
+      9.70      98%   0.20    1.97     ../test_tree.jl
+      1.70      43%   0.02    0.19     ../test_coverage.jl
+      9.67      97%   0.23    2.51     ../test_operators_kifmm.jl
+     18.38      85%   0.88    9.62     ../test_operators_bbfmm.jl
+     29.72      97%   0.45    5.25     ../test_fmm_laplace.jl
+     27.26      88%   0.66    7.07     ../test_fmm_complex.jl
+      4.39      77%   0.09    0.71     ../test_rings.jl
+     17.33      81%   0.52    5.08     ../test_threads.jl
+     12.34      98%   0.13    1.87     ../test_forwarddiff.jl
+      1.59      69%   0.18    1.26     ../test_cache.jl
+     16.31     100%   0.24    3.10     ../test_float32.jl
+      4.62      98%   0.06    1.07     ../test_sources.jl
+     45.96      93%   1.49   15.91     ../test_stokes.jl
+     11.55      98%   0.21    2.04     ../test_homogeneous.jl
+     42.32      97%   0.71    7.02     ../test_cubeki.jl
+     87.46      89%   2.35   27.60     ../test_3d.jl
+     35.53     100%   0.40    7.12     ../test_harmonics.jl
+     44.46      99%   0.66    7.93     ../test_harmonics_stokes.jl
+     28.73      90%   0.52    5.91     ../test_harmonics_yukawa.jl
+     21.21      96%   0.26    4.01     ../test_device.jl
+      2.96      80%   0.08    2.21     ../test_symmetry.jl
+     69.42      87%   2.70   34.27     ../test_device_passes.jl
+      7.57      87%   0.10    1.22     ../test_groups.jl
+      7.25      85%   0.28    3.11     ../test_device_tree.jl
+     13.95     105%   0.40    4.15     ../test_device_harmonics.jl
+     25.55      62%   1.10    8.02     ../test_volume_tables.jl
+    233.85      87%   5.41   55.55     ../test_boxcode.jl
+     15.40      94%   0.15    2.54     ../test_device_boxcode.jl
+     88.02      64%   3.84   34.87     ../test_plan.jl
+
+Slowest test sets by own time (excluding nested test sets), top 20:
+     own s  total s     tests  test set
+     47.20    47.20        50  FlexibleFMM / box code planner / the planner
+     38.81    38.81        14  FlexibleFMM / device passes / cube, Laplace 3D: compressed, by parent pairs and classes, low rank, complex de…
+     33.43    33.43        26  FlexibleFMM / box code / coefficients of total degree ≤ n: Stokeslet 2D
+     27.63    27.63         9  FlexibleFMM / box code / 2D Stokes: a polynomial density on an adaptive tree is integrated exactly
+     27.18    27.18        10  FlexibleFMM / Stokes harmonics / FMM end to end (R10)
+     24.30    24.30        12  FlexibleFMM / box code / 3D: other densities, the interpolant, single precision
+     20.80    20.80         9  FlexibleFMM / square surfaces and spectral translation / I: square p=10, Laplace: complex densities, dual pos…
+     20.28    20.28         9  FlexibleFMM / box code / 3D: a polynomial density on an adaptive tree is integrated exactly
+     19.22    19.22         4  FlexibleFMM / kernels / review: callable kernels, and kernels that reject coincident points
+     19.15    19.15         9  FlexibleFMM / Yukawa harmonics / FMM end to end (R14)
+     18.43    18.43         4  FlexibleFMM / FMM, complex kernels / C: KI nequiv=60, Helmholtz k=10, charges and (charge, dipole) tuples
+     16.69    16.69        11  FlexibleFMM / Stokes / O: black box p=14, (stokeslet, doublet) and rotlets, velocity and gradient
+     16.16    16.16         7  FlexibleFMM / Float32 / G: KI nequiv=40 in Float32, Laplace
+     15.11    15.11        12  FlexibleFMM / square surfaces and spectral translation / L: square p=12, Stokes: (stokeslet, stresslet, doubl…
+     15.05    15.05        15  FlexibleFMM / box code / 2D Stokes: a tolerance in, that accuracy out; the components, the interpolant, tuples
+     14.39    14.39        12  FlexibleFMM / box code / other densities on the same tree
+     14.18    14.18        11  FlexibleFMM / box code / 3D Stokes: a tolerance in, that accuracy out
+     14.12    14.12         4  FlexibleFMM / three dimensions / cube, Stokes, end to end (R3)
+     14.12    14.12         7  FlexibleFMM / box code / a polynomial density on an adaptive tree is integrated exactly: KernelIndependent, o…
+     13.75    13.75         8  FlexibleFMM / FMM, real kernels / A: KI nequiv=60, charges and (charge, dipole) tuples, potential and gradient
+
+Total: 966.5 s wall, 849.3 s compiling (88%), 24.8 s GC, 269.0 GB allocated
+Tests: 2032 passed, 0 failed, 0 errored, 0 broken; 291 test sets; threads: 12
+real 967.98
+user 1654.84
+sys 591.43
+
+==== tests-restructure (ef0d5b8)
+  7 dependencies precompiled but different versions are currently loaded (Base64, InteractiveUtils, JuliaSyntaxHighlighting, Logging, Markdown, Printf and StyledStrings). Restart julia to access the new versions. Otherwise, 57 dependents of these packages may trigger further precompilation to work with the unexpected versions.
+
+Files (inclusive times; nested includes indented):
+    time s  compile   GC s alloc GB  file
+    493.34     168%  16.35  193.40   runtests.jl
+      0.22      51%   0.00    0.02     ../testutils.jl
+      0.08      34%   0.00    0.00       tree_checks.jl
+      0.07      84%   0.00    0.01       box_problems.jl
+      0.04      42%   0.00    0.01       operator_checks.jl
+      2.54      99%   0.04    0.29     ../test_util.jl
+      8.81     180%   0.17    2.11     ../test_kernels.jl
+      1.51      97%   0.03    0.30     ../test_chebyshev.jl
+      3.88     204%   0.10    0.98     ../test_tree.jl
+      1.72      43%   0.03    0.19     ../test_coverage.jl
+      5.76      95%   0.11    1.45     ../test_operators_kifmm.jl
+     13.06     203%   0.81    8.30     ../test_operators_bbfmm.jl
+     13.70     426%   0.29    3.18     ../test_fmm_laplace.jl
+     10.83     262%   0.44    4.27     ../test_fmm_complex.jl
+      2.88     157%   0.02    0.55     ../test_rings.jl
+      9.97     177%   0.42    4.41     ../test_threads.jl
+      2.83     359%   0.04    0.48     ../test_forwarddiff.jl
+      1.16     303%   0.13    1.18     ../test_cache.jl
+      5.31     227%   0.06    1.19     ../test_float32.jl
+      3.06     117%   0.07    0.86     ../test_sources.jl
+     21.78     263%   1.13   11.48     ../test_stokes.jl
+      5.77     346%   0.05    1.24     ../test_homogeneous.jl
+     18.20     288%   0.42    3.79     ../test_cubeki.jl
+     42.29     212%   1.74   21.84     ../test_3d.jl
+     19.18     250%   0.33    4.97     ../test_harmonics.jl
+     19.56     316%   0.45    5.16     ../test_harmonics_stokes.jl
+     18.62     385%   0.39    4.84     ../test_harmonics_yukawa.jl
+     13.71     191%   0.18    3.06     ../test_device.jl
+      2.99      81%   0.08    2.21     ../test_symmetry.jl
+     47.48      81%   1.68   23.25     ../test_device_passes.jl
+      4.56     305%   0.02    0.99     ../test_groups.jl
+      5.60     103%   0.18    3.11     ../test_device_tree.jl
+     12.63     109%   0.36    4.23     ../test_device_harmonics.jl
+     16.01     150%   0.77    6.57     ../test_volume_tables.jl
+     93.49      78%   2.86   35.45     ../test_boxcode.jl
+      6.92      85%   0.11    1.69     ../test_device_boxcode.jl
+     51.13      46%   2.83   29.59     ../test_plan.jl
+
+Slowest test sets by own time (excluding nested test sets), top 20:
+     own s  total s     tests  test set
+     28.67    28.67        14  FlexibleFMM / device passes / cube, Laplace 3D: compressed, by parent pairs and classes, low rank, complex de…
+     26.04    26.04        37  FlexibleFMM / box code planner / the planner
+     18.20    18.20        23  FlexibleFMM / box code / coefficients of total degree ≤ n: Stokeslet 2D
+     13.18    13.18         9  FlexibleFMM / box code / 3D: a polynomial density on an adaptive tree is integrated exactly
+     11.11    11.11         8  FlexibleFMM / box code / coefficients of total degree ≤ n: Stokeslet 3D
+     10.93    10.93        13  FlexibleFMM / device passes / black box, Stokes 3D: forces, doublets, rotlets; groups and batches
+     10.24    10.24         9  FlexibleFMM / Yukawa harmonics / FMM end to end (R14)
+      9.58     9.58        12  FlexibleFMM / device passes, harmonic methods / spherical harmonics, Laplace, dense p = 8: compressed and by …
+      9.29     9.29        10  FlexibleFMM / Stokes harmonics / FMM end to end (R10)
+      9.05     9.05        11  FlexibleFMM / Stokes / O: black box p=14, (stokeslet, doublet) and rotlets, velocity and gradient
+      8.17     8.17         2  FlexibleFMM / box code planner / the prediction against an exact solution
+      7.57     7.57        21  FlexibleFMM / threads and allocations / threaded results are bitwise reproducible and equal the serial bodies
+      7.29     7.29        12  FlexibleFMM / box code / 3D: other densities, the interpolant, single precision
+      6.88     6.88         4  FlexibleFMM / device evaluation / device evaluation, Laplace 3D: at targets and at the sources, potential and…
+      6.78     6.78         8  FlexibleFMM / box code planner / the work counted on the tree
+      6.65     6.65         4  FlexibleFMM / device evaluation / device evaluation in Float32 and with dual positions
+      6.51     6.51         4  FlexibleFMM / three dimensions / cube, Stokes, end to end (R3)
+      6.30     6.30         4  FlexibleFMM / FMM, complex kernels / C: KI nequiv=60, Helmholtz k=10, charges and (charge, dipole) tuples
+      5.91     5.91         4  FlexibleFMM / kernels / review: callable kernels, and kernels that reject coincident points
+      5.85     5.85        12  FlexibleFMM / square surfaces and spectral translation / L: square p=12, Stokes: (stokeslet, stresslet, doubl…
+
+Total: 493.3 s wall, 826.6 s compiling (168%), 16.4 s GC, 193.4 GB allocated
+Tests: 1936 passed, 0 failed, 0 errored, 0 broken; 283 test sets; threads: 12
+real 494.77
+user 1377.30
+sys 904.90
+
+# Step 3: each extended file in a fresh session after the preamble (using ...; testutils.jl; operator_checks.jl),
+# run twice, OpenBLAS, 12 threads: threadteams as it is, then with the _threads_run fix. 'compiling' sums over
+# threads, so it can exceed the wall time.
+
+==== device_boxcode.jl, threadteams (4213943)
+  1 dependency successfully precompiled in 1 seconds
+==== run 1: 241.1 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     52.81    52.81         4  device box code, the square method: Laplace, adaptive; a tolerance in, that accuracy out
+     44.49    44.49         3  Stokes device box code: single precision
+     38.75    38.75        15  3D device box code against the host's
+     34.38    34.38         5  Stokes device box code: 3D
+     28.23    28.23         7  device box code: complex and single-precision densities, a Float64 plan in Float32
+     20.91    20.91         5  Stokes device box code: 2D, squares
+     15.62    15.62         1  device box code: dual densities (the CPU backend's generic products)
+      5.67     5.67         7  Stokes device box code against the host's: 2D, circles
+Total: 241.1 s wall, 233.6 s compiling (97%), 4.9 s GC, 54.6 GB allocated
+Tests: 47 passed, 0 failed, 0 errored, 0 broken; 8 test sets; threads: 12
+==== run 2: 8.4 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+      2.01     2.01         5  Stokes device box code: 3D
+      1.81     1.81         3  Stokes device box code: single precision
+      1.43     1.43         7  device box code: complex and single-precision densities, a Float64 plan in Float32
+      0.95     0.95         5  Stokes device box code: 2D, squares
+      0.94     0.94        15  3D device box code against the host's
+      0.63     0.63         7  Stokes device box code against the host's: 2D, circles
+      0.45     0.45         4  device box code, the square method: Laplace, adaptive; a tolerance in, that accuracy out
+      0.09     0.09         1  device box code: dual densities (the CPU backend's generic products)
+Total: 8.4 s wall, 2.8 s compiling (34%), 1.3 s GC, 9.0 GB allocated
+Tests: 47 passed, 0 failed, 0 errored, 0 broken; 8 test sets; threads: 12
+
+==== device_boxcode_blackbox.jl, threadteams (4213943)
+==== run 1: 108.9 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     73.52    73.52         9  black box device box code against the host's: Laplace 3D
+     33.07    33.07         9  black box device box code against the host's: Stokes 3D
+      2.18     2.18         9  black box device box code against the host's: Laplace 3D, a degree
+Total: 108.9 s wall, 101.8 s compiling (93%), 2.3 s GC, 36.1 GB allocated
+Tests: 27 passed, 0 failed, 0 errored, 0 broken; 3 test sets; threads: 12
+==== run 2: 4.9 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+      3.62     3.62         9  black box device box code against the host's: Stokes 3D
+      0.76     0.76         9  black box device box code against the host's: Laplace 3D
+      0.54     0.54         9  black box device box code against the host's: Laplace 3D, a degree
+Total: 4.9 s wall, 0.0 s compiling (0%), 0.7 s GC, 15.6 GB allocated
+Tests: 27 passed, 0 failed, 0 errored, 0 broken; 3 test sets; threads: 12
+
+==== device_passes.jl, threadteams (4213943)
+==== run 1: 172.0 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     31.75    31.75        10  a kernel without rotational covariance: one operator per offset
+     29.11    29.11         1  device self evaluation on Julia threads against the kernel: six methods and outputs
+     23.88    23.88         3  black box: Laplace 3D, compressed
+     20.27    20.27        34  2D, Laplace, circles and squares: the log law of the levels' translations, the classes of the circles
+     17.35    17.35         4  black box: Laplace 2D, complex densities, compressions per level
+     16.93    16.93        10  cube, Stokes 3D: three components, by parent pairs and compressed, low rank
+     11.22    11.22         9  cube, Yukawa 3D: operators and ranks per level
+      7.99     7.99         4  black box: Stokes 2D, stresslets and the pressure
+Total: 172.0 s wall, 164.6 s compiling (96%), 4.1 s GC, 63.0 GB allocated
+Tests: 81 passed, 0 failed, 0 errored, 1 broken; 10 test sets; threads: 12
+==== run 2: 9.7 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+      3.37     3.37        10  cube, Stokes 3D: three components, by parent pairs and compressed, low rank
+      2.53     2.53         1  device self evaluation on Julia threads against the kernel: six methods and outputs
+      1.09     1.09         9  cube, Yukawa 3D: operators and ranks per level
+      0.70     0.70        34  2D, Laplace, circles and squares: the log law of the levels' translations, the classes of the circles
+      0.67     0.67         4  black box: Laplace 2D, complex densities, compressions per level
+      0.51     0.51         3  black box: Stokes 3D, stresslets alone (X = 1: translations of 3 rows by 4 columns)
+      0.37     0.37         4  black box: Stokes 2D, stresslets and the pressure
+      0.18     0.18         3  black box: Laplace 3D, compressed
+Total: 9.7 s wall, 1.0 s compiling (11%), 1.8 s GC, 26.8 GB allocated
+Tests: 81 passed, 0 failed, 0 errored, 1 broken; 10 test sets; threads: 12
+
+==== boxcode_calibration.jl, threadteams (4213943)
+==== run 1: 157.5 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     84.44    84.44        22  extended: the calibration at order 6, Laplace, a plan on it, and the black box's
+     73.01    73.01         7  the calibration on the CPU, at order 4
+Total: 157.5 s wall, 123.6 s compiling (78%), 24.1 s GC, 56.9 GB allocated
+Tests: 29 passed, 0 failed, 0 errored, 0 broken; 2 test sets; threads: 12
+==== run 2: 37.0 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     27.23    27.23        22  extended: the calibration at order 6, Laplace, a plan on it, and the black box's
+      9.75     9.75         7  the calibration on the CPU, at order 4
+Total: 37.0 s wall, 1.3 s compiling (3%), 24.1 s GC, 29.1 GB allocated
+Tests: 29 passed, 0 failed, 0 errored, 0 broken; 2 test sets; threads: 12
+
+==== boxcode_planner.jl, threadteams (4213943)
+==== run 1: 113.5 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     83.66    83.66        12  extended: the planner at every order
+     29.63    29.63         8  extended: the black box's plan at 1e-6
+Total: 113.5 s wall, 75.7 s compiling (67%), 6.2 s GC, 64.9 GB allocated
+Tests: 20 passed, 0 failed, 0 errored, 0 broken; 2 test sets; threads: 12
+==== run 2: 38.7 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     21.94    21.94        12  extended: the planner at every order
+     16.65    16.65         8  extended: the black box's plan at 1e-6
+Total: 38.7 s wall, 2.2 s compiling (6%), 4.3 s GC, 43.4 GB allocated
+Tests: 20 passed, 0 failed, 0 errored, 0 broken; 2 test sets; threads: 12
+
+==== boxcode_sweeps.jl, threadteams (4213943)
+==== run 1: 89.9 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     25.85    25.85         3  extended: a polynomial density is integrated exactly: KernelIndependent, order 8, chebyshev nodes
+     23.56    23.56         5  extended: a tolerance in, that accuracy out: BlackBox
+     13.66    13.66         3  extended: a polynomial density is integrated exactly: BlackBox, order 8, legendre nodes
+     10.22    10.22         3  extended: a polynomial density is integrated exactly: CubeKernelIndependent, order 8, legendre nodes
+      7.06     7.06         3  extended: a tolerance in, that accuracy out: KernelIndependent
+      6.04     6.04         1  extended: a degree n ≥ q refines on the axes, order 5
+      0.97     0.97         3  extended: a tolerance in, that accuracy out: CubeKernelIndependent
+      0.91     0.91         3  extended: a polynomial density is integrated exactly: KernelIndependent, order 12, chebyshev nodes
+Total: 89.9 s wall, 84.8 s compiling (94%), 2.3 s GC, 24.5 GB allocated
+Tests: 30 passed, 0 failed, 0 errored, 0 broken; 10 test sets; threads: 12
+==== run 2: 6.0 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+      1.32     1.32         1  extended: a degree n ≥ q refines on the axes, order 5
+      0.89     0.89         3  extended: a polynomial density is integrated exactly: KernelIndependent, order 12, chebyshev nodes
+      0.83     0.83         3  extended: a polynomial density is integrated exactly: KernelIndependent, order 12, legendre nodes
+      0.72     0.72         5  extended: a tolerance in, that accuracy out: BlackBox
+      0.58     0.58         3  extended: a polynomial density is integrated exactly: BlackBox, order 8, legendre nodes
+      0.39     0.39         3  extended: a tolerance in, that accuracy out: KernelIndependent
+      0.37     0.37         3  extended: a polynomial density is integrated exactly: BlackBox, order 8, chebyshev nodes
+      0.34     0.34         3  extended: a tolerance in, that accuracy out: CubeKernelIndependent
+Total: 6.0 s wall, 1.5 s compiling (25%), 0.7 s GC, 5.5 GB allocated
+Tests: 30 passed, 0 failed, 0 errored, 0 broken; 10 test sets; threads: 12
+
+==== 3d_bb_stokes_extensions.jl, threadteams (4213943)
+==== run 1: 40.5 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     19.99    19.99         5  the black box's Stokeslet with one extension: stresslets alone, p = 4
+      7.93     7.93         5  the black box's Stokeslet with one extension: the pressure alone, p = 4
+      7.23     7.23         5  the black box's Stokeslet with one extension: the pressure alone, p = 6
+      5.25     5.25         5  the black box's Stokeslet with one extension: stresslets alone, p = 6
+Total: 40.5 s wall, 37.2 s compiling (92%), 1.4 s GC, 21.1 GB allocated
+Tests: 20 passed, 0 failed, 0 errored, 0 broken; 4 test sets; threads: 12
+==== run 2: 3.2 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+      1.34     1.34         5  the black box's Stokeslet with one extension: stresslets alone, p = 6
+      1.19     1.19         5  the black box's Stokeslet with one extension: the pressure alone, p = 6
+      0.33     0.33         5  the black box's Stokeslet with one extension: stresslets alone, p = 4
+      0.31     0.31         5  the black box's Stokeslet with one extension: the pressure alone, p = 4
+Total: 3.2 s wall, 0.1 s compiling (3%), 0.8 s GC, 13.9 GB allocated
+Tests: 20 passed, 0 failed, 0 errored, 0 broken; 4 test sets; threads: 12
+
+==== device_boxcode.jl, _threads_run fix
+==== run 1: 116.1 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     28.22    28.22         4  device box code, the square method: Laplace, adaptive; a tolerance in, that accuracy out
+     19.15    19.15        15  3D device box code against the host's
+     19.06    19.06         3  Stokes device box code: single precision
+     17.77    17.77         5  Stokes device box code: 3D
+     12.05    12.05         7  device box code: complex and single-precision densities, a Float64 plan in Float32
+      8.45     8.45         5  Stokes device box code: 2D, squares
+      6.66     6.66         1  device box code: dual densities (the CPU backend's generic products)
+      4.49     4.49         7  Stokes device box code against the host's: 2D, circles
+Total: 116.1 s wall, 161.8 s compiling (139%), 3.2 s GC, 36.3 GB allocated
+Tests: 47 passed, 0 failed, 0 errored, 0 broken; 8 test sets; threads: 12
+==== run 2: 6.0 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+      1.82     1.82         5  Stokes device box code: 3D
+      0.87     0.87         5  Stokes device box code: 2D, squares
+      0.86     0.86        15  3D device box code against the host's
+      0.77     0.77         3  Stokes device box code: single precision
+      0.67     0.67         7  device box code: complex and single-precision densities, a Float64 plan in Float32
+      0.51     0.51         7  Stokes device box code against the host's: 2D, circles
+      0.35     0.35         4  device box code, the square method: Laplace, adaptive; a tolerance in, that accuracy out
+      0.09     0.09         1  device box code: dual densities (the CPU backend's generic products)
+Total: 6.0 s wall, 1.0 s compiling (17%), 1.1 s GC, 8.8 GB allocated
+Tests: 47 passed, 0 failed, 0 errored, 0 broken; 8 test sets; threads: 12
+
+==== device_boxcode_blackbox.jl, _threads_run fix
+==== run 1: 63.4 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     42.73    42.73         9  black box device box code against the host's: Laplace 3D
+     18.39    18.39         9  black box device box code against the host's: Stokes 3D
+      2.13     2.13         9  black box device box code against the host's: Laplace 3D, a degree
+Total: 63.4 s wall, 84.4 s compiling (133%), 1.9 s GC, 30.0 GB allocated
+Tests: 27 passed, 0 failed, 0 errored, 0 broken; 3 test sets; threads: 12
+==== run 2: 5.0 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+      3.59     3.59         9  black box device box code against the host's: Stokes 3D
+      0.85     0.85         9  black box device box code against the host's: Laplace 3D
+      0.59     0.59         9  black box device box code against the host's: Laplace 3D, a degree
+Total: 5.0 s wall, 0.0 s compiling (0%), 0.7 s GC, 15.6 GB allocated
+Tests: 27 passed, 0 failed, 0 errored, 0 broken; 3 test sets; threads: 12
+
+==== device_passes.jl, _threads_run fix
+==== run 1: 114.1 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     23.36    23.36         1  device self evaluation on Julia threads against the kernel: six methods and outputs
+     18.42    18.42        10  a kernel without rotational covariance: one operator per offset
+     14.06    14.06        10  cube, Stokes 3D: three components, by parent pairs and compressed, low rank
+     14.03    14.03         3  black box: Laplace 3D, compressed
+     11.19    11.19        34  2D, Laplace, circles and squares: the log law of the levels' translations, the classes of the circles
+      9.30     9.30         4  black box: Laplace 2D, complex densities, compressions per level
+      8.20     8.20         9  cube, Yukawa 3D: operators and ranks per level
+      6.29     6.29         3  black box: Stokes 3D, stresslets alone (X = 1: translations of 3 rows by 4 columns)
+Total: 114.1 s wall, 152.2 s compiling (133%), 3.4 s GC, 52.6 GB allocated
+Tests: 81 passed, 0 failed, 0 errored, 1 broken; 10 test sets; threads: 12
+==== run 2: 9.5 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+      3.34     3.34        10  cube, Stokes 3D: three components, by parent pairs and compressed, low rank
+      2.43     2.43         1  device self evaluation on Julia threads against the kernel: six methods and outputs
+      0.94     0.94         9  cube, Yukawa 3D: operators and ranks per level
+      0.78     0.78        34  2D, Laplace, circles and squares: the log law of the levels' translations, the classes of the circles
+      0.70     0.70         4  black box: Laplace 2D, complex densities, compressions per level
+      0.49     0.49         3  black box: Stokes 3D, stresslets alone (X = 1: translations of 3 rows by 4 columns)
+      0.32     0.32         4  black box: Stokes 2D, stresslets and the pressure
+      0.24     0.24         3  black box: Laplace 3D, compressed
+Total: 9.5 s wall, 1.0 s compiling (11%), 1.6 s GC, 26.6 GB allocated
+Tests: 81 passed, 0 failed, 0 errored, 1 broken; 10 test sets; threads: 12
+
+==== boxcode_calibration.jl, _threads_run fix
+==== run 1: 102.7 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     54.69    54.69        22  extended: the calibration at order 6, Laplace, a plan on it, and the black box's
+     47.88    47.88         7  the calibration on the CPU, at order 4
+Total: 102.7 s wall, 91.9 s compiling (90%), 21.6 s GC, 47.9 GB allocated
+Tests: 29 passed, 0 failed, 0 errored, 0 broken; 2 test sets; threads: 12
+==== run 2: 35.3 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     26.24    26.24        22  extended: the calibration at order 6, Laplace, a plan on it, and the black box's
+      9.04     9.04         7  the calibration on the CPU, at order 4
+Total: 35.3 s wall, 0.6 s compiling (2%), 22.6 s GC, 28.8 GB allocated
+Tests: 29 passed, 0 failed, 0 errored, 0 broken; 2 test sets; threads: 12
+
+==== boxcode_planner.jl, _threads_run fix
+==== run 1: 80.0 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     58.61    58.61        12  extended: the planner at every order
+     21.23    21.23         8  extended: the black box's plan at 1e-6
+Total: 80.0 s wall, 65.1 s compiling (81%), 5.3 s GC, 57.4 GB allocated
+Tests: 20 passed, 0 failed, 0 errored, 0 broken; 2 test sets; threads: 12
+==== run 2: 38.2 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+     21.33    21.33        12  extended: the planner at every order
+     16.75    16.75         8  extended: the black box's plan at 1e-6
+Total: 38.2 s wall, 1.9 s compiling (5%), 4.1 s GC, 43.3 GB allocated
+Tests: 20 passed, 0 failed, 0 errored, 0 broken; 2 test sets; threads: 12
+
+==== boxcode_sweeps.jl, _threads_run fix
+==== run 1: 32.4 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+      9.60     9.60         3  extended: a polynomial density is integrated exactly: KernelIndependent, order 8, chebyshev nodes
+      6.52     6.52         5  extended: a tolerance in, that accuracy out: BlackBox
+      5.10     5.10         3  extended: a polynomial density is integrated exactly: BlackBox, order 8, legendre nodes
+      4.16     4.16         3  extended: a tolerance in, that accuracy out: KernelIndependent
+      2.84     2.84         3  extended: a polynomial density is integrated exactly: CubeKernelIndependent, order 8, legendre nodes
+      1.42     1.42         1  extended: a degree n ≥ q refines on the axes, order 5
+      0.89     0.89         3  extended: a polynomial density is integrated exactly: KernelIndependent, order 12, legendre nodes
+      0.89     0.89         3  extended: a polynomial density is integrated exactly: KernelIndependent, order 12, chebyshev nodes
+Total: 32.4 s wall, 39.8 s compiling (123%), 1.4 s GC, 14.0 GB allocated
+Tests: 30 passed, 0 failed, 0 errored, 0 broken; 10 test sets; threads: 12
+==== run 2: 5.0 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+      0.85     0.85         3  extended: a polynomial density is integrated exactly: KernelIndependent, order 12, chebyshev nodes
+      0.85     0.85         3  extended: a polynomial density is integrated exactly: KernelIndependent, order 12, legendre nodes
+      0.79     0.79         5  extended: a tolerance in, that accuracy out: BlackBox
+      0.50     0.50         3  extended: a polynomial density is integrated exactly: BlackBox, order 8, legendre nodes
+      0.43     0.43         1  extended: a degree n ≥ q refines on the axes, order 5
+      0.36     0.36         3  extended: a polynomial density is integrated exactly: BlackBox, order 8, chebyshev nodes
+      0.36     0.36         3  extended: a polynomial density is integrated exactly: KernelIndependent, order 8, chebyshev nodes
+      0.34     0.34         3  extended: a tolerance in, that accuracy out: KernelIndependent
+Total: 5.0 s wall, 0.7 s compiling (13%), 0.6 s GC, 5.3 GB allocated
+Tests: 30 passed, 0 failed, 0 errored, 0 broken; 10 test sets; threads: 12
+
+==== 3d_bb_stokes_extensions.jl, _threads_run fix
+==== run 1: 17.1 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+      8.71     8.71         5  the black box's Stokeslet with one extension: stresslets alone, p = 4
+      3.01     3.01         5  the black box's Stokeslet with one extension: the pressure alone, p = 6
+      2.79     2.79         5  the black box's Stokeslet with one extension: stresslets alone, p = 6
+      2.48     2.48         5  the black box's Stokeslet with one extension: the pressure alone, p = 4
+Total: 17.1 s wall, 39.6 s compiling (232%), 1.1 s GC, 17.3 GB allocated
+Tests: 20 passed, 0 failed, 0 errored, 0 broken; 4 test sets; threads: 12
+==== run 2: 3.1 s
+Slowest test sets by own time (excluding nested test sets), top 8:
+     own s  total s     tests  test set
+      1.35     1.35         5  the black box's Stokeslet with one extension: stresslets alone, p = 6
+      1.12     1.12         5  the black box's Stokeslet with one extension: the pressure alone, p = 6
+      0.30     0.30         5  the black box's Stokeslet with one extension: the pressure alone, p = 4
+      0.29     0.29         5  the black box's Stokeslet with one extension: stresslets alone, p = 4
+Total: 3.1 s wall, 0.1 s compiling (3%), 0.7 s GC, 13.8 GB allocated
+Tests: 20 passed, 0 failed, 0 errored, 0 broken; 4 test sets; threads: 12

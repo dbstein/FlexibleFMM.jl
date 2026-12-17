@@ -1,5 +1,4 @@
-# Measured: 59 s first run in a fresh session after testutils.jl, 19 s second (12 threads), before the
-# black box's calibration; with it, 279 s first run on 96 threads of a Genoa node.
+# Measured: 158 s first run in a fresh session after testutils.jl, 37 s second (12 threads).
 # The calibration on the CPU, run when calibrate.jl or the stage timers change: at order 4, the cheapest (the host's
 # for the Stokeslet, the CPU device's for Laplace), and at the planner's lowest order (6, and the degree 8), Laplace, on
 # the host and on the CPU's device; then a plan on the wisdom just measured, built and within its promise; then the

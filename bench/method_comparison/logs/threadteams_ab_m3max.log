@@ -1,0 +1,696 @@
+# docs/notes/mac_handoff.md step 4 on the M3 Max (12 threads), 2026-12-16/17: threadteams (new) against the earlier
+# schedule (old: FLEXIBLEFMM_THREADS=measure, for the particle FMM also FLEXIBLEFMM_PRODUCTS=blas), and a third arm, p2,
+# threadteams with the _threads_run fix. Fresh processes, one at a time, arms interleaved (new, old, p2 per case),
+# rounds in turn; the host box code under OpenBLAS has four rounds of new and p2, two of old. Precompilation lines and
+# the planner's 'no wisdom of this session' warnings are dropped. The spin-time checks follow at the end.
+
+==== host accelerate new round 1: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=accelerate  (julia -t auto -O3)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.37 build   0.39 first  0.0055 run   0.0038 s |   16.24 M/s  1.353 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.43 build   1.92 first  0.0281 run   0.0111 s |   14.41 M/s  1.201 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.39 build   0.24 first  0.0114 run   0.0087 s |   34.63 M/s  2.886 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.00 build   1.01 first  0.0501 run   0.0396 s |   25.65 M/s  2.138 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   3.94 build   0.44 first  0.1751 run   0.1274 s |   25.95 M/s  2.162 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  13.29 build   1.53 first  0.6826 run   0.5318 s |   21.66 M/s  1.805 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   1.27 build   5.78 first  0.1544 run   0.0993 s |   10.66 M/s  0.888 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   2.09 build  10.83 first  0.3921 run   0.3607 s |    7.40 M/s  0.617 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host accelerate old round 1: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=accelerate  (julia -t auto -O3)
+==== FLEXIBLEFMM_THREADS=measure (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.41 build   0.39 first  0.0062 run   0.0045 s |   13.58 M/s  1.131 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.48 build   2.07 first  0.0140 run   0.0130 s |   12.28 M/s  1.023 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.61 build   0.26 first  0.0121 run   0.0108 s |   28.07 M/s  2.339 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.05 build   1.05 first  0.0470 run   0.0406 s |   25.04 M/s  2.087 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.00 build   0.42 first  0.1928 run   0.1129 s |   29.30 M/s  2.442 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  12.58 build   1.46 first  0.6191 run   0.5177 s |   22.25 M/s  1.854 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   1.36 build   6.18 first  0.1052 run   0.0984 s |   10.76 M/s  0.897 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   2.18 build  11.06 first  0.4296 run   0.3449 s |    7.74 M/s  0.645 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host accelerate p2 round 1: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=accelerate  (julia -t auto -O3)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.42 build   0.37 first  0.0360 run   0.0037 s |   16.83 M/s  1.402 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.41 build   1.89 first  0.0140 run   0.0112 s |   14.26 M/s  1.188 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.46 build   0.22 first  0.0117 run   0.0092 s |   32.94 M/s  2.745 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   0.93 build   1.00 first  0.0653 run   0.0386 s |   26.34 M/s  2.195 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   3.80 build   0.35 first  0.1744 run   0.1274 s |   25.96 M/s  2.163 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  12.44 build   1.39 first  0.6224 run   0.5172 s |   22.27 M/s  1.856 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   1.23 build   5.68 first  0.1261 run   0.0988 s |   10.72 M/s  0.893 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   2.01 build  10.52 first  0.4583 run   0.3654 s |    7.31 M/s  0.609 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host accelerate new round 2: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=accelerate  (julia -t auto -O3)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.36 build   0.41 first  0.0055 run   0.0037 s |   16.58 M/s  1.382 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.44 build   1.97 first  0.0136 run   0.0114 s |   14.05 M/s  1.171 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.41 build   0.23 first  0.0106 run   0.0096 s |   31.65 M/s  2.638 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   0.94 build   1.03 first  0.0471 run   0.0396 s |   25.66 M/s  2.138 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   3.86 build   0.39 first  0.1958 run   0.1265 s |   26.15 M/s  2.179 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  12.64 build   1.41 first  0.6556 run   0.5339 s |   21.57 M/s  1.798 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   1.26 build   5.84 first  0.1562 run   0.1002 s |   10.57 M/s  0.881 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   2.12 build  10.66 first  0.4248 run   0.3467 s |    7.70 M/s  0.642 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host accelerate old round 2: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=accelerate  (julia -t auto -O3)
+==== FLEXIBLEFMM_THREADS=measure (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.40 build   0.40 first  0.0057 run   0.0047 s |   13.03 M/s  1.086 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.50 build   2.06 first  0.0387 run   0.0136 s |   11.71 M/s  0.976 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.56 build   0.26 first  0.0134 run   0.0123 s |   24.63 M/s  2.053 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.07 build   1.10 first  0.0482 run   0.0414 s |   24.54 M/s  2.045 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.10 build   0.44 first  0.1907 run   0.1212 s |   27.29 M/s  2.274 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  13.01 build   1.45 first  0.6385 run   0.5313 s |   21.68 M/s  1.807 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   1.37 build   6.27 first  0.1050 run   0.1030 s |   10.28 M/s  0.856 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   2.25 build  11.10 first  0.4286 run   0.3650 s |    7.32 M/s  0.610 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host accelerate p2 round 2: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=accelerate  (julia -t auto -O3)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.39 build   0.37 first  0.0227 run   0.0037 s |   16.42 M/s  1.369 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.39 build   1.96 first  0.0131 run   0.0119 s |   13.47 M/s  1.123 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.44 build   0.22 first  0.0125 run   0.0092 s |   32.86 M/s  2.738 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   0.92 build   1.01 first  0.0781 run   0.0399 s |   25.44 M/s  2.120 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   3.79 build   0.35 first  0.1581 run   0.1263 s |   26.19 M/s  2.183 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  12.52 build   1.40 first  0.6583 run   0.5286 s |   21.79 M/s  1.816 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   1.25 build   5.75 first  0.1396 run   0.1015 s |   10.43 M/s  0.869 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   2.06 build  10.80 first  0.4557 run   0.3680 s |    7.26 M/s  0.605 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== ka accelerate new round 1: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=rule device=ka_cpu blas=accelerate  (julia -t auto -O3)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.11 first  0.0087 run   0.0073 s |   16.89 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   0.44 first  1.1385 run   0.0353 s |   10.69 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.04 first  0.0153 run   0.0138 s |   13.61 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.46 first  0.1025 run   0.0922 s |   10.27 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.28 first  0.1668 run   0.1501 s |   16.84 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.20 first  0.9034 run   0.8779 s |   10.75 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   1.59 first  0.1375 run   0.1223 s |    4.64 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   4.91 first  1.4776 run   1.1298 s |    2.47 M/s | off  0.44 tol·scale
+
+==== ka accelerate old round 1: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=rule device=ka_cpu blas=accelerate  (julia -t auto -O3)
+==== FLEXIBLEFMM_THREADS=measure (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.11 first  0.0080 run   0.0074 s |   16.65 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   0.50 first  1.0807 run   0.0349 s |   10.78 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.05 first  0.0188 run   0.0129 s |   14.50 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.51 first  0.1075 run   0.0928 s |   10.20 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.28 first  0.1614 run   0.1525 s |   16.57 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.24 first  0.9005 run   0.8791 s |   10.73 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   1.71 first  0.1512 run   0.1262 s |    4.50 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   5.24 first  1.4991 run   1.1368 s |    2.45 M/s | off  0.44 tol·scale
+
+==== ka accelerate p2 round 1: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=rule device=ka_cpu blas=accelerate  (julia -t auto -O3)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.09 first  0.0088 run   0.0071 s |   17.17 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   0.42 first  1.0351 run   0.0347 s |   10.85 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.05 first  0.0141 run   0.0132 s |   14.27 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.46 first  0.1063 run   0.0931 s |   10.17 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.28 first  0.1551 run   0.1502 s |   16.83 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.15 first  0.8896 run   0.8782 s |   10.75 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   1.46 first  0.1304 run   0.1244 s |    4.56 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   4.87 first  1.5262 run   1.1521 s |    2.42 M/s | off  0.44 tol·scale
+
+==== ka accelerate new round 2: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=rule device=ka_cpu blas=accelerate  (julia -t auto -O3)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.11 first  0.0081 run   0.0072 s |   17.09 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   0.39 first  1.0672 run   0.0349 s |   10.81 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.05 first  0.0150 run   0.0137 s |   13.70 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.44 first  0.0995 run   0.0933 s |   10.15 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.27 first  0.1494 run   0.1466 s |   17.23 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.22 first  0.8866 run   0.8792 s |   10.73 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   1.51 first  0.1258 run   0.1247 s |    4.55 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   4.82 first  1.5018 run   1.1529 s |    2.42 M/s | off  0.44 tol·scale
+
+==== ka accelerate old round 2: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=rule device=ka_cpu blas=accelerate  (julia -t auto -O3)
+==== FLEXIBLEFMM_THREADS=measure (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.11 first  0.0080 run   0.0072 s |   17.05 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   0.48 first  1.0612 run   0.0350 s |   10.75 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.05 first  0.0135 run   0.0133 s |   14.14 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.47 first  0.1051 run   0.0931 s |   10.17 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.26 first  0.1612 run   0.1527 s |   16.55 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.22 first  0.8872 run   0.8769 s |   10.76 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   1.59 first  0.1254 run   0.1244 s |    4.56 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   5.03 first  1.4834 run   1.1525 s |    2.42 M/s | off  0.44 tol·scale
+
+==== ka accelerate p2 round 2: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=rule device=ka_cpu blas=accelerate  (julia -t auto -O3)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.10 first  0.0078 run   0.0073 s |   16.76 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   0.42 first  1.0604 run   0.0347 s |   10.86 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.05 first  0.0133 run   0.0127 s |   14.80 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.47 first  0.1042 run   0.0928 s |   10.20 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.28 first  0.1568 run   0.1508 s |   16.76 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.14 first  0.8897 run   0.8801 s |   10.72 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   1.39 first  0.1258 run   0.1238 s |    4.59 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   4.82 first  1.4782 run   1.1515 s |    2.42 M/s | off  0.44 tol·scale
+
+==== part accelerate new round 1: bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace,stokes fast=true method=bb:4,bb:6 blas=accelerate  (julia -t auto)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree    65.3 | first   464.5 | up     3.6 | down    16.0 | self   388.0 | matvec   407.7 ms (  204 kpts/s/core) | with tree   473.0 ms (  176)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    28.9 | first   410.6 | up     6.4 | down    34.5 | self   325.3 | matvec   366.3 ms (  227 kpts/s/core) | with tree   395.2 ms (  211)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    35.6 | first   980.2 | up     5.0 | down    58.8 | self   891.1 | matvec   954.9 ms (   87 kpts/s/core) | with tree   990.5 ms (   84)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    11.5 | first  1173.4 | up    19.2 | down   200.8 | self   907.6 | matvec  1127.7 ms (   74 kpts/s/core) | with tree  1139.1 ms (   73)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    24.8 | first   343.5 | up     2.9 | down     7.6 | self   322.3 | matvec   332.8 ms (  250 kpts/s/core) | with tree   357.6 ms (  233)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    38.8 | first   398.7 | up     8.6 | down    24.7 | self   343.5 | matvec   376.9 ms (  221 kpts/s/core) | with tree   415.6 ms (  201)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    40.5 | first  1049.6 | up     7.3 | down    37.2 | self   963.0 | matvec  1007.5 ms (   83 kpts/s/core) | with tree  1048.0 ms (   80)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    13.1 | first  1182.3 | up    38.2 | down   130.4 | self   971.5 | matvec  1140.2 ms (   73 kpts/s/core) | with tree  1153.3 ms (   72)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree    73.2 | first   511.4 | up     5.4 | down    34.5 | self   425.8 | matvec   465.6 ms (  179 kpts/s/core) | with tree   538.8 ms (  155)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree    46.1 | first   602.3 | up    21.4 | down   105.1 | self   459.4 | matvec   585.9 ms (  142 kpts/s/core) | with tree   632.0 ms (  132)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree    77.3 | first  1544.1 | up    17.6 | down   168.4 | self  1259.5 | matvec  1445.6 ms (   58 kpts/s/core) | with tree  1522.9 ms (   55)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree    73.7 | first  2151.7 | up   110.4 | down   571.8 | self  1294.1 | matvec  1976.4 ms (   42 kpts/s/core) | with tree  2050.0 ms (   41)
+
+==== part accelerate old round 1: bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace,stokes fast=true method=bb:4,bb:6 blas=accelerate  (julia -t auto)
+==== FLEXIBLEFMM_THREADS=measure, FLEXIBLEFMM_PRODUCTS=blas (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree    56.3 | first   395.9 | up     2.9 | down    10.7 | self   294.5 | matvec   308.2 ms (  270 kpts/s/core) | with tree   364.5 ms (  229)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    29.5 | first   438.2 | up     7.7 | down    30.2 | self   325.7 | matvec   363.6 ms (  229 kpts/s/core) | with tree   393.2 ms (  212)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    18.9 | first  1044.3 | up     6.0 | down    56.5 | self   897.4 | matvec   959.9 ms (   87 kpts/s/core) | with tree   978.9 ms (   85)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    36.2 | first  1177.0 | up    21.3 | down   170.7 | self   898.1 | matvec  1090.1 ms (   76 kpts/s/core) | with tree  1126.3 ms (   74)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    22.0 | first   353.7 | up     3.0 | down     7.3 | self   329.4 | matvec   339.7 ms (  245 kpts/s/core) | with tree   361.7 ms (  230)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    42.5 | first   438.0 | up     9.9 | down    22.8 | self   346.8 | matvec   379.5 ms (  220 kpts/s/core) | with tree   422.0 ms (  197)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    45.8 | first  1138.0 | up     7.1 | down    32.8 | self   979.7 | matvec  1019.5 ms (   82 kpts/s/core) | with tree  1065.3 ms (   78)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    23.3 | first  1252.2 | up    39.1 | down   125.7 | self  1011.1 | matvec  1175.9 ms (   71 kpts/s/core) | with tree  1199.2 ms (   69)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree    91.9 | first   564.1 | up     6.9 | down    30.0 | self   431.9 | matvec   468.8 ms (  178 kpts/s/core) | with tree   560.7 ms (  149)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree    53.7 | first   665.3 | up    26.5 | down    96.5 | self   452.6 | matvec   575.6 ms (  145 kpts/s/core) | with tree   629.2 ms (  132)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree    71.7 | first  1569.7 | up    21.7 | down   151.5 | self  1247.2 | matvec  1420.5 ms (   59 kpts/s/core) | with tree  1492.2 ms (   56)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree    67.5 | first  1967.6 | up   121.0 | down   536.7 | self  1268.9 | matvec  1926.7 ms (   43 kpts/s/core) | with tree  1994.2 ms (   42)
+
+==== part accelerate p2 round 1: bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace,stokes fast=true method=bb:4,bb:6 blas=accelerate  (julia -t auto)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree    50.5 | first   361.2 | up     2.7 | down    10.5 | self   328.0 | matvec   341.3 ms (  244 kpts/s/core) | with tree   391.7 ms (  213)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    36.6 | first   416.3 | up     6.4 | down    32.6 | self   339.7 | matvec   378.7 ms (  220 kpts/s/core) | with tree   415.4 ms (  201)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    24.1 | first  1072.7 | up     5.0 | down    68.0 | self   939.8 | matvec  1012.7 ms (   82 kpts/s/core) | with tree  1036.7 ms (   80)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    14.7 | first  1229.6 | up    19.2 | down   182.3 | self   977.0 | matvec  1178.5 ms (   71 kpts/s/core) | with tree  1193.2 ms (   70)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    15.5 | first   357.4 | up     2.9 | down     7.7 | self   332.8 | matvec   343.4 ms (  243 kpts/s/core) | with tree   358.9 ms (  232)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    12.5 | first   416.8 | up     8.5 | down    22.9 | self   355.7 | matvec   387.1 ms (  215 kpts/s/core) | with tree   399.6 ms (  209)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    35.6 | first  1032.2 | up     7.1 | down    34.0 | self   989.4 | matvec  1030.6 ms (   81 kpts/s/core) | with tree  1066.1 ms (   78)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    24.2 | first  1240.3 | up    38.6 | down   129.1 | self  1049.2 | matvec  1216.9 ms (   68 kpts/s/core) | with tree  1241.1 ms (   67)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree    74.7 | first   556.8 | up     5.4 | down    29.7 | self   458.7 | matvec   493.9 ms (  169 kpts/s/core) | with tree   568.6 ms (  147)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree    72.2 | first   640.9 | up    21.1 | down   109.6 | self   473.9 | matvec   604.6 ms (  138 kpts/s/core) | with tree   676.8 ms (  123)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree    51.5 | first  1577.3 | up    18.6 | down   164.1 | self  1327.5 | matvec  1510.1 ms (   55 kpts/s/core) | with tree  1561.6 ms (   53)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree    50.4 | first  2073.9 | up   112.0 | down   580.7 | self  1343.9 | matvec  2036.6 ms (   41 kpts/s/core) | with tree  2087.0 ms (   40)
+
+==== part accelerate new round 2: bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace,stokes fast=true method=bb:4,bb:6 blas=accelerate  (julia -t auto)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree    62.3 | first   354.6 | up     2.5 | down    10.5 | self   294.4 | matvec   307.5 ms (  271 kpts/s/core) | with tree   369.8 ms (  225)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    39.1 | first   390.9 | up     5.5 | down    35.0 | self   304.3 | matvec   344.7 ms (  242 kpts/s/core) | with tree   383.8 ms (  217)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    16.9 | first   971.9 | up     4.6 | down    64.3 | self   832.4 | matvec   901.2 ms (   92 kpts/s/core) | with tree   918.1 ms (   91)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    11.0 | first  1150.4 | up    18.8 | down   198.1 | self   906.7 | matvec  1123.6 ms (   74 kpts/s/core) | with tree  1134.6 ms (   73)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    24.3 | first   353.1 | up     2.9 | down     7.7 | self   331.5 | matvec   342.1 ms (  244 kpts/s/core) | with tree   366.4 ms (  227)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    38.8 | first   384.6 | up     9.3 | down    25.8 | self   359.5 | matvec   394.6 ms (  211 kpts/s/core) | with tree   433.4 ms (  192)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    38.2 | first  1186.0 | up     7.3 | down    32.7 | self   990.3 | matvec  1030.2 ms (   81 kpts/s/core) | with tree  1068.3 ms (   78)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    24.1 | first  1291.0 | up    38.6 | down   134.7 | self   993.1 | matvec  1166.4 ms (   71 kpts/s/core) | with tree  1190.6 ms (   70)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree    75.1 | first   510.0 | up     5.2 | down    29.9 | self   451.8 | matvec   486.9 ms (  171 kpts/s/core) | with tree   562.1 ms (  148)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree    67.5 | first   606.7 | up    21.2 | down    99.2 | self   451.2 | matvec   571.6 ms (  146 kpts/s/core) | with tree   639.1 ms (  130)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree    61.7 | first  1527.8 | up    18.3 | down   159.2 | self  1288.2 | matvec  1465.8 ms (   57 kpts/s/core) | with tree  1527.5 ms (   55)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree    75.8 | first  2015.6 | up   110.6 | down   571.2 | self  1299.0 | matvec  1980.8 ms (   42 kpts/s/core) | with tree  2056.6 ms (   41)
+
+==== part accelerate old round 2: bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace,stokes fast=true method=bb:4,bb:6 blas=accelerate  (julia -t auto)
+==== FLEXIBLEFMM_THREADS=measure, FLEXIBLEFMM_PRODUCTS=blas (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree    67.9 | first   397.8 | up     2.9 | down    10.5 | self   299.3 | matvec   312.7 ms (  266 kpts/s/core) | with tree   380.6 ms (  219)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    40.0 | first   446.3 | up     7.7 | down    30.2 | self   313.9 | matvec   351.8 ms (  237 kpts/s/core) | with tree   391.7 ms (  213)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    13.3 | first  1015.6 | up     4.6 | down    53.0 | self   858.7 | matvec   916.2 ms (   91 kpts/s/core) | with tree   929.5 ms (   90)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    35.4 | first  1142.3 | up    21.3 | down   172.0 | self   871.7 | matvec  1065.0 ms (   78 kpts/s/core) | with tree  1100.4 ms (   76)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    19.6 | first   360.8 | up     3.0 | down     7.5 | self   313.3 | matvec   323.8 ms (  257 kpts/s/core) | with tree   343.4 ms (  243)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    41.4 | first   425.8 | up     8.7 | down    22.9 | self   333.0 | matvec   364.5 ms (  229 kpts/s/core) | with tree   406.0 ms (  205)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    31.0 | first  1023.0 | up     7.2 | down    32.6 | self   908.1 | matvec   947.9 ms (   88 kpts/s/core) | with tree   978.9 ms (   85)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    19.2 | first  1200.1 | up    37.5 | down   123.1 | self   939.1 | matvec  1099.8 ms (   76 kpts/s/core) | with tree  1119.0 ms (   74)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree    71.7 | first   540.7 | up     7.0 | down    29.2 | self   430.0 | matvec   466.2 ms (  179 kpts/s/core) | with tree   537.9 ms (  155)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree    85.8 | first   603.7 | up    26.4 | down    96.4 | self   424.9 | matvec   547.6 ms (  152 kpts/s/core) | with tree   633.4 ms (  132)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree    50.8 | first  1442.5 | up    21.3 | down   146.5 | self  1220.6 | matvec  1388.5 ms (   60 kpts/s/core) | with tree  1439.3 ms (   58)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree    82.0 | first  1969.9 | up   121.8 | down   535.7 | self  1227.1 | matvec  1884.6 ms (   44 kpts/s/core) | with tree  1966.5 ms (   42)
+
+==== part accelerate p2 round 2: bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace,stokes fast=true method=bb:4,bb:6 blas=accelerate  (julia -t auto)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree    55.2 | first   349.4 | up     2.5 | down    10.3 | self   286.8 | matvec   299.5 ms (  278 kpts/s/core) | with tree   354.7 ms (  235)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    34.4 | first   389.8 | up     5.5 | down    36.6 | self   290.2 | matvec   332.2 ms (  251 kpts/s/core) | with tree   366.6 ms (  227)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    33.8 | first   952.9 | up     5.0 | down    69.9 | self   873.7 | matvec   948.7 ms (   88 kpts/s/core) | with tree   982.4 ms (   85)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    13.1 | first  1148.6 | up    18.7 | down   192.8 | self   879.0 | matvec  1090.5 ms (   76 kpts/s/core) | with tree  1103.7 ms (   76)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    13.1 | first   349.5 | up     3.0 | down     7.6 | self   325.9 | matvec   336.5 ms (  248 kpts/s/core) | with tree   349.6 ms (  238)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    25.8 | first   399.0 | up     8.5 | down    23.6 | self   344.1 | matvec   376.2 ms (  222 kpts/s/core) | with tree   402.0 ms (  207)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    38.7 | first  1028.4 | up     7.2 | down    32.9 | self   982.6 | matvec  1022.7 ms (   81 kpts/s/core) | with tree  1061.4 ms (   79)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    13.8 | first  1220.5 | up    38.0 | down   128.9 | self   991.6 | matvec  1158.5 ms (   72 kpts/s/core) | with tree  1172.3 ms (   71)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree    78.1 | first   503.2 | up     5.2 | down    30.6 | self   439.8 | matvec   475.6 ms (  175 kpts/s/core) | with tree   553.7 ms (  151)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree    73.6 | first   593.4 | up    21.0 | down    97.4 | self   444.1 | matvec   562.6 ms (  148 kpts/s/core) | with tree   636.1 ms (  131)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree    67.7 | first  1478.6 | up    17.8 | down   165.3 | self  1257.8 | matvec  1440.9 ms (   58 kpts/s/core) | with tree  1508.5 ms (   55)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree    69.6 | first  2020.1 | up   111.1 | down   575.2 | self  1278.0 | matvec  1964.3 ms (   42 kpts/s/core) | with tree  2033.9 ms (   41)
+
+==== host openblas new round 1: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=openblas  (julia -t auto -O3)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.55 build   1.04 first  0.0158 run   0.0044 s |   13.82 M/s  1.152 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.63 build   4.21 first  0.0752 run   0.0165 s |    9.68 M/s  0.806 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.68 build   0.59 first  0.0358 run   0.0082 s |   37.03 M/s  3.086 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.24 build   2.13 first  0.1193 run   0.0449 s |   22.62 M/s  1.885 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.15 build   0.67 first  0.2687 run   0.0930 s |   35.54 M/s  2.962 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  13.02 build   2.24 first  0.8392 run   0.6446 s |   17.87 M/s  1.489 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.75 build  14.20 first  0.2761 run   0.1431 s |    7.40 M/s  0.617 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.83 build  24.50 first  0.7772 run   0.5410 s |    4.93 M/s  0.411 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host openblas old round 1: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=openblas  (julia -t auto -O3)
+==== FLEXIBLEFMM_THREADS=measure (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.63 build   0.96 first  0.0268 run   0.0047 s |   13.10 M/s  1.091 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.70 build   4.07 first  0.2026 run   0.0164 s |    9.75 M/s  0.812 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.88 build   0.63 first  0.0413 run   0.0095 s |   31.77 M/s  2.648 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.39 build   2.31 first  0.2285 run   0.0571 s |   17.80 M/s  1.484 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.67 build   0.65 first  0.2932 run   0.1146 s |   28.86 M/s  2.405 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  14.20 build   2.41 first  0.9354 run   0.6996 s |   16.46 M/s  1.372 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.76 build  14.23 first  0.3138 run   0.1561 s |    6.78 M/s  0.565 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.85 build  24.33 first  0.8119 run   0.5834 s |    4.58 M/s  0.381 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host openblas p2 round 1: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=openblas  (julia -t auto -O3)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.69 build   1.01 first  0.0166 run   0.0043 s |   14.44 M/s  1.204 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.69 build   4.46 first  0.1273 run   0.0186 s |    8.60 M/s  0.717 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.70 build   0.62 first  0.0337 run   0.0092 s |   32.88 M/s  2.740 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.21 build   2.55 first  0.2242 run   0.0606 s |   16.77 M/s  1.398 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.75 build   0.65 first  0.2649 run   0.1186 s |   27.88 M/s  2.323 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  14.58 build   2.57 first  0.9338 run   0.7756 s |   14.85 M/s  1.237 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   3.00 build  15.22 first  0.3088 run   0.1727 s |    6.13 M/s  0.511 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   4.24 build  26.17 first  0.7341 run   0.6289 s |    4.25 M/s  0.354 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host openblas new round 2: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=openblas  (julia -t auto -O3)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.59 build   1.02 first  0.0242 run   0.0042 s |   14.63 M/s  1.219 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.70 build   3.63 first  0.0532 run   0.0157 s |   10.20 M/s  0.850 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.71 build   0.58 first  0.0391 run   0.0075 s |   40.48 M/s  3.374 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.20 build   2.27 first  0.1352 run   0.0449 s |   22.62 M/s  1.885 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.06 build   0.62 first  0.2362 run   0.1054 s |   31.37 M/s  2.614 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  12.82 build   2.44 first  0.7976 run   0.6410 s |   17.97 M/s  1.497 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.66 build  13.35 first  0.2261 run   0.1300 s |    8.14 M/s  0.678 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.60 build  22.40 first  0.7336 run   0.5180 s |    5.15 M/s  0.430 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host openblas old round 2: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=openblas  (julia -t auto -O3)
+==== FLEXIBLEFMM_THREADS=measure (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.62 build   0.91 first  0.0229 run   0.0048 s |   12.82 M/s  1.069 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.71 build   3.88 first  0.1453 run   0.0180 s |    8.89 M/s  0.741 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.80 build   0.58 first  0.0469 run   0.0099 s |   30.60 M/s  2.550 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.35 build   2.10 first  0.1669 run   0.0442 s |   23.01 M/s  1.917 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.47 build   0.64 first  0.2762 run   0.1061 s |   31.18 M/s  2.598 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  13.61 build   2.45 first  0.8686 run   0.6472 s |   17.80 M/s  1.483 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.65 build  13.58 first  0.2594 run   0.1401 s |    7.56 M/s  0.630 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.71 build  23.00 first  0.7488 run   0.5270 s |    5.07 M/s  0.422 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host openblas p2 round 2: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=openblas  (julia -t auto -O3)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.57 build   1.00 first  0.0239 run   0.0043 s |   14.23 M/s  1.186 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.63 build   4.29 first  0.1203 run   0.0154 s |   10.36 M/s  0.864 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.57 build   0.66 first  0.0218 run   0.0078 s |   38.92 M/s  3.243 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.19 build   2.31 first  0.1871 run   0.0540 s |   18.81 M/s  1.567 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.34 build   0.65 first  0.2492 run   0.1063 s |   31.10 M/s  2.592 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  13.56 build   2.45 first  0.8767 run   0.6808 s |   16.92 M/s  1.410 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.90 build  14.70 first  0.3059 run   0.1487 s |    7.12 M/s  0.593 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.87 build  24.76 first  0.6797 run   0.5401 s |    4.94 M/s  0.412 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host openblas new round 3: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=openblas  (julia -t auto -O3)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.58 build   1.08 first  0.0280 run   0.0046 s |   13.23 M/s  1.103 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.70 build   4.29 first  0.0640 run   0.0179 s |    8.93 M/s  0.744 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.70 build   0.63 first  0.0427 run   0.0089 s |   34.11 M/s  2.843 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.30 build   2.48 first  0.1416 run   0.0596 s |   17.04 M/s  1.420 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.74 build   0.70 first  0.2739 run   0.1056 s |   31.30 M/s  2.609 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  14.65 build   2.58 first  0.9097 run   0.7352 s |   15.67 M/s  1.306 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.83 build  14.58 first  0.2768 run   0.1661 s |    6.37 M/s  0.531 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.96 build  24.65 first  0.7360 run   0.6002 s |    4.45 M/s  0.371 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host openblas p2 round 3: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=openblas  (julia -t auto -O3)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.62 build   0.96 first  0.0133 run   0.0041 s |   15.13 M/s  1.261 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.65 build   4.16 first  0.2066 run   0.0182 s |    8.79 M/s  0.733 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.68 build   0.62 first  0.0443 run   0.0076 s |   39.62 M/s  3.302 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.24 build   2.49 first  0.1568 run   0.0711 s |   14.29 M/s  1.191 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.56 build   0.72 first  0.2778 run   0.1193 s |   27.72 M/s  2.310 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  14.17 build   2.52 first  0.9185 run   0.7442 s |   15.48 M/s  1.290 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.87 build  14.86 first  0.2785 run   0.1707 s |    6.20 M/s  0.517 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.97 build  25.01 first  0.7438 run   0.5961 s |    4.48 M/s  0.373 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host openblas new round 4: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=openblas  (julia -t auto -O3)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.64 build   1.14 first  0.0184 run   0.0045 s |   13.77 M/s  1.147 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.66 build   4.25 first  0.0842 run   0.0170 s |    9.38 M/s  0.782 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.56 build   0.60 first  0.0278 run   0.0094 s |   32.32 M/s  2.693 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.29 build   2.46 first  0.1564 run   0.0583 s |   17.42 M/s  1.452 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.72 build   0.68 first  0.3155 run   0.1096 s |   30.18 M/s  2.515 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  14.57 build   2.46 first  0.9329 run   0.7589 s |   15.18 M/s  1.265 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.85 build  14.71 first  0.3178 run   0.1710 s |    6.19 M/s  0.516 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.96 build  25.39 first  0.7081 run   0.6057 s |    4.41 M/s  0.367 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== host openblas p2 round 4: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=estimate blas=openblas  (julia -t auto -O3)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+wisdom of Stokeslet3D for ("host", 12, "Float64", "libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14), scaled
+paper     tol 1e-03 estimate  | q  8 n 10 p6    rt 6.3e-02 | L  4 leaves      120 N      61440 | plan   0.57 build   0.99 first  0.0244 run   0.0042 s |   14.76 M/s  1.230 /core | off  0.27 tol·scale | pred run   0.0045 off  0.84 (shipped)
+paper     tol 1e-05 estimate  | q 11 n 14 p8    rt 1.6e-03 | L  4 leaves      120 N     159720 | plan   0.64 build   4.15 first  0.1940 run   0.0174 s |    9.19 M/s  0.766 /core | off  0.05 tol·scale | pred run   0.0110 off  0.16 (shipped)
+two       tol 1e-03 estimate  | q  7 n  8 p4    rt 2.1e-03 | L  6 leaves      883 N     302869 | plan   0.69 build   0.64 first  0.0379 run   0.0083 s |   36.56 M/s  3.047 /core | off  0.31 tol·scale | pred run   0.0102 off  0.97 (shipped)
+two       tol 1e-05 estimate  | q 10 n 12 p6    rt 2.2e-05 | L  6 leaves     1016 N    1016000 | plan   1.27 build   2.45 first  0.1493 run   0.0562 s |   18.07 M/s  1.506 /core | off  0.31 tol·scale | pred run   0.0396 off  1.00 (shipped)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.69 build   0.62 first  0.2738 run   0.1130 s |   29.26 M/s  2.439 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+many      tol 1e-05 estimate  | q  9 n 11 p6    rt 5.9e-05 | L  9 leaves    15800 N   11518200 | plan  14.40 build   2.46 first  0.9109 run   0.7433 s |   15.50 M/s  1.291 /core | off  0.60 tol·scale | pred run   0.5166 off  0.99 (shipped)
+flow      tol 1e-03 estimate  | q  9 n 11 p6    rt 7.4e-03 | L  5 leaves      484 N    1058508 | plan   2.74 build  14.55 first  0.3095 run   0.1617 s |    6.54 M/s  0.545 /core | off  0.48 tol·scale | pred run   0.0981 off  0.88 (shipped)
+flow      tol 1e-05 estimate  | q 10 n 12 p8    rt 6.2e-05 | L  6 leaves      890 N    2670000 | plan   3.91 build  24.47 first  0.7472 run   0.5943 s |    4.49 M/s  0.374 /core | off  0.41 tol·scale | pred run   0.3504 off  0.92 (shipped)
+
+==== ka openblas new round 1: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=rule device=ka_cpu blas=openblas  (julia -t auto -O3)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.11 first  0.0240 run   0.0062 s |   19.73 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   0.99 first  0.4594 run   0.0433 s |    8.70 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.05 first  0.0400 run   0.0107 s |   17.49 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   1.02 first  0.2762 run   0.1369 s |    6.92 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.35 first  0.3090 run   0.1520 s |   16.62 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.99 first  2.1182 run   1.7527 s |    5.38 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   3.29 first  0.3505 run   0.1891 s |    3.00 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build  11.14 first  3.1356 run   2.6182 s |    1.06 M/s | off  0.44 tol·scale
+
+==== ka openblas old round 1: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=rule device=ka_cpu blas=openblas  (julia -t auto -O3)
+==== FLEXIBLEFMM_THREADS=measure (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.11 first  0.0306 run   0.0069 s |   17.66 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   0.97 first  0.4702 run   0.0431 s |    8.75 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.05 first  0.0319 run   0.0102 s |   18.48 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.94 first  0.2708 run   0.1344 s |    7.04 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.35 first  0.3337 run   0.1613 s |   15.66 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.99 first  1.9024 run   1.6670 s |    5.66 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   3.04 first  0.3400 run   0.1763 s |    3.22 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   9.82 first  2.9100 run   2.4189 s |    1.15 M/s | off  0.44 tol·scale
+
+==== ka openblas p2 round 1: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=rule device=ka_cpu blas=openblas  (julia -t auto -O3)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.11 first  0.0306 run   0.0054 s |   22.62 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   0.93 first  0.4571 run   0.0377 s |   10.00 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.05 first  0.0343 run   0.0104 s |   18.06 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.99 first  0.2291 run   0.1246 s |    7.60 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.32 first  0.2701 run   0.1454 s |   17.38 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.87 first  1.7860 run   1.5934 s |    5.92 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   3.23 first  0.3150 run   0.1817 s |    3.12 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build  10.37 first  2.6952 run   2.3172 s |    1.20 M/s | off  0.44 tol·scale
+
+==== ka openblas new round 2: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=rule device=ka_cpu blas=openblas  (julia -t auto -O3)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.11 first  0.0252 run   0.0061 s |   20.00 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   1.01 first  0.4864 run   0.0414 s |    9.10 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.05 first  0.0289 run   0.0104 s |   18.08 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   1.03 first  0.2416 run   0.1230 s |    7.70 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.30 first  0.2808 run   0.1489 s |   16.96 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.83 first  1.5778 run   1.4320 s |    6.59 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   3.22 first  0.3352 run   0.1859 s |    3.05 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build  10.39 first  2.5191 run   2.2138 s |    1.26 M/s | off  0.44 tol·scale
+
+==== ka openblas old round 2: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=rule device=ka_cpu blas=openblas  (julia -t auto -O3)
+==== FLEXIBLEFMM_THREADS=measure (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.11 first  0.0275 run   0.0061 s |   19.95 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   0.94 first  0.4693 run   0.0420 s |    8.97 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.05 first  0.0396 run   0.0110 s |   17.02 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.95 first  0.2595 run   0.1229 s |    7.70 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.29 first  0.3196 run   0.1440 s |   17.55 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.77 first  1.5103 run   1.3239 s |    7.13 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   2.98 first  0.3396 run   0.1963 s |    2.89 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   9.67 first  2.5607 run   2.2563 s |    1.23 M/s | off  0.44 tol·scale
+
+==== ka openblas p2 round 2: bench/volume/bench.jl problem=paper,two,many,flow tol=1e-3,1e-5 plan=rule device=ka_cpu blas=openblas  (julia -t auto -O3)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+paper     tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  5 leaves      568 N     122688 | plan   0.00 build   0.13 first  0.0287 run   0.0054 s |   22.75 M/s | off  0.62 tol·scale
+paper     tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  5 leaves      736 N     376832 | plan   0.00 build   0.93 first  0.4510 run   0.0376 s |   10.03 M/s | off  0.63 tol·scale
+two       tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  6 leaves      869 N     187704 | plan   0.00 build   0.04 first  0.0228 run   0.0097 s |   19.42 M/s | off  0.38 tol·scale
+two       tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  7 leaves     1849 N     946688 | plan   0.00 build   0.99 first  0.2443 run   0.1200 s |    7.89 M/s | off  0.37 tol·scale
+many      tol 1e-03 rule      | q  6 n  - p4    rt 1.0e-02 | L  8 leaves    11698 N    2526768 | plan   0.00 build   0.29 first  0.2567 run   0.1356 s |   18.63 M/s | off  0.70 tol·scale
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   1.72 first  1.4529 run   1.3633 s |    6.92 M/s | off  0.80 tol·scale
+flow      tol 1e-03 rule      | q  6 n  - p6    rt 1.0e-02 | L  6 leaves      876 N     567648 | plan   0.00 build   2.94 first  0.2896 run   0.1670 s |    3.40 M/s | off  0.61 tol·scale
+flow      tol 1e-05 rule      | q  8 n  - p8    rt 1.0e-04 | L  7 leaves     1814 N    2786304 | plan   0.00 build   9.48 first  2.3129 run   2.0511 s |    1.36 M/s | off  0.44 tol·scale
+
+==== part openblas new round 1: bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace,stokes fast=true method=bb:4,bb:6 blas=openblas  (julia -t auto)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree    66.0 | first   371.1 | up     2.9 | down    20.3 | self   329.9 | matvec   353.1 ms (  236 kpts/s/core) | with tree   419.1 ms (  199)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    40.5 | first   409.4 | up     7.6 | down    53.4 | self   347.2 | matvec   408.1 ms (  204 kpts/s/core) | with tree   448.6 ms (  186)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    31.4 | first  1067.1 | up     6.1 | down   104.5 | self   974.8 | matvec  1085.3 ms (   77 kpts/s/core) | with tree  1116.7 ms (   75)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    36.9 | first  1401.4 | up    29.9 | down   389.2 | self  1006.0 | matvec  1425.1 ms (   58 kpts/s/core) | with tree  1462.0 ms (   57)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    14.3 | first   376.3 | up     3.2 | down    15.0 | self   373.1 | matvec   391.3 ms (  213 kpts/s/core) | with tree   405.6 ms (  205)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    82.1 | first   438.2 | up    14.5 | down    41.4 | self   357.6 | matvec   413.5 ms (  202 kpts/s/core) | with tree   495.6 ms (  168)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    22.9 | first  1125.1 | up    11.7 | down    67.7 | self  1045.6 | matvec  1125.0 ms (   74 kpts/s/core) | with tree  1147.9 ms (   73)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    14.5 | first  1407.5 | up    73.3 | down   275.0 | self  1020.2 | matvec  1368.5 ms (   61 kpts/s/core) | with tree  1383.0 ms (   60)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree    74.2 | first   538.9 | up     6.4 | down    48.0 | self   469.0 | matvec   523.4 ms (  159 kpts/s/core) | with tree   597.6 ms (  139)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree    70.9 | first   736.7 | up    34.0 | down   175.4 | self   468.6 | matvec   678.0 ms (  123 kpts/s/core) | with tree   748.9 ms (  111)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree    42.8 | first  1625.4 | up    27.8 | down   307.8 | self  1277.6 | matvec  1613.1 ms (   52 kpts/s/core) | with tree  1655.9 ms (   50)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree    69.2 | first  2703.3 | up   210.9 | down  1127.5 | self  1317.1 | matvec  2655.5 ms (   31 kpts/s/core) | with tree  2724.7 ms (   31)
+
+==== part openblas old round 1: bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace,stokes fast=true method=bb:4,bb:6 blas=openblas  (julia -t auto)
+==== FLEXIBLEFMM_THREADS=measure, FLEXIBLEFMM_PRODUCTS=blas (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree    70.1 | first   507.6 | up     3.3 | down    43.8 | self   342.1 | matvec   389.2 ms (  214 kpts/s/core) | with tree   459.2 ms (  181)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    24.2 | first   547.0 | up     9.2 | down   111.8 | self   347.3 | matvec   468.4 ms (  178 kpts/s/core) | with tree   492.6 ms (  169)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    11.2 | first  1257.9 | up     7.2 | down   166.9 | self   984.4 | matvec  1158.4 ms (   72 kpts/s/core) | with tree  1169.6 ms (   71)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    13.2 | first  1587.9 | up    32.2 | down   491.0 | self   986.2 | matvec  1509.3 ms (   55 kpts/s/core) | with tree  1522.5 ms (   55)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    28.5 | first   511.7 | up     3.8 | down    26.4 | self   357.1 | matvec   387.3 ms (  215 kpts/s/core) | with tree   415.8 ms (  200)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    64.4 | first   614.3 | up    16.7 | down    81.2 | self   354.9 | matvec   452.7 ms (  184 kpts/s/core) | with tree   517.1 ms (  161)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    66.6 | first  1256.7 | up    13.7 | down   113.7 | self  1040.9 | matvec  1168.3 ms (   71 kpts/s/core) | with tree  1234.9 ms (   67)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    37.0 | first  1697.1 | up    64.0 | down   332.1 | self  1034.8 | matvec  1430.9 ms (   58 kpts/s/core) | with tree  1467.9 ms (   57)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree   205.1 | first   809.7 | up    10.7 | down    80.4 | self   435.8 | matvec   526.9 ms (  158 kpts/s/core) | with tree   732.0 ms (  114)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   103.7 | first   935.3 | up    45.0 | down   258.5 | self   433.5 | matvec   737.1 ms (  113 kpts/s/core) | with tree   840.8 ms (   99)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree   164.6 | first  1918.3 | up    28.3 | down   415.0 | self  1242.0 | matvec  1685.4 ms (   49 kpts/s/core) | with tree  1850.0 ms (   45)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   143.6 | first  2987.9 | up   171.6 | down  1300.0 | self  1268.7 | matvec  2740.3 ms (   30 kpts/s/core) | with tree  2883.9 ms (   29)
+
+==== part openblas p2 round 1: bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace,stokes fast=true method=bb:4,bb:6 blas=openblas  (julia -t auto)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree    53.8 | first   564.9 | up     2.5 | down    19.8 | self   302.3 | matvec   324.7 ms (  257 kpts/s/core) | with tree   378.5 ms (  220)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    30.9 | first   393.0 | up     5.8 | down    53.9 | self   335.4 | matvec   395.1 ms (  211 kpts/s/core) | with tree   426.0 ms (  196)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    33.5 | first  1050.1 | up     6.3 | down   108.2 | self   916.9 | matvec  1031.3 ms (   81 kpts/s/core) | with tree  1064.8 ms (   78)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    13.3 | first  1389.5 | up    27.8 | down   387.3 | self   946.2 | matvec  1361.2 ms (   61 kpts/s/core) | with tree  1374.5 ms (   61)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    13.4 | first   357.6 | up     3.0 | down    13.1 | self   345.4 | matvec   361.4 ms (  231 kpts/s/core) | with tree   374.8 ms (  222)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    17.0 | first   418.0 | up    12.5 | down    42.9 | self   361.0 | matvec   416.4 ms (  200 kpts/s/core) | with tree   433.4 ms (  192)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    28.8 | first  1126.8 | up    10.4 | down    64.9 | self   950.2 | matvec  1025.5 ms (   81 kpts/s/core) | with tree  1054.3 ms (   79)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    31.0 | first  1379.7 | up    66.3 | down   256.0 | self   982.6 | matvec  1304.8 ms (   64 kpts/s/core) | with tree  1335.8 ms (   62)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree    80.2 | first   536.2 | up     5.7 | down    47.7 | self   431.1 | matvec   484.6 ms (  172 kpts/s/core) | with tree   564.8 ms (  148)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree    85.3 | first   692.0 | up    35.9 | down   171.2 | self   437.3 | matvec   644.4 ms (  129 kpts/s/core) | with tree   729.8 ms (  114)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree    41.9 | first  1707.2 | up    26.7 | down   315.4 | self  1276.9 | matvec  1619.0 ms (   51 kpts/s/core) | with tree  1660.9 ms (   50)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree    65.6 | first  2838.2 | up   226.9 | down  1167.5 | self  1288.3 | matvec  2682.8 ms (   31 kpts/s/core) | with tree  2748.4 ms (   30)
+
+==== part openblas new round 2: bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace,stokes fast=true method=bb:4,bb:6 blas=openblas  (julia -t auto)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree    48.6 | first   379.0 | up     2.7 | down    20.5 | self   339.8 | matvec   363.0 ms (  230 kpts/s/core) | with tree   411.6 ms (  202)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    33.9 | first   409.6 | up     7.2 | down    54.3 | self   387.9 | matvec   449.4 ms (  185 kpts/s/core) | with tree   483.3 ms (  172)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    32.4 | first  1169.5 | up     5.7 | down   110.4 | self  1024.7 | matvec  1140.8 ms (   73 kpts/s/core) | with tree  1173.2 ms (   71)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    11.5 | first  1484.8 | up    31.1 | down   414.9 | self  1025.1 | matvec  1471.1 ms (   57 kpts/s/core) | with tree  1482.6 ms (   56)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    22.7 | first   393.1 | up     3.3 | down    15.1 | self   377.8 | matvec   396.3 ms (  210 kpts/s/core) | with tree   419.0 ms (  199)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    47.6 | first   506.2 | up    14.4 | down    45.6 | self   371.0 | matvec   431.1 ms (  193 kpts/s/core) | with tree   478.7 ms (  174)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    23.5 | first  1199.8 | up    11.3 | down    67.1 | self  1038.8 | matvec  1117.1 ms (   75 kpts/s/core) | with tree  1140.6 ms (   73)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    19.5 | first  1498.3 | up    71.6 | down   283.5 | self  1059.9 | matvec  1415.0 ms (   59 kpts/s/core) | with tree  1434.5 ms (   58)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree    94.5 | first   562.1 | up     6.5 | down    52.0 | self   475.3 | matvec   533.8 ms (  156 kpts/s/core) | with tree   628.2 ms (  133)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree    45.0 | first   741.5 | up    36.9 | down   186.3 | self   474.3 | matvec   697.5 ms (  119 kpts/s/core) | with tree   742.5 ms (  112)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree    73.2 | first  1720.8 | up    28.7 | down   315.6 | self  1308.2 | matvec  1652.4 ms (   50 kpts/s/core) | with tree  1725.6 ms (   48)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree    78.1 | first  2817.8 | up   210.9 | down  1178.7 | self  1317.4 | matvec  2706.9 ms (   31 kpts/s/core) | with tree  2785.0 ms (   30)
+
+==== part openblas old round 2: bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace,stokes fast=true method=bb:4,bb:6 blas=openblas  (julia -t auto)
+==== FLEXIBLEFMM_THREADS=measure, FLEXIBLEFMM_PRODUCTS=blas (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree    71.1 | first   576.6 | up     3.0 | down    54.9 | self   356.4 | matvec   414.4 ms (  201 kpts/s/core) | with tree   485.5 ms (  172)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    14.4 | first   649.3 | up     9.3 | down   102.9 | self   378.0 | matvec   490.2 ms (  170 kpts/s/core) | with tree   504.6 ms (  165)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    19.1 | first  1396.4 | up     7.2 | down   177.2 | self   968.6 | matvec  1153.0 ms (   72 kpts/s/core) | with tree  1172.0 ms (   71)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    23.1 | first  1728.7 | up    31.2 | down   489.0 | self  1056.2 | matvec  1576.3 ms (   53 kpts/s/core) | with tree  1599.4 ms (   52)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    59.7 | first   495.5 | up     4.0 | down    26.7 | self   380.7 | matvec   411.4 ms (  203 kpts/s/core) | with tree   471.2 ms (  177)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    96.7 | first   532.8 | up    17.9 | down    81.4 | self   365.8 | matvec   465.1 ms (  179 kpts/s/core) | with tree   561.8 ms (  148)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    91.8 | first  1278.5 | up    17.3 | down    99.6 | self  1072.9 | matvec  1189.9 ms (   70 kpts/s/core) | with tree  1281.7 ms (   65)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    88.5 | first  1630.1 | up    61.0 | down   385.3 | self  1099.9 | matvec  1546.2 ms (   54 kpts/s/core) | with tree  1634.6 ms (   51)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree   227.2 | first   683.6 | up    11.6 | down   111.2 | self   457.5 | matvec   580.3 ms (  144 kpts/s/core) | with tree   807.4 ms (  103)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree   165.6 | first  1092.4 | up    48.2 | down   274.1 | self   485.2 | matvec   807.5 ms (  103 kpts/s/core) | with tree   973.1 ms (   86)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree   152.0 | first  1965.2 | up    47.7 | down   443.8 | self  1334.1 | matvec  1825.6 ms (   46 kpts/s/core) | with tree  1977.7 ms (   42)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree   138.6 | first  3309.4 | up   218.9 | down  1434.7 | self  1332.7 | matvec  2986.3 ms (   28 kpts/s/core) | with tree  3125.0 ms (   27)
+
+==== part openblas p2 round 2: bench/bench.jl dim=3 N=1000000 ppl=800 kernel=laplace,stokes fast=true method=bb:4,bb:6 blas=openblas  (julia -t auto)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+cores assumed for the rates: 12, dimension: 3, precision: Float64
+Laplace fast BB4 / uniform           ppl=800  N=1000000   5 lev | tree    45.6 | first   577.1 | up     2.7 | down    20.6 | self   330.8 | matvec   354.2 ms (  235 kpts/s/core) | with tree   399.8 ms (  208)
+Laplace fast BB6 / uniform           ppl=800  N=1000000   5 lev | tree    17.6 | first   416.2 | up     7.4 | down    59.2 | self   353.8 | matvec   420.4 ms (  198 kpts/s/core) | with tree   438.0 ms (  190)
+Stokes fast BB4 / uniform            ppl=800  N=1000000   5 lev | tree    31.7 | first  1163.2 | up     6.1 | down   115.8 | self   996.4 | matvec  1118.2 ms (   75 kpts/s/core) | with tree  1150.0 ms (   72)
+Stokes fast BB6 / uniform            ppl=800  N=1000000   5 lev | tree    13.8 | first  1524.1 | up    27.4 | down   387.6 | self  1043.0 | matvec  1458.1 ms (   57 kpts/s/core) | with tree  1471.9 ms (   57)
+Laplace fast BB4 / circle            ppl=800  N=1000000   6 lev | tree    13.4 | first   398.9 | up     3.4 | down    13.9 | self   383.5 | matvec   400.7 ms (  208 kpts/s/core) | with tree   414.2 ms (  201)
+Laplace fast BB6 / circle            ppl=800  N=1000000   6 lev | tree    20.7 | first   451.9 | up    13.8 | down    41.3 | self   376.1 | matvec   431.1 ms (  193 kpts/s/core) | with tree   451.9 ms (  184)
+Stokes fast BB4 / circle             ppl=800  N=1000000   6 lev | tree    14.3 | first  1214.4 | up    11.0 | down    65.2 | self  1074.4 | matvec  1150.6 ms (   72 kpts/s/core) | with tree  1164.9 ms (   72)
+Stokes fast BB6 / circle             ppl=800  N=1000000   6 lev | tree    32.0 | first  1524.1 | up    72.8 | down   276.2 | self  1089.2 | matvec  1438.2 ms (   58 kpts/s/core) | with tree  1470.2 ms (   57)
+Laplace fast BB4 / clustered         ppl=800  N=1000000   9 lev | tree    92.5 | first   557.3 | up     6.3 | down    48.8 | self   486.3 | matvec   541.5 ms (  154 kpts/s/core) | with tree   634.0 ms (  131)
+Laplace fast BB6 / clustered         ppl=800  N=1000000   9 lev | tree    44.6 | first   723.4 | up    36.0 | down   178.4 | self   481.2 | matvec   695.6 ms (  120 kpts/s/core) | with tree   740.2 ms (  113)
+Stokes fast BB4 / clustered          ppl=800  N=1000000   9 lev | tree    59.8 | first  1710.7 | up    29.3 | down   313.9 | self  1328.6 | matvec  1671.8 ms (   50 kpts/s/core) | with tree  1731.7 ms (   48)
+Stokes fast BB6 / clustered          ppl=800  N=1000000   9 lev | tree    51.6 | first  2777.8 | up   204.1 | down  1146.5 | self  1343.0 | matvec  2693.6 ms (   31 kpts/s/core) | with tree  2745.1 ms (   30)
+
+==== ka_near_host openblas new: bench/method_comparison/ka_near_host.jl  (OPENBLAS_THREAD_TIMEOUT=4, julia -t auto)
+==== threadteams as it is (4213943)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | leaves    120 nq  256 | host     4.17 | KA     4.24 (near    1.84) | KA kernels     6.11 (near    4.84) | KA + host near     4.11 (near    1.95) ms | KA/host 1.01, kernels 1.46, + host near 0.98 | diff 8.0e-16 8.0e-16, vs host 1.4e-15
+two    tol 1e-05 | leaves   1016 nq  425 | host    42.41 | KA    47.72 (near   37.50) | KA kernels    87.39 (near   56.95) | KA + host near    58.22 (near   32.25) ms | KA/host 1.13, kernels 2.06, + host near 1.37 | diff 7.7e-16 8.5e-16, vs host 1.5e-15
+many   tol 1e-05 | leaves  15800 nq  334 | host   673.03 | KA   769.56 (near  419.86) | KA kernels   903.52 (near  464.00) | KA + host near   722.26 (near  368.03) ms | KA/host 1.14, kernels 1.34, + host near 1.07 | diff 7.4e-16 9.4e-16, vs host 1.7e-15
+flow   tol 1e-05 | leaves    890 nq 1275 | host   570.16 | KA   857.27 (near  321.00) | KA kernels   771.90 (near  299.66) | KA + host near   821.01 (near  272.76) ms | KA/host 1.50, kernels 1.35, + host near 1.44 | diff 1.1e-15 9.7e-16, vs host 1.1e-13
+
+==== ka_near_host openblas old: bench/method_comparison/ka_near_host.jl  (OPENBLAS_THREAD_TIMEOUT=4, julia -t auto)
+==== FLEXIBLEFMM_THREADS=measure (the earlier schedule)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | leaves    120 nq  256 | host     4.92 | KA     5.78 (near    2.63) | KA kernels     7.61 (near    5.57) | KA + host near     5.62 (near    1.96) ms | KA/host 1.17, kernels 1.55, + host near 1.14 | diff 8.3e-16 7.5e-16, vs host 1.1e-15
+two    tol 1e-05 | leaves   1016 nq  425 | host    48.41 | KA    63.17 (near   38.64) | KA kernels    81.04 (near   50.40) | KA + host near    60.79 (near   31.75) ms | KA/host 1.31, kernels 1.67, + host near 1.26 | diff 9.9e-16 8.4e-16, vs host 1.2e-15
+many   tol 1e-05 | leaves  15800 nq  334 | host   635.91 | KA   814.09 (near  412.22) | KA kernels   894.05 (near  516.75) | KA + host near   730.15 (near  354.28) ms | KA/host 1.28, kernels 1.41, + host near 1.15 | diff 7.1e-16 8.9e-16, vs host 1.3e-15
+flow   tol 1e-05 | leaves    890 nq 1275 | host   532.64 | KA   812.48 (near  322.12) | KA kernels   796.52 (near  342.94) | KA + host near   773.45 (near  284.81) ms | KA/host 1.53, kernels 1.50, + host near 1.45 | diff 9.8e-16 1.1e-15, vs host 6.8e-14
+
+==== ka_near_host openblas p2: bench/method_comparison/ka_near_host.jl  (OPENBLAS_THREAD_TIMEOUT=4, julia -t auto)
+==== 4213943 with the _threads_run fix of src/util.jl (the diff at the end of docs/notes/mac_handoff.md)
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT 4, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+paper  tol 1e-03 | leaves    120 nq  256 | host     4.44 | KA     5.03 (near    1.87) | KA kernels     7.46 (near    5.50) | KA + host near     4.81 (near    1.88) ms | KA/host 1.13, kernels 1.68, + host near 1.08 | diff 7.3e-16 7.3e-16, vs host 1.1e-15
+two    tol 1e-05 | leaves   1016 nq  425 | host    51.45 | KA    55.71 (near   30.79) | KA kernels    81.01 (near   52.05) | KA + host near    63.96 (near   31.98) ms | KA/host 1.08, kernels 1.57, + host near 1.24 | diff 9.3e-16 1.3e-15, vs host 1.8e-15
+many   tol 1e-05 | leaves  15800 nq  334 | host   615.77 | KA   766.81 (near  379.33) | KA kernels   908.76 (near  506.11) | KA + host near   773.88 (near  369.41) ms | KA/host 1.25, kernels 1.48, + host near 1.26 | diff 5.9e-16 8.5e-16, vs host 1.6e-15
+flow   tol 1e-05 | leaves    890 nq 1275 | host   544.93 | KA   778.43 (near  302.34) | KA kernels   855.81 (near  325.10) | KA + host near   745.90 (near  278.79) ms | KA/host 1.43, kernels 1.57, + host near 1.37 | diff 1.0e-15 9.3e-16, vs host 8.0e-14
+
+# The spin-time checks (ThreadTeams.set_spin_time!, default 100e-6), on the two cases step 4 found slower than the
+# earlier schedule: the host box code, many 1e-3, Accelerate (two rounds), and the CPU backend, many 1e-5, OpenBLAS.
+# Each a fresh process of bench/volume/bench.jl with that one case; 'old' is FLEXIBLEFMM_THREADS=measure.
+
+==== host_acc_many_default_r1
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.04 build   0.38 first  0.2006 run   0.1141 s |   29.00 M/s  2.416 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+
+==== host_acc_many_spin0_r1
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.07 build   0.39 first  0.1682 run   0.1089 s |   30.38 M/s  2.532 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+
+==== host_acc_many_spin1e-5_r1
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.02 build   0.38 first  0.1833 run   0.1101 s |   30.03 M/s  2.503 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+
+==== host_acc_many_old_r1
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.49 build   0.41 first  0.1705 run   0.1221 s |   27.08 M/s  2.257 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+
+==== host_acc_many_default_r2
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.23 build   0.38 first  0.1986 run   0.1249 s |   26.47 M/s  2.206 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+
+==== host_acc_many_spin0_r2
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.43 build   0.41 first  0.2150 run   0.1272 s |   25.99 M/s  2.166 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+
+==== host_acc_many_spin1e-5_r2
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   6.14 build   0.41 first  0.1842 run   0.1232 s |   26.84 M/s  2.237 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+
+==== host_acc_many_old_r2
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (Accelerate), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, the host in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 1 round(s); rates per core over 12 cores
+wisdom of Laplace3D for ("host", 12, "Float64", "Accelerate+libopenblas64_.dylib"): the shipped BoxWisdom(host, 12 threads, Float64, Apple M3 Max, 2026-12-08: 17 bases, p 4 6 8 10 12 14)
+many      tol 1e-03 estimate  | q  6 n  7 p4    rt 4.3e-03 | L  9 leaves    15310 N    3306960 | plan   4.52 build   0.39 first  0.2025 run   0.1262 s |   26.20 M/s  2.183 /core | off  0.53 tol·scale | pred run   0.1446 off  1.00 (shipped)
+
+==== ka_ob_many_default
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   2.67 first  2.1813 run   1.6230 s |    5.81 M/s | off  0.80 tol·scale
+
+==== ka_ob_many_spin0
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   2.03 first  1.8928 run   1.4818 s |    6.37 M/s | off  0.80 tol·scale
+
+==== ka_ob_many_old
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+box code: dimension 3, ka_cpu in Float64, threaded refinement true, levels 3 to 20; run: best of ≥ 3 and 0.5 s, 3 round(s); rates per core over 12 cores
+many      tol 1e-05 rule      | q  8 n  - p6    rt 1.0e-04 | L  9 leaves    18432 N    9437184 | plan   0.00 build   2.13 first  2.2144 run   1.6687 s |    5.66 M/s | off  0.80 tol·scale

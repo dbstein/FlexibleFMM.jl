@@ -1,6 +1,4 @@
-# Measured: 76 s first run in a fresh session after testutils.jl, 7.2 s second (12 threads), before
-# the black box's extended Stokeslet and the self evaluation's two paths; with them, 293 s first run on 96
-# threads of a Genoa node (about 3.5 times the Mac's for the same files).
+# Measured: 172 s first run in a fresh session after testutils.jl, 9.7 s second (12 threads).
 # The device passes beyond the main suite's smoke set; run when device code changes:
 # a kernel without rotational covariance (one dense operator per far offset, the square method and
 # circles), the black box's exact translations by class (Laplace 3D, charges and dipoles) and its

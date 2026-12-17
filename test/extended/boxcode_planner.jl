@@ -1,5 +1,5 @@
-# Measured 35 s (4 threads, load 13, after testutils), before the black box's plan; with it, 179 s first run on 96
-# threads of a Genoa node. The path is covered in the main suite by test_plan.jl, the set named below.
+# Measured: 114 s first run in a fresh session after testutils.jl, 39 s second (12 threads). The path is
+# covered in the main suite by test_plan.jl, the set named below.
 # The planner at every order, Laplace: its promise on the host at 1e-4 and 1e-6 and on the CPU's device
 # in Float32 at 1e-4; the solves over every order (the default `orders`); BoxCode's `plan` at orders 8 and 9; the black
 # box planned alone at 1e-6, and among both methods, on every order. The main

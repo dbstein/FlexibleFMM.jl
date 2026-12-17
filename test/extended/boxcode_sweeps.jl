@@ -1,5 +1,5 @@
-# Measured 26 s (4 threads, load 6, after testutils), before the black box's floor and ranks; with them, 152 s
-# first run on 96 threads of a Genoa node. The path is covered in the main suite by test_boxcode.jl, the set named below.
+# Measured: 90 s first run in a fresh session after testutils.jl, 6.0 s second (12 threads). The path is
+# covered in the main suite by test_boxcode.jl, the set named below.
 # The box code's sweeps in 2D, Laplace: the orders, methods and node kinds of the exact polynomial, and
 # every method at every tolerance; and the axes' refinement at order 5. The main suite runs one point of each
 # (test_boxcode.jl: "a polynomial density … integrated exactly", "a tolerance in, that accuracy out", "a degree n ≥ q

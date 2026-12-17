@@ -74,7 +74,8 @@ global ok &= r2
 
 # 3. GEMM graphs added by plans rebuilt for moving points, against the new GEMM
 # shapes of the per-level buffers with their column counts padded and unpadded
-graphs() = length(Metal.MPSGraphs._matmul_graph_cache)
+graphs() = isdefined(Metal.MPSGraphs, :_matmul_graph_cache) ? length(Metal.MPSGraphs._matmul_graph_cache) :
+    count(k -> k[2] isa Metal.MPSGraphs.MatmulGraphKey, keys(Metal.MPSGraphs.graph_cache))   # Metal 1.13: one cache of all graphs, keyed by (device, key)
 families(p) = [(f, c) for l in 1:p.nlevels for (f, c) in ((:up, length(p.s2m_nodes[l])), (:m2m, l < p.nlevels ? p.nl[l+1] ÷ 8 : 1),
                                                          (:l2l, p.nl[l] ÷ 8), (:down, length(p.leaf_nodes[l])))]
 gemms(s) = sum(f in (:up, :down) ? 2 : 1 for (f, _) in s; init=0)          # the pseudo-inverse stages are two GEMMs

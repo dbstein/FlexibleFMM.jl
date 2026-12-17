@@ -1,0 +1,81 @@
+# bench/method_comparison/threads_compile.jl and threads_loop_overhead.jl on the M3 Max (12 threads), 2026-12-17,
+# fresh processes: threadteams (4213943) on the pool and with FLEXIBLEFMM_THREADS=measure; with the minimal fix
+# (_LoopBody in _team_range); with the _threads_run fix (the diff at the end of docs/notes/mac_handoff.md).
+
+==== threads_compile.jl, threadteams, round 1
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule teams: a new loop's first call 457.0 ms (median of 23; in Float32, another type combination, 446.3 ms), its second 10.4 µs
+
+==== threads_compile.jl, threadteams, FLEXIBLEFMM_THREADS=measure, round 1
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule dynamic: a new loop's first call 451.8 ms (median of 23; in Float32, another type combination, 456.8 ms), its second 125.9 µs
+
+==== threads_compile.jl, minimal fix, round 1
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule teams: a new loop's first call 84.6 ms (median of 23; in Float32, another type combination, 84.3 ms), its second 18.0 µs
+
+==== threads_compile.jl, _threads_run fix, round 1
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule teams: a new loop's first call 8.4 ms (median of 23; in Float32, another type combination, 7.7 ms), its second 6.7 µs
+
+==== threads_compile.jl, threadteams, round 2
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule teams: a new loop's first call 455.8 ms (median of 23; in Float32, another type combination, 455.2 ms), its second 15.5 µs
+
+==== threads_compile.jl, threadteams, FLEXIBLEFMM_THREADS=measure, round 2
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule static: a new loop's first call 448.6 ms (median of 23; in Float32, another type combination, 457.5 ms), its second 32.5 µs
+
+==== threads_compile.jl, minimal fix, round 2
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule teams: a new loop's first call 83.9 ms (median of 23; in Float32, another type combination, 83.4 ms), its second 6.5 µs
+
+==== threads_compile.jl, _threads_run fix, round 2
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule teams: a new loop's first call 7.9 ms (median of 23; in Float32, another type combination, 7.6 ms), its second 5.9 µs
+
+==== threads_compile.jl, _threads_run fix, FLEXIBLEFMM_THREADS=measure
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule dynamic: a new loop's first call 7.6 ms (median of 23; in Float32, another type combination, 7.5 ms), its second 24.9 µs
+
+==== threads_loop_overhead.jl, threadteams, round 1
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule teams
+12 iterations            median     1.79 µs (10th percentile     1.62),      0 bytes a call
+1000 iterations          median     3.75 µs (10th percentile     2.38),      0 bytes a call
+600 nested loops of 100  median     7.54 µs (10th percentile     6.33),      0 bytes a call
+
+==== threads_loop_overhead.jl, minimal fix, round 1
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule teams
+12 iterations            median     2.04 µs (10th percentile     1.58),     32 bytes a call
+1000 iterations          median     3.75 µs (10th percentile     2.96),   1776 bytes a call
+600 nested loops of 100  median     7.12 µs (10th percentile     6.54),  19728 bytes a call
+
+==== threads_loop_overhead.jl, _threads_run fix, round 1
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule teams
+12 iterations            median     2.17 µs (10th percentile     1.79),     32 bytes a call
+1000 iterations          median     3.75 µs (10th percentile     2.79),   1616 bytes a call
+600 nested loops of 100  median     7.71 µs (10th percentile     6.92),  19760 bytes a call
+
+==== threads_loop_overhead.jl, threadteams, round 2
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule teams
+12 iterations            median     1.46 µs (10th percentile     1.29),      0 bytes a call
+1000 iterations          median     3.67 µs (10th percentile     2.42),      0 bytes a call
+600 nested loops of 100  median     6.50 µs (10th percentile     5.50),      0 bytes a call
+
+==== threads_loop_overhead.jl, minimal fix, round 2
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule teams
+12 iterations            median     1.58 µs (10th percentile     1.42),     32 bytes a call
+1000 iterations          median     3.88 µs (10th percentile     3.00),   1616 bytes a call
+600 nested loops of 100  median     7.42 µs (10th percentile     6.71),  19824 bytes a call
+
+==== threads_loop_overhead.jl, _threads_run fix, round 2
+CPU apple-m3 (12 hardware threads, code for native), Julia threads 12, GC threads 12, BLAS threads 12 (OpenBLAS core neoversen1), FFTW threads 1 (the package transforms box by box on Julia threads), KernelAbstractions CPU backend POCLBackend; OPENBLAS_THREAD_TIMEOUT unset, OMP_NUM_THREADS unset, OMP_WAIT_POLICY unset
+schedule teams
+12 iterations            median     1.88 µs (10th percentile     1.54),     32 bytes a call
+1000 iterations          median     3.92 µs (10th percentile     2.92),   1552 bytes a call
+600 nested loops of 100  median     7.17 µs (10th percentile     6.38),  19824 bytes a call
