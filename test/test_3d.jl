@@ -1,19 +1,32 @@
 # Three dimensions: the 3D kernels (Laplace, Helmholtz, Yukawa, and Stokes in
-# JellySim's conventions), the tree and interaction lists on 3D point sets, the cube
-# method's operators over all 316 far offsets, end-to-end comparisons with direct
-# sums, analytic sphere tests, dual positions, Float32, and the Stokes front end.
-# check_tree_invariants, check_coverage and the operator checks are the 2D ones,
-# which are generic in the dimension.
+# JellySim's conventions), a 3D tree and its interaction lists, the operators of the
+# cube method and of the black box over all 316 far offsets, the FMM end to end
+# against direct sums at a few hundred points, analytic sphere solutions and the
+# Stokes front end. One end-to-end run per method and kernel, each carrying the
+# densities and outputs that select code:
+#   R1  cube, Laplace (the tight run): charges (potential at sources and targets,
+#       gradient), charges with dipoles; tiny trees; the charged sphere
+#   R2  cube, Helmholtz: complex operators, built per level
+#   R3  cube, Stokes: (stokeslet, stresslet, doublet); velocity, pressure, gradient;
+#       the Stokes spheres; the front end
+#   R4  black box, Laplace, p = 5, exact translations by class: charges with dipoles
+#   R5  black box, Stokes, p = 4, compressed: (stokeslet, rotlet, doublet)
+#   R6  black box, Stokes, p = 4, extended (stresslets in, the pressure out):
+#       (stokeslet, stresslet, rotlet, doublet); velocity, gradient, pressure; the front end
+# Covered elsewhere: the other 3D tree geometries (test_device_tree.jl), the cube with
+# Yukawa on the device (extended/device_passes.jl; the cube's operators per level run here
+# in R2), dual positions and Float32 through
+# the cube (extended/3d_cube_dual_float32.jl), the accuracy table
+# (extended/3d_accuracy_table.jl), the black box's stresslets alone and pressure alone
+# (extended/3d_bb_stokes_extensions.jl).
 using FlexibleFMM: nlevels, nnodes, level_operators, far_offsets, apply!, partial_local_length,
-    multipole_length, local_length, nsurface, nlarge, ncomp, Tree, kernel_eltype
+    multipole_length, local_length, nsurface, nlarge, ncomp, Tree, kernel_eltype, s2m!, l2t
 
-rng = MersenneTwister(33)
+rng = Xoshiro(33)
 const K3 = Laplace3D()
 const KS3 = Stokeslet3D()
 rand3(rng) = randn(rng, P3)
 unit3(rng) = normalize(randn(rng, P3))
-vals(u) = [ForwardDiff.value.(x) for x in u]
-parts(u) = [ForwardDiff.partials.(x, 1) for x in u]
 
 @testset "3D kernels" begin
     s = P3(0.1, 0.2, -0.1); t = P3(0.7, -0.3, 0.4); r = norm(t - s)
@@ -86,12 +99,14 @@ parts(u) = [ForwardDiff.partials.(x, 1) for x in u]
     @test [u[j][a] for a in 1:3 for j in 1:5] ≈ A * [τv[i][a] for a in 1:3 for i in 1:7]
 end
 
-@testset "tree and lists on 3D points: $name" for (name, gen) in pairs(DISTRIBUTIONS3)
-    for (N, ppl) in ((300, 4), (3000, 30))
-        pts = gen(rng, N)
-        check_tree_invariants(Tree(pts; ppl=ppl), pts)
-    end
-    check_coverage(Tree(gen(rng, 400); ppl=4))
+# One tree on the point set that forces level restriction and ghosts; the other
+# geometries' trees are checked in test_device_tree.jl
+@testset "3D tree and interaction lists" begin
+    pts = mixed_points3(rng, 1000)
+    tree = Tree(pts; ppl=4)
+    @test nlevels(tree) >= 6 && any(tree.ghost)
+    check_tree_invariants(tree, pts)
+    check_coverage(tree)
 end
 
 @testset "3D tree edge cases" begin
@@ -105,64 +120,74 @@ end
     tree = Tree(pts; ppl=ppl, bbox=(P3(0, 0, 0), 1.0))
     @test nlevels(tree) == 2 && nnodes(tree) == 9 && count(tree.ghost) == 0
     check_tree_invariants(tree, pts)
-    t3 = Tree(mixed_points3(rng, 3000); ppl=8)
-    @test count(t3.ghost) > 0 && nlevels(t3) >= 4
     @test Tree(reduce(hcat, pts); ppl=ppl, bbox=(P3(0, 0, 0), 1.0)).perm == tree.perm
     @test_throws ArgumentError FMM(KernelIndependent(Laplace2D(); nequiv=20), pts; ppl=10)
 end
 
-stokes3(rng, K, n) = [(rand3(rng), Stresslet(rand3(rng), unit3(rng)), Doublet(rand3(rng))) for _ in 1:n]
-stresslets3(rng, K, n) = [Stresslet(rand3(rng), unit3(rng)) for _ in 1:n]
-doublets3(rng, K, n) = [Doublet(rand3(rng)) for _ in 1:n]
-rotlets3(rng, K, n) = [Rotlet(rand3(rng)) for _ in 1:n]
+stokes3(rng, n) = [(rand3(rng), Stresslet(rand3(rng), unit3(rng)), Doublet(rand3(rng))) for _ in 1:n]
+charge_dipoles3(rng, n) = [(randn(rng), Dipole(rand3(rng))) for _ in 1:n]
 
-@testset "cube operators over all 316 offsets: $(name)" for (name, K, tol) in (
-        ("Laplace", K3, 2e-6), ("Yukawa k=3", Yukawa3D(3.0), 1e-5), ("Helmholtz k=2", Helmholtz3D(2.0), 5e-6))
-    m = CubeKernelIndependent{3}(K; p=8, d=0.1)
+# The methods of the end-to-end runs, their operator caches (one box, (0, 1), for every
+# FMM of a method), and the shared problem: N = 1500 points that force ghosts and level
+# restriction, references at 200 of them and at 200 targets
+const BOX3 = (P3(0, 0, 0), 1.0)
+mL3 = CubeKernelIndependent{3}(K3; p=8, d=0.1);   cacheL3 = OperatorCache(mL3)
+mS3 = CubeKernelIndependent{3}(KS3; p=8, d=0.1);  cacheS3 = OperatorCache(mS3)
+mB4 = BlackBox{3}(K3; p=5, tol=0);                cacheB4 = OperatorCache(mB4)
+mB5 = BlackBox{3}(KS3; p=4);                      cacheB5 = OperatorCache(mB5)
+mB6 = BlackBox{3}(KS3; p=4, stresslets=true, pressure=true);  cacheB6 = OperatorCache(mB6)
+N3 = 1500
+pts3 = mixed_points3(rng, N3)
+idx3 = 1:(N3 ÷ 200):N3
+tg3 = uniform_points3(rng, 200)
+
+@testset "cube operators over all 316 offsets: Laplace" begin
+    m = mL3
     @test nsurface(m) == 296 && nlarge(m) == 16^3 - 14^3
     @test local_length(m) == nlarge(m) && multipole_length(m) == 296
-    check_m2l_all_offsets(rng, m, 0.37, tol)
-    check_m2m(rng, m, 0.61, tol)
-    check_l2l(rng, m, 0.61, tol)
-    check_allocation_free(rng, m, 0.3; m2l=false)
+    check_m2l_all_offsets(rng, m, 0.5, 1.2e-5)                             # measured 1.1e-6
+    check_m2m(rng, m, 0.5, 2e-7)                                           # measured 2.0e-8
+    check_l2l(rng, m, 0.5, 3e-7)                                           # measured 3.1e-8
+    check_allocation_free(rng, m, 0.5; m2l=false)
+    # the accuracy contract: a unit source at the near corner of the source box at
+    # offset (2, 0, 0), targets on the facing face of the target box
+    w = 0.5; off = SVector(2, 0, 0); cs = w * P3(off)
+    xs = [cs + w * P3(-0.5, 0.5, 0.5)]
+    ts = w * [P3(0.5, 0.5, 0.5), P3(0.5, 0, 0), P3(0.5, -0.5, -0.5), P3(0.5, 0.5, 0), P3(0.25, 0.5, 0.5)]
+    ops = ops_at(m, w)
+    fi = findfirst(==(off), far_offsets(Val(3)))
+    M = multipole_of(m, ops, xs, [1.0], cs)
+    pL = zeros(partial_local_length(m)); apply!(pL, ops.M2L[fi], M)
+    L = local_of(m, ops, pL)
+    ec = mrd([l2t(m, ops, L, t) for t in ts], direct(K3, xs, [1.0], ts))
+    @test ec < 5e-6                                                        # measured 1.1e-6
 end
 
-@testset "cube operators, Stokes" begin
-    m = CubeKernelIndependent{3}(KS3; p=8, d=0.1)
-    @test multipole_length(m) == 3 * 296 + 1 && partial_local_length(m) == 3 * 296 + 1
+@testset "cube operators over all 316 offsets: Stokes, (stokeslet, stresslet, doublet)" begin
+    m = CubeKernelIndependent{3}(KS3; p=6, d=0.1)
+    ns = nsurface(m)
+    @test multipole_length(m) == 3ns + 1 && partial_local_length(m) == 3ns + 1     # the flux source, the pinned pressure
     @test local_length(m) == 3 * nlarge(m)
-    check_m2l_all_offsets(rng, m, 0.37, 5e-5)                 # stokeslets
-    check_m2m(rng, m, 0.61, 5e-5)
-    check_l2l(rng, m, 0.61, 5e-5)
-    check_allocation_free(rng, m, 0.3; m2l=false)
-    for (dname, density, tol) in (("stresslets", stresslets3, 2e-4), ("rotlets", rotlets3, 2e-4),
-                                  ("doublets", doublets3, 2e-3))
-        check_m2l_all_offsets(rng, m, 0.37, tol; density=density)
-        check_m2m(rng, m, 0.61, tol; density=density)
-        check_l2l(rng, m, 0.61, tol; density=density)
-    end
+    # the doublets set the error at p = 6 (the worst-case corner source of
+    # extended/3d_accuracy_table.jl: stokeslet 1.4e-4, stresslet 4.8e-3, doublet 2.0e-2)
+    dens = (rng, K, n) -> stokes3(rng, n)
+    check_m2l_all_offsets(rng, m, 0.5, 0.13; density=dens)                  # measured 1.3e-2
+    check_m2m(rng, m, 0.5, 2.5e-2; density=dens)                           # measured 2.3e-3
+    check_l2l(rng, m, 0.5, 6e-3; density=dens)                             # measured 6.0e-4
+    check_allocation_free(rng, m, 0.5; m2l=false)
 end
 
 # The black box in 3D: its translations on all offsets (compressed, the default, and
-# exact), its passes, and the child factors of the tensor-product passes on the device
-@testset "black-box operators over all 316 offsets: $(name)" for (name, K, p, tol) in (
-        ("Laplace", K3, 6, 3e-3), ("Yukawa k=3", Yukawa3D(3.0), 6, 6e-3), ("Helmholtz k=2", Helmholtz3D(2.0), 6, 3e-3),
-        ("Stokes", KS3, 5, 1.5e-2))     # the worst of 8 draws and the suite's: 1.1e-3, 2.2e-3, 8.1e-4, 4.1e-3
-    for t in (nothing, 0)
-        check_m2l_all_offsets(rng, BlackBox{3}(K; p=p, tol=t), 0.37, tol)
-    end
-    m = BlackBox{3}(K; p=p)
-    check_m2m(rng, m, 0.61, tol)
-    check_l2l(rng, m, 0.61, tol)
-    check_allocation_free(rng, m, 0.3; m2l=false)
-end
-
-@testset "black-box operators: derivative densities, the child factors" begin
-    # a dipole, rotlet or doublet differentiates the interpolant, and converges more slowly in p
-    # (3e-3, 5.5e-3 at p = 6; doublets 0.11, 0.02, 1.4e-3 at p = 6, 8, 10)
-    check_m2l_all_offsets(rng, BlackBox{3}(K3; p=6), 0.37, 1e-2; density=(rng, K, n) -> [Dipole(rand3(rng)) for _ in 1:n])
-    check_m2l_all_offsets(rng, BlackBox{3}(KS3; p=6), 0.37, 2e-2; density=rotlets3)
-    check_m2l_all_offsets(rng, BlackBox{3}(KS3; p=8, tol=0), 0.37, 0.1; density=doublets3)
+# exact by class), its passes, and the child factors of the tensor-product passes on the device
+@testset "black-box operators over all 316 offsets: Laplace, p = 5" begin
+    check_m2l_all_offsets(rng, BlackBox{3}(K3; p=5), 0.5, 2.5e-2)          # measured 2.4e-3 (compressed)
+    check_m2l_all_offsets(rng, mB4, 0.5, 1e-2)                             # measured 9.4e-4 (exact)
+    check_m2m(rng, mB4, 0.5, 1e-4)                                         # measured 9.7e-6
+    check_l2l(rng, mB4, 0.5, 2e-4)                                         # measured 1.7e-5
+    # the exact translations at p = 8: the class path's operators below the ~1e-4 of the
+    # p ≤ 5 runs (the 3D bodies are checked to rounding below)
+    check_m2l_all_offsets(rng, BlackBox{3}(K3; p=8, tol=0), 0.5, 3e-4)        # measured 3.1e-5
+    check_allocation_free(rng, mB4, 0.5; m2l=false)
     # the L2L block of a child is B_{δ_D} ⊗ ⋯ ⊗ B_{δ_1} (the M2M block its transpose)
     B = FlexibleFMM.bb_child_factors(5)
     for D in (2, 3)
@@ -176,136 +201,28 @@ end
     end
 end
 
-function fmm_vs_direct3(m, pts, τ, targets; ppl=40, output=Potential())
-    K = m.kernel
-    f = FMM(m, pts; ppl=ppl, bbox=(P3(0, 0, 0), 1.0))
-    st = build_expansions(f, pts, τ)
-    es = mrd(evaluate_at_sources(f, st; output=output), direct_self(K, pts, τ; output=output))
-    et = mrd(evaluate(f, st, targets; output=output), direct(K, pts, τ, targets; output=output))
-    return f, es, et
-end
-
-@testset "Laplace end to end, $name" for (name, gen) in pairs(DISTRIBUTIONS3)
-    N = 5000
-    pts = gen(rng, N)
-    τ = randn(rng, N)
-    targets = uniform_points3(rng, 2000)
-    f, es, et = fmm_vs_direct3(CubeKernelIndependent{3}(K3; p=8, d=0.1), pts, τ, targets)
-    @test nlevels(f) >= 3
-    @test es < 1e-6 && et < 1e-6
-end
-
-@testset "Helmholtz, Yukawa, gradients and dipoles end to end" begin
-    N = 4000
-    pts = sphere_points(rng, N)
-    τ = randn(rng, N)
-    targets = uniform_points3(rng, 1000)
-    for (K, tol) in ((Helmholtz3D(3.0), 5e-6), (Yukawa3D(2.0), 2e-6))
-        f, es, et = fmm_vs_direct3(CubeKernelIndependent{3}(K; p=8, d=0.1), pts, τ, targets)
-        @test es < tol && et < tol
+@testset "cube, Laplace, end to end (R1)" begin
+    f = FMM(mL3, pts3; ppl=40, bbox=BOX3, cache=cacheL3)
+    @test nlevels(f) >= 5 && any(f.tree.ghost)
+    τ = randn(rng, N3)
+    st = build_expansions(f, pts3, τ)
+    es = mrd(evaluate_at_sources(f, st)[idx3], direct_self_at(K3, pts3, τ, idx3))
+    et = mrd(evaluate(f, st, tg3), direct(K3, pts3, τ, tg3))
+    eg = mrd(evaluate(f, st, tg3; output=Gradient()), direct(K3, pts3, τ, tg3; output=Gradient()))
+    @test es < 7e-8 && et < 1.1e-7 && eg < 2.2e-7                          # measured 7.0e-9, 1.1e-8, 2.2e-8
+    τd = charge_dipoles3(rng, N3)
+    std = build_expansions(f, pts3, τd)
+    esd = mrd(evaluate_at_sources(f, std)[idx3], direct_self_at(K3, pts3, τd, idx3))
+    etd = mrd(evaluate(f, std, tg3), direct(K3, pts3, τd, tg3))
+    @test esd < 8e-7 && etd < 3.5e-7                                       # measured 7.7e-8, 3.5e-8
+    # tiny trees: one level is all near field (exact); three levels with 30 points
+    xs = uniform_points3(rng, 30); τs = randn(rng, 30); ts = uniform_points3(rng, 20)
+    for (ppl, tol) in ((30, 1e-13), (3, 1e-7))                                # measured 1.4e-16, 9.4e-9
+        f1 = FMM(mL3, xs; ppl=ppl, bbox=BOX3, cache=cacheL3)
+        st1 = build_expansions(f1, xs, τs)
+        e1 = max(mrd(evaluate_at_sources(f1, st1), direct_self(K3, xs, τs)), mrd(evaluate(f1, st1, ts), direct(K3, xs, τs, ts)))
+        @test (ppl == 30 ? nlevels(f1) == 1 : nlevels(f1) >= 3) && e1 < tol
     end
-    m = CubeKernelIndependent{3}(K3; p=8, d=0.1)
-    f, es, et = fmm_vs_direct3(m, pts, τ, targets; output=Gradient())
-    @test es < 1e-5 && et < 1e-5
-    τd = [Dipole(rand3(rng)) for _ in 1:N]
-    f, es, et = fmm_vs_direct3(m, pts, τd, targets)
-    @test es < 1e-5 && et < 1e-5
-end
-
-@testset "Stokes end to end with the augmentations" begin
-    N = 4000
-    pts = mixed_points3(rng, N)
-    stk = [rand3(rng) for _ in 1:N]; nu = [unit3(rng) for _ in 1:N]; dub = [rand3(rng) for _ in 1:N]
-    τ = [(stk[i], Stresslet(stk[i], nu[i]), Doublet(dub[i])) for i in 1:N]
-    targets = uniform_points3(rng, 1500)
-    m = CubeKernelIndependent{3}(KS3; p=8, d=0.1)
-    # The tight cluster makes this adversarial for the doublets: a single far box can
-    # dominate a target's doublet velocity, so their 1e-3 worst-case translation error
-    # (3D accuracy table below) shows through, as does the spurious pressure of the
-    # density representing them (a doublet has none). Uniform and sphere layouts give
-    # 1e-6 to 1e-10 on the same quantities (see the uniform case below).
-    f, es, et = fmm_vs_direct3(m, pts, τ, targets)
-    @test nlevels(f) >= 6
-    @test es < 1e-5 && et < 3e-4
-    fp, esp, etp = fmm_vs_direct3(m, pts, τ, targets; output=Pressure())
-    @test esp < 1e-3 && etp < 1e-2
-    @info "3D Stokes on the sphere-plus-cluster layout, p = 8: velocity (self, targets) $(round(es, sigdigits=2)), $(round(et, sigdigits=2)); pressure $(round(esp, sigdigits=2)), $(round(etp, sigdigits=2))"
-    f, es, et = fmm_vs_direct3(m, pts, τ, targets; output=Gradient())
-    @test es < 1e-5 && et < 1e-5
-    ptu = uniform_points3(rng, N)
-    f, es, et = fmm_vs_direct3(m, ptu, τ, targets)
-    @test es < 1e-6 && et < 1e-6
-    f, es, et = fmm_vs_direct3(m, ptu, τ, targets; output=Pressure())
-    @test es < 2e-5 && et < 2e-5
-    τr = [Rotlet(rand3(rng)) for _ in 1:N]
-    f, es, et = fmm_vs_direct3(m, pts, τr, targets)
-    @test es < 1e-4 && et < 1e-4
-end
-
-# a kernel no other method covers: not covariant, not homogeneous, of no closed form
-odd3(s, t) = (d = t - s; exp(-(2d[1]^2 + 0.5d[2]^2 + d[3]^2)) / sqrt(d[1]^2 + 2d[2]^2 + 3d[3]^2 + 0.01) + 0.3d[1])
-
-@testset "black box end to end: densities, outputs, kernels" begin
-    N = 4000
-    pts = mixed_points3(rng, N)
-    targets = uniform_points3(rng, 1000)
-    τ = randn(rng, N)
-    for (m, tol) in ((BlackBox{3}(K3; p=6), 1e-4), (BlackBox{3}(K3; p=6, tol=0), 1e-4), (BlackBox{3}(Yukawa3D(2.0); p=6), 1e-4),
-                     (BlackBox{3}(Helmholtz3D(2.0); p=6), 1e-4), (BlackBox{3}(odd3; p=6), 5e-4))
-        f, es, et = fmm_vs_direct3(m, pts, τ, targets)
-        @test es < tol && et < tol
-    end
-    m = BlackBox{3}(K3; p=6)
-    f, es, et = fmm_vs_direct3(m, pts, τ, targets; output=Gradient())
-    @test es < 1e-4 && et < 1e-4
-    f, es, et = fmm_vs_direct3(m, pts, [(τ[i], Dipole(rand3(rng))) for i in 1:N], targets)
-    @test es < 1e-4 && et < 1e-4
-    ms = BlackBox{3}(KS3; p=6)
-    f3 = [rand3(rng) for _ in 1:N]
-    for (dname, τs, tol) in (("forces", f3, 2e-4), ("rotlets", [Rotlet(rand3(rng)) for _ in 1:N], 2e-4),
-                             ("doublets", [Doublet(rand3(rng)) for _ in 1:N], 2e-4))
-        f, es, et = fmm_vs_direct3(ms, pts, τs, targets)
-        @test es < tol && et < tol
-    end
-    τt = [(f3[i], Rotlet(rand3(rng)), Doublet(rand3(rng))) for i in 1:N]
-    f, es, et = fmm_vs_direct3(ms, pts, τt, targets; output=Gradient())
-    @test es < 2e-4 && et < 2e-4
-    # stresslets and pressure take the extended kernel (`stresslets`, `pressure`); without, refused
-    fs = FMM(ms, pts; ppl=40, bbox=(P3(0, 0, 0), 1.0))
-    @test_throws ArgumentError build_expansions(fs, pts, [Stresslet(rand3(rng), unit3(rng)) for _ in 1:N])
-    @test_throws ArgumentError evaluate_at_sources(fs, build_expansions(fs, pts, f3); output=Pressure())
-    @test_throws ArgumentError BlackBox(Laplace3D(); stresslets=true)
-    strs = [Stresslet(rand3(rng), unit3(rng)) for _ in 1:N]
-    dubs = [Doublet(rand3(rng)) for _ in 1:N]
-    τm = [(f3[i], strs[i], Rotlet(rand3(rng)), dubs[i]) for i in 1:N]
-    for (st, pr) in ((true, false), (false, true), (true, true))
-        mx = BlackBox{3}(KS3; p=6, stresslets=st, pressure=pr)
-        @test FlexibleFMM.supports_density(mx, eltype(strs)) == st && FlexibleFMM.supports_output(mx, Pressure()) == pr
-        # measured at most 1.3e-4, 3.0e-5, 3.1e-6, 1.0e-6, 6.5e-6, 6.0e-6, 1.6e-4 (clustered sources)
-        for (dname, τs, out, tol) in (("stresslets", strs, Potential(), 4e-4), ("stresslets", strs, Gradient(), 1e-4),
-                                      ("all four", τm, Potential(), 2e-5), ("all four", τm, Gradient(), 1e-5),
-                                      ("forces", f3, Pressure(), 3e-5), ("stresslets", strs, Pressure(), 3e-5),
-                                      ("all four", τm, Pressure(), 5e-4))
-            (FlexibleFMM.supports_density(mx, eltype(τs)) && FlexibleFMM.supports_output(mx, out)) || continue
-            f, es, et = fmm_vs_direct3(mx, pts, τs, targets; output=out)
-            @test es < tol && et < tol
-        end
-    end
-    # the doublets' pressure, exactly 0: through the extended column, over their velocity gradient
-    # (the same units), 3.6e-8 measured (6.3e-6 by ½∇² of the interpolated kernel, without it)
-    mx = BlackBox{3}(KS3; p=6, stresslets=true, pressure=true)
-    fx = FMM(mx, pts; ppl=40, bbox=(P3(0, 0, 0), 1.0))
-    gref = maximum(opnorm, direct_self(KS3, pts, dubs; output=Gradient()))
-    @test maximum(abs, evaluate_at_sources(fx, build_expansions(fx, pts, dubs); output=Pressure())) < 2e-7 * gref
-end
-
-@testset "tiny trees in 3D" begin
-    m = CubeKernelIndependent{3}(K3; p=6, d=0.1)
-    pts = uniform_points3(rng, 30); τ = randn(rng, 30); targets = uniform_points3(rng, 20)
-    f, es, et = fmm_vs_direct3(m, pts, τ, targets; ppl=30)
-    @test nlevels(f) == 1 && es < 1e-13 && et < 1e-13
-    f, es, et = fmm_vs_direct3(m, pts, τ, targets; ppl=10)
-    @test es < 1e-5 && et < 1e-5
 end
 
 function gausslegendre(n)
@@ -326,148 +243,216 @@ function sphere_quadrature(c, a, nθ, nφ)
     end
     return pts, wts, nrm
 end
+# a sphere of radius 0.3 at the box's center, and points outside and inside it
+const SPHERE_C = P3(0.5, 0.5, 0.5); const SPHERE_A = 0.3
+sph_pts, sph_w, sph_n = sphere_quadrature(SPHERE_C, SPHERE_A, 30, 60)
+sph_ext = filter(x -> norm(x - SPHERE_C) > 0.45, uniform_points3(rng, 1500))[1:200]
+sph_int = filter(x -> norm(x - SPHERE_C) < 0.2, [SPHERE_C + 0.4 * (rand(rng, P3) .- 0.5) for _ in 1:1500])[1:200]
 
-@testset "analytic: charged sphere, translating sphere, double layer" begin
-    c = P3(0.5, 0.5, 0.5); a = 0.3
-    sp, sw, sn = sphere_quadrature(c, a, 40, 80)
-    @test sum(sw) ≈ 4π * a^2
-    ext = filter(x -> norm(x - c) > 0.45, uniform_points3(rng, 3000))[1:300]
-    int = filter(x -> norm(x - c) < 0.2, [c + 0.4 * (rand(rng, P3) .- 0.5) for _ in 1:3000])[1:300]
+@testset "analytic: the charged sphere (R1)" begin
+    c, a = SPHERE_C, SPHERE_A
+    @test sum(sph_w) ≈ 4π * a^2
     # Laplace, unit surface charge: a²/r outside, a inside
-    f = FMM(CubeKernelIndependent{3}(K3; p=8, d=0.1), sp; ppl=40, bbox=(P3(0, 0, 0), 1.0))
+    f = FMM(mL3, sph_pts; ppl=40, bbox=BOX3, cache=cacheL3)
     @test nlevels(f) >= 4
-    st = build_expansions(f, sp, sw)
-    @test mrd(evaluate(f, st, ext), [a^2 / norm(x - c) for x in ext]) < 1e-6
-    @test mrd(evaluate(f, st, int), fill(a, length(int))) < 1e-6
-    # Stokes: the uniform traction F/(4πa²) is the single layer of a sphere translating
-    # with U = F/(6πa): outside (1 + a²/6 ∇²)G·F = G·F + (a²/3) D·F, inside U; the
-    # pressure is that of a stokeslet outside and zero inside
+    st = build_expansions(f, sph_pts, sph_w)
+    eo = mrd(evaluate(f, st, sph_ext), [a^2 / norm(x - c) for x in sph_ext])
+    ei = mrd(evaluate(f, st, sph_int), fill(a, length(sph_int)))
+    @test eo < 8e-8 && ei < 9e-8                                           # measured 7.8e-9, 9.0e-9
+end
+
+@testset "cube, Helmholtz, end to end (R2)" begin
+    K = Helmholtz3D(3.0)
+    m = CubeKernelIndependent{3}(K; p=6, d=0.1)
+    N = 1000
+    pts = uniform_points3(rng, N); τ = randn(rng, N)
+    f = FMM(m, pts; ppl=10, bbox=BOX3)
+    @test nlevels(f) >= 4 && length(f.cache) == nlevels(f)            # one operator set per width
+    st = build_expansions(f, pts, τ)
+    @test eltype(st.multipoles) == ComplexF64
+    idx = 1:(N ÷ 200):N
+    es = mrd(evaluate_at_sources(f, st)[idx], direct_self_at(K, pts, τ, idx))
+    et = mrd(evaluate(f, st, tg3), direct(K, pts, τ, tg3))
+    @test es < 2.6e-5 && et < 2.4e-5                                       # measured 2.6e-6, 2.4e-6
+end
+
+@testset "cube, Stokes, end to end (R3)" begin
+    f = FMM(mS3, pts3; ppl=40, bbox=BOX3, cache=cacheS3)
+    @test nlevels(f) >= 5 && any(f.tree.ghost)
+    τ = stokes3(rng, N3)
+    st = build_expansions(f, pts3, τ)
+    # measured (sources, targets): velocity 2.7e-7, 2.2e-5; pressure 5.6e-4, 1.6e-4; gradient 6.2e-8,
+    # 3.0e-7. The tight cluster makes this adversarial for the doublets: a single far box can dominate
+    # a target's doublet velocity, and the density representing them has a spurious pressure (a
+    # doublet has none)
+    for (out, tol) in ((Potential(), (2.7e-6, 2.2e-4)), (Pressure(), (5.6e-3, 1.6e-3)), (Gradient(), (6e-7, 3e-6)))
+        es = mrd(evaluate_at_sources(f, st; output=out)[idx3], direct_self_at(KS3, pts3, τ, idx3; output=out))
+        et = mrd(evaluate(f, st, tg3; output=out), direct(KS3, pts3, τ, tg3; output=out))
+        @test es < tol[1] && et < tol[2]
+    end
+end
+
+@testset "analytic: Stokes spheres (R3)" begin
+    c, a = SPHERE_C, SPHERE_A
+    z = zero(P3)
+    fS = FMM(mS3, sph_pts; ppl=40, bbox=BOX3, cache=cacheS3)
+    # the uniform traction F/(4πa²) is the single layer of a sphere translating with
+    # U = F/(6πa): outside (1 + a²/6 ∇²)G·F = G·F + (a²/3) D·F, inside U; the pressure is
+    # that of a stokeslet outside and zero inside. The stresslets and doublets are zero:
+    # the densities are of the type of R3's.
     F = P3(0.3, -0.7, 1.1)
-    fs = [wj * F / (4π * a^2) for wj in sw]
-    fS = FMM(CubeKernelIndependent{3}(KS3; p=8, d=0.1), sp; ppl=40, bbox=(P3(0, 0, 0), 1.0))
-    stS = build_expansions(fS, sp, fs)
-    uan = [source_field(KS3, c, x, F) + (a^2 / 3) * source_field(KS3, c, x, Doublet(F)) for x in ext]
-    @test mrd(evaluate(fS, stS, ext), uan) < 1e-5
-    @test mrd(evaluate(fS, stS, int), fill(F / (6π * a), length(int))) < 1e-5
-    @test mrd(evaluate(fS, stS, ext; output=Pressure()), [target_field(KS3, c, x, F, Pressure()) for x in ext]) < 1e-4
-    @test maximum(abs.(evaluate(fS, stS, int; output=Pressure()))) < 1e-4 * norm(F) / a^2
+    stS = build_expansions(fS, sph_pts, [(wj * F / (4π * a^2), Stresslet(z, nj), Doublet(z)) for (wj, nj) in zip(sph_w, sph_n)])
+    uan = [source_field(KS3, c, x, F) + (a^2 / 3) * source_field(KS3, c, x, Doublet(F)) for x in sph_ext]
+    e1 = mrd(evaluate(fS, stS, sph_ext), uan)
+    e2 = mrd(evaluate(fS, stS, sph_int), fill(F / (6π * a), length(sph_int)))
+    e3 = mrd(evaluate(fS, stS, sph_ext; output=Pressure()), [target_field(KS3, c, x, F, Pressure()) for x in sph_ext])
+    e4 = maximum(abs.(evaluate(fS, stS, sph_int; output=Pressure()))) / (norm(F) / a^2)
     # the double layer of a constant vector with the outward normal: F₀ inside, 0 outside
     F0 = P3(1.0, -2.0, 0.5)
-    dl = [Stresslet(wj * F0, nj) for (wj, nj) in zip(sw, sn)]
-    stD = build_expansions(fS, sp, dl)
-    @test mrd(evaluate(fS, stD, int), fill(F0, length(int))) < 1e-4
-    @test maximum(norm.(evaluate(fS, stD, ext))) < 1e-4 * norm(F0)
+    stD = build_expansions(fS, sph_pts, [(z, Stresslet(wj * F0, nj), Doublet(z)) for (wj, nj) in zip(sph_w, sph_n)])
+    e5 = mrd(evaluate(fS, stD, sph_int), fill(F0, length(sph_int)))
+    e6 = maximum(norm.(evaluate(fS, stD, sph_ext))) / norm(F0)
+    @test e1 < 7e-7 && e2 < 6e-7                                           # measured 7.0e-8, 5.9e-8
+    @test e3 < 2.3e-5 && e4 < 7.6e-7                                       # measured 2.3e-6, 7.6e-8
+    @test e5 < 7e-6 && e6 < 2.6e-6                                         # measured 6.8e-7, 2.6e-7
 end
 
-@testset "dual positions through the 3D FMM" begin
-    D1 = ForwardDiff.Dual{:d3,Float64,1}
-    dual3(p, v) = SVector(D1(p[1], ForwardDiff.Partials((v[1],))), D1(p[2], ForwardDiff.Partials((v[2],))),
-                          D1(p[3], ForwardDiff.Partials((v[3],))))
-    N = 2000
-    pts = helix_points(rng, N)
-    V = [rand3(rng) for _ in 1:N]
-    targets = uniform_points3(rng, 400)
-    sd = [dual3(p, v) for (p, v) in zip(pts, V)]
-    τ = randn(rng, N)
-    f = FMM(CubeKernelIndependent{3}(K3; p=8, d=0.1), pts; ppl=30, bbox=(P3(0, 0, 0), 1.0))
-    st = build_expansions(f, sd, τ)
-    u = evaluate(f, st, targets)
-    uref = direct(K3, sd, τ, targets)
-    @test mrd(vals(u), vals(uref)) < 1e-6
-    @test mrd(parts(u), parts(uref)) < 1e-5
-    # the slender-body pattern: stokeslets and doublets at dual positions, self evaluation
-    τs = [(rand3(rng), Doublet(0.01 * rand3(rng))) for _ in 1:N]
-    fS = FMM(CubeKernelIndependent{3}(KS3; p=8, d=0.1), pts; ppl=30, bbox=(P3(0, 0, 0), 1.0))
-    stS = build_expansions(fS, sd, τs)
-    us = evaluate_at_sources(fS, stS)
-    usref = direct_self(KS3, sd, τs)
-    @test mrd(vals(us), vals(usref)) < 1e-5
-    @test mrd(parts(us), parts(usref)) < 1e-4
+@testset "black box, Laplace, end to end (R4)" begin
+    f = FMM(mB4, pts3; ppl=40, bbox=BOX3, cache=cacheB4)
+    @test nlevels(f) >= 5 && any(f.tree.ghost)
+    τ = charge_dipoles3(rng, N3)
+    st = build_expansions(f, pts3, τ)
+    es = mrd(evaluate_at_sources(f, st)[idx3], direct_self_at(K3, pts3, τ, idx3))
+    et = mrd(evaluate(f, st, tg3), direct(K3, pts3, τ, tg3))
+    eg = mrd(evaluate(f, st, tg3; output=Gradient()), direct(K3, pts3, τ, tg3; output=Gradient()))
+    @test es < 1.3e-3 && et < 3.8e-4 && eg < 1.2e-4                        # measured 1.3e-4, 3.8e-5, 1.2e-5
 end
 
-@testset "Float32 in 3D" begin
-    Kf = Laplace3D(Float32)
-    N = 3000
-    pts = [SVector{3,Float32}(p) for p in uniform_points3(rng, N)]
-    τ = randn(rng, Float32, N)
-    targets = [SVector{3,Float32}(p) for p in uniform_points3(rng, 500)]
-    f = FMM(CubeKernelIndependent{3}(Kf; p=6, d=0.1), pts; ppl=30, bbox=(SVector{3,Float32}(0, 0, 0), 1f0))
-    st = build_expansions(f, pts, τ)
-    @test eltype(st.multipoles) == Float32
-    u = evaluate(f, st, targets)
-    @test eltype(u) == Float32
-    @test mrd(u, direct(Kf, pts, τ, targets)) < 1e-3
+@testset "black box, Stokes, end to end (R5)" begin
+    f = FMM(mB5, pts3; ppl=40, bbox=BOX3, cache=cacheB5)
+    @test nlevels(f) >= 5 && any(f.tree.ghost)
+    τ = [(rand3(rng), Rotlet(rand3(rng)), Doublet(rand3(rng))) for _ in 1:N3]
+    st = build_expansions(f, pts3, τ)
+    es = mrd(evaluate_at_sources(f, st)[idx3], direct_self_at(KS3, pts3, τ, idx3))
+    et = mrd(evaluate(f, st, tg3), direct(KS3, pts3, τ, tg3))
+    eg = mrd(evaluate(f, st, tg3; output=Gradient()), direct(KS3, pts3, τ, tg3; output=Gradient()))
+    @test es < 1.1e-2 && et < 4e-3 && eg < 7e-4                            # measured 1.1e-3, 4.1e-4, 6.8e-5
+    # no stresslets, no pressure without the extensions (`stresslets`, `pressure`: R6), and those of the Stokeslet only
+    @test_throws ArgumentError BlackBox(Laplace3D(); stresslets=true)
+    @test_throws ArgumentError build_expansions(f, pts3, [Stresslet(rand3(rng), unit3(rng)) for _ in 1:N3])
+    @test_throws ArgumentError evaluate_at_sources(f, st; output=Pressure())
 end
 
-@testset "Stokes front end in 3D" begin
-    N = 3000
-    srcs = helix_points(rng, N); tg = uniform_points3(rng, 500)
+# The extended Stokeslet `[G w·k; w·kᵀ 0]` (`_BBStokes`, both extensions: square translations
+# of 4 components); stresslets alone and the pressure alone, non-square, are in
+# extended/3d_bb_stokes_extensions.jl
+@testset "black box, Stokes, extended, end to end (R6)" begin
+    f = FMM(mB6, pts3; ppl=40, bbox=BOX3, cache=cacheB6)
+    @test nlevels(f) >= 5 && FlexibleFMM.supports_density(mB6, Stresslet{3,Float64}) && FlexibleFMM.supports_output(mB6, Pressure())
+    τ = [(rand3(rng), Stresslet(rand3(rng), unit3(rng)), Rotlet(rand3(rng)), Doublet(rand3(rng))) for _ in 1:N3]
+    st = build_expansions(f, pts3, τ)
+    es = mrd(evaluate_at_sources(f, st)[idx3], direct_self_at(KS3, pts3, τ, idx3))
+    et = mrd(evaluate(f, st, tg3), direct(KS3, pts3, τ, tg3))
+    eg = mrd(evaluate(f, st, tg3; output=Gradient()), direct(KS3, pts3, τ, tg3; output=Gradient()))
+    esp = mrd(evaluate_at_sources(f, st; output=Pressure())[idx3], direct_self_at(KS3, pts3, τ, idx3; output=Pressure()))
+    ept = mrd(evaluate(f, st, tg3; output=Pressure()), direct(KS3, pts3, τ, tg3; output=Pressure()))
+    @test es < 8e-4 && et < 7e-4 && eg < 9e-5 && esp < 5e-3 && ept < 8e-4      # measured 7.6e-5, 6.5e-5, 8.1e-6, 4.9e-4, 7.8e-5
+    # the doublets' pressure, exactly 0: through the extended column, over their velocity gradient (the same units;
+    # by ½∇² of the interpolated kernel, without the column, 6.3e-6 at p = 6). The other densities 0, R6's type
+    z = zero(P3)
+    τd = [(z, Stresslet(z, unit3(rng)), Rotlet(z), Doublet(rand3(rng))) for _ in 1:N3]
+    sd = build_expansions(f, pts3, τd)
+    gref = maximum(opnorm, direct(KS3, pts3, τd, tg3; output=Gradient()))
+    @test maximum(abs, evaluate(f, sd, tg3; output=Pressure())) < 1.5e-7 * gref   # measured 1.4e-8
+end
+
+# The black box's 3D bodies against the Chebyshev series written out: the moments of each
+# density (`_row_add`: a charge, a dipole, a stokeslet, a rotlet, a doublet) and the local
+# series' value and gradient (`_bb_sum3`, `_bb_grad3`), to rounding. At p ≤ 5 the 3D black
+# box is only about 1e-4 accurate end to end, which hides any error below that in these bodies.
+cheb3(P, x) = [cos((j - 1) * acos(x[1])) * cos((k - 1) * acos(x[2])) * cos((l - 1) * acos(x[3])) for j in 1:P, k in 1:P, l in 1:P]
+@testset "black-box 3D bodies against the Chebyshev series" begin
+    worst = 0.0
+    for (m, cache, τs) in ((mB4, cacheB4, [0.7, Dipole(P3(0.3, -1.2, 0.5)), (-0.4, Dipole(P3(1.1, 0.2, -0.6)))]),
+                           (mB5, cacheB5, [P3(0.3, -1.2, 0.5), Rotlet(P3(-0.8, 0.4, 1.3)), Doublet(P3(0.6, 0.9, -0.2)),
+                                           (P3(-0.5, 0.1, 0.7), Rotlet(P3(0.2, -0.3, 0.4)), Doublet(P3(-1.0, 0.5, 0.3)))]))
+        P = FlexibleFMM.order(m)
+        ops = FlexibleFMM.get_operators!(cache, 0)                         # R4's and R5's, of the root box
+        s = ops.extra.scale                                                # 2/w
+        c = P3(0.1, -0.2, 0.3)
+        x = c + P3(0.31, -0.17, 0.42) / s                                  # x̂ = (0.31, -0.17, 0.42)
+        x̂ = (x - c) * s
+        T(y) = cheb3(P, y)
+        dT(a) = reshape(ForwardDiff.jacobian(y -> vec(T(y)), x̂)[:, a], P, P, P)
+        lapT = reshape(sum(ForwardDiff.jacobian(z -> ForwardDiff.jacobian(y -> vec(T(y)), z)[:, a], x̂)[:, a] for a in 1:3), P, P, P)
+        mom(q::Real) = (q * T(x̂),)
+        mom(d::Dipole) = (s * sum(d.d[a] * dT(a) for a in 1:3),)
+        mom(f::SVector{3}) = ntuple(b -> f[b] * T(x̂), 3)
+        function mom(r::Rotlet)                                            # ½ s (ω × ∇T)
+            g = ntuple(dT, 3); ω = r.ω * (s / 2)
+            return (ω[2] * g[3] - ω[3] * g[2], ω[3] * g[1] - ω[1] * g[3], ω[1] * g[2] - ω[2] * g[1])
+        end
+        mom(d::Doublet) = ntuple(b -> (s^2 / 2) * d.g[b] * lapT, 3)          # ½ s² (∇²T) g
+        mom(t::Tuple) = reduce((a, b) -> a .+ b, map(mom, t))
+        for τ in τs
+            col = zeros(multipole_length(m))
+            s2m!(col, m, ops, [x], [τ], c)
+            ref = vcat(map(vec, mom(τ))...)
+            worst = max(worst, maximum(abs, col .- ref) / maximum(abs, ref))
+        end
+        # the local series and its gradient at a point
+        nc = ncomp(m.kernel, Val(3))
+        L = randn(rng, nc * P^3)
+        u(y) = SVector(ntuple(b -> sum(reshape(L[(b-1)*P^3+1:b*P^3], P, P, P) .* cheb3(P, y)), nc))
+        xr = P3(0.21, 0.37, -0.29) / s
+        v = l2t(m, ops, L, xr)
+        G = l2t(m, ops, L, xr, Gradient())
+        Gref = ForwardDiff.jacobian(y -> u(y * s), xr)
+        worst = max(worst, norm(v .- u(xr * s)) / norm(u(xr * s)), norm(G .- (nc == 1 ? Gref[1, :] : Gref)) / norm(Gref))
+    end
+    @test worst < 1e-14                                                    # measured 6.4e-16
+end
+
+@testset "Stokes front end in 3D (R3, R5, R6)" begin
+    N = 600
+    srcs = helix_points(rng, N); tg = uniform_points3(rng, 200)
     w = rand(rng, N)
     stk = [rand3(rng) for _ in 1:N]; strs = [rand3(rng) for _ in 1:N]; nu = [unit3(rng) for _ in 1:N]
     dub = [rand3(rng) for _ in 1:N]
-    plan = StokesFMMPlan(srcs; targets=tg, ppl=30)                  # defaults in 3D: :cube, p = 8
+    dens = (; stokeslets=stk, stresslets=strs, stressvecs=nu, doublets=dub)   # the tuples of R3's type
+    plan = StokesFMMPlan(srcs; targets=tg, ppl=10, cache=cacheS3)          # defaults in 3D: :cube, p = 8
     @test plan isa StokesFMMPlan{3}
     @test plan.fmm.method isa CubeKernelIndependent{3,<:Stokeslet3D{Float64}}
     @test plan.fmm.method.p == 8 && plan.fmm.method.pc == 16
-    τ = stokes_densities(N; weights=w, stokeslets=stk, stresslets=strs, stressvecs=nu, doublets=dub)
-    u = Vector{P3}(undef, 500)
-    stokes_fmm_eval!(u, plan; weights=w, stokeslets=stk, stresslets=strs, stressvecs=nu, doublets=dub)
-    @test mrd(u, direct(KS3, srcs, τ, tg)) < 1e-5
+    @test nlevels(plan.fmm) >= 4
+    τ = stokes_densities(N; weights=w, dens...)
+    @test τ isa Vector{Tuple{P3,Stresslet{3,Float64},Doublet{3,Float64}}}
+    u = Vector{P3}(undef, 200)
+    stokes_fmm_eval!(u, plan; weights=w, dens...)
+    e1 = mrd(u, direct(KS3, srcs, τ, tg))
     us = Vector{P3}(undef, N)
-    stokes_fmm_eval_src_trg!(us, u, plan; weights=w, stokeslets=stk, doublets=dub)
-    τ2 = stokes_densities(N; weights=w, stokeslets=stk, doublets=dub)
-    @test mrd(us, direct_self(KS3, srcs, τ2)) < 1e-5 && mrd(u, direct(KS3, srcs, τ2, tg)) < 1e-5
+    stokes_fmm_eval_src_trg!(us, u, plan; dens...)
+    τ2 = stokes_densities(N; dens...)
+    e2 = max(mrd(us, direct_self(KS3, srcs, τ2)), mrd(u, direct(KS3, srcs, τ2, tg)))
     # one shot, self, matrix input
-    u1 = StokesFMMKernel(reduce(hcat, srcs); stokeslets=stk, ppl=30)
-    @test mrd(u1, direct_self(KS3, srcs, stk)) < 1e-5
+    u1 = StokesFMMKernel(reduce(hcat, srcs); ppl=10, cache=cacheS3, dens...)
+    e3 = mrd(u1, direct_self(KS3, srcs, τ2))
+    @test e1 < 1.1e-5 && e2 < 3e-6 && e3 < 2e-8                            # measured 1.1e-6, 2.8e-7, 1.7e-9
     @test_throws ArgumentError StokesFMMPlan(srcs; method=:ki)
-    # the black box (p = 8): every singularity and the pressure; without the extensions, refused
-    pb = StokesFMMPlan(srcs; targets=tg, ppl=30, method=:bb)
-    @test pb.fmm.method isa BlackBox{3}
-    ub = Vector{P3}(undef, 500)
-    stokes_fmm_eval!(ub, pb; weights=w, stokeslets=stk, stresslets=strs, stressvecs=nu, doublets=dub)
-    @test mrd(ub, direct(KS3, srcs, τ, tg)) < 3e-5
-    pp = Vector{Float64}(undef, 500)
-    stokes_fmm_eval!(pp, pb; weights=w, stokeslets=stk, stresslets=strs, stressvecs=nu, doublets=dub, output=Pressure())
-    @test mrd(pp, direct(KS3, srcs, τ, tg; output=Pressure())) < 3e-5          # 1.0e-5 measured
-    pb0 = StokesFMMPlan(srcs; targets=tg, ppl=30, method=:bb, stresslets=false, pressure=false)
-    τb = stokes_densities(N; weights=w, stokeslets=stk, doublets=dub)
-    stokes_fmm_eval!(ub, pb0; weights=w, stokeslets=stk, doublets=dub)
-    @test mrd(ub, direct(KS3, srcs, τb, tg)) < 5e-5                # 1.8e-5 measured: the doublets
-    @test_throws ArgumentError stokes_fmm_eval!(ub, pb0; weights=w, stokeslets=stk, stresslets=strs, stressvecs=nu)
-    @test_throws ArgumentError stokes_fmm_eval!(pp, pb0; weights=w, stokeslets=stk, output=Pressure())
-    # one shot: the extensions the densities and the output need
-    u1 = StokesFMMKernel(reduce(hcat, srcs); targets=tg, stresslets=strs, stressvecs=nu, ppl=30, method=:bb)
-    @test mrd(u1, direct(KS3, srcs, stokes_densities(N; stresslets=strs, stressvecs=nu), tg)) < 3e-5   # 1.0e-5 measured
-end
-
-@testset "3D accuracy table" begin
-    # worst case: a unit source at the near corner of the source box at offset (2, 0, 0),
-    # targets on the facing face of the target box
-    w = 1.0; off = SVector(2, 0, 0); cs = P3(off)
-    xs = [cs + P3(-0.5, 0.5, 0.5)]
-    ts = [P3(0.5, 0.5, 0.5), P3(0.5, 0, 0), P3(0.5, -0.5, -0.5), P3(0.5, 0.5, 0), P3(0.25, 0.5, 0.5)]
-    function worst(m, τ)
-        K = m.kernel
-        ops = level_operators(m, w)
-        fi = findfirst(==(off), far_offsets(Val(3)))
-        M = multipole_of(m, ops, xs, τ, cs)
-        pL = zeros(eltype(M), partial_local_length(m)); apply!(pL, ops.M2L[fi], M)
-        L = local_of(m, ops, pL)
-        return mrd([l2t(m, ops, L, t) for t in ts], direct(K, xs, τ, ts))
-    end
-    f = P3(0.4, -1.1, 0.3); ν = unit3(rng); g = P3(-0.6, 0.2, 0.9)
-    rows = String[]
-    for p in (6, 8, 10)
-        eL = worst(CubeKernelIndependent{3}(K3; p=p, d=0.1), [1.0])
-        line = "p = $p, pc = $(2p) ($(p^3 - (p-2)^3) / $((2p)^3 - (2p-2)^3) points): Laplace $(round(eL, sigdigits=2))"
-        if p <= 8
-            mS = CubeKernelIndependent{3}(KS3; p=p, d=0.1)
-            es = [round(worst(mS, [τ]), sigdigits=2) for τ in (f, Stresslet(f, ν), Doublet(g))]
-            line *= "; stokeslet $(es[1]), stresslet $(es[2]), doublet $(es[3])"
-        end
-        push!(rows, line)
-    end
-    @info "3D worst-case translation error (corner source, facing face), d = 0.1\n" * join(rows, "\n")
-    @test worst(CubeKernelIndependent{3}(K3; p=8, d=0.1), [1.0]) < 5e-6
+    # the black box (R6's): its extensions by default, every singularity and the pressure; without them (R5's),
+    # refused; one shot, the extensions the densities and the output need (here both)
+    pb = StokesFMMPlan(srcs; targets=tg, ppl=10, method=:bb, p=4, cache=cacheB6)
+    @test pb.fmm.method isa BlackBox{3} && FlexibleFMM._bb_x(pb.fmm.method) == 3
+    stokes_fmm_eval!(u, pb; weights=w, dens...)
+    pp = Vector{Float64}(undef, 200)
+    stokes_fmm_eval!(pp, pb; weights=w, dens..., output=Pressure())
+    eb = max(mrd(u, direct(KS3, srcs, τ, tg)), mrd(pp, direct(KS3, srcs, τ, tg; output=Pressure())))
+    pb0 = StokesFMMPlan(srcs; targets=tg, ppl=10, method=:bb, p=4, stresslets=false, pressure=false, cache=cacheB5)
+    @test FlexibleFMM._bb_x(pb0.fmm.method) == 0
+    @test_throws ArgumentError stokes_fmm_eval!(u, pb0; stokeslets=stk, stresslets=strs, stressvecs=nu)
+    @test_throws ArgumentError stokes_fmm_eval!(pp, pb0; stokeslets=stk, output=Pressure())
+    p1 = StokesFMMKernel(reduce(hcat, srcs); targets=tg, stokeslets=stk, stresslets=strs, stressvecs=nu, doublets=dub,
+                         ppl=10, method=:bb, p=4, cache=cacheB6, output=Pressure())
+    eb = max(eb, mrd(p1, direct(KS3, srcs, τ2, tg; output=Pressure())))
+    @test eb < 2.5e-2       # measured 2.5e-3 (the velocity), 8.3e-4 and 5.0e-4 (the pressure, by the plan and one shot)
 end

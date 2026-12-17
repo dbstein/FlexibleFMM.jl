@@ -1,36 +1,39 @@
 # The Yukawa harmonic method: the radial factors against SpecialFunctions, the
-# generating identity, the operators by projection on all 316 offsets (charges and
-# dipoles, two values of κw), M2M, L2L, convergence in p, allocation-free bodies, and
-# the FMM end to end (potential, gradient, dipoles, low rank, dual positions).
+# generating identity, the operators by projection on all 316 offsets, convergence in
+# p and the Laplace limit, the derivatives of the local expansion, and the FMM end to
+# end (R14: p = 8; charges, and charges with dipoles; potential and gradient; a dual
+# target at a leaf center). The operators at κw = 5, p = 18 and dual positions are in
+# extended/3d_harmonics_scans.jl and extended/3d_harmonics_dual_float32.jl.
 using FlexibleFMM: SphericalHarmonics, _yukawa_u!, _yukawa_v!, _radial_weights, _sphere_quadrature, level_operators, order,
     LowRankM2L, PermutedM2L, l2t, nlevels
 using SpecialFunctions: besseli, besselk
 
-rng = MersenneTwister(52)
-dipoles3y(rng, K, n) = [Dipole(randn(rng, P3)) for _ in 1:n]
-mixed3y(rng, K, n) = [(randn(rng), Dipole(randn(rng, P3))) for _ in 1:n]
+rng = Xoshiro(52)
+charge_dipoles_y(rng, K, n) = [(randn(rng), Dipole(randn(rng, P3))) for _ in 1:n]
 
 @testset "radial factors" begin
     dfact(n) = prod(1:2:2n-1; init=1.0)                      # (2n−1)!!, 1 for n ≤ 0
+    e = 0.0
     for z in (1e-6, 0.03, 0.7, 2.5, 9.0, 40.0)
         u = zeros(21); v = zeros(21)
         _yukawa_u!(u, z^2, 20); _yukawa_v!(v, z, 20)
         for n in 0:20
             i_n = sqrt(π / (2z)) * besseli(n + 0.5, z)
             k_n = sqrt(π / (2z)) * besselk(n + 0.5, z)
-            @test u[n+1] ≈ dfact(n + 1) * i_n / z^n rtol = 1e-12
-            @test v[n+1] ≈ (2 / π) * z^(n + 1) * k_n / dfact(n) rtol = 1e-12
+            ui = dfact(n + 1) * i_n / z^n; vk = (2 / π) * z^(n + 1) * k_n / dfact(n)
+            e = max(e, abs(u[n+1] - ui) / ui, abs(v[n+1] - vk) / vk)
         end
     end
+    @test e < 3.1e-13                                                      # measured 3.1e-14
     # the per-point immutable weights are the vector recurrence, bitwise, in both branches,
     # through a dual and in Float32; zero above nmax
-    for z2 in (1e-12, 0.03^2, 0.7^2, 2.5^2, 9.0^2, 40.0^2), nmax in (0, 5, 20, 63)
+    @test all(Iterators.product((1e-12, 0.03^2, 0.7^2, 2.5^2, 9.0^2, 40.0^2), (0, 5, 20, 63))) do (z2, nmax)
         u = zeros(nmax + 1); _yukawa_u!(u, z2, nmax)
         w = _radial_weights(z2, nmax)
-        @test w[1:nmax+1] == u && all(iszero, w[nmax+2:end])
+        w[1:nmax+1] == u && all(iszero, w[nmax+2:end])
     end
     @test_throws ArgumentError _radial_weights(1.0, 64)
-    z2d = ForwardDiff.Dual(0.7^2, 1.0)
+    z2d = tdual(0.7^2, 1.0)
     ud = zeros(typeof(z2d), 21); _yukawa_u!(ud, z2d, 20)
     @test _radial_weights(z2d, 20)[1:21] == ud
     uf = zeros(Float32, 21); _yukawa_u!(uf, 0.49f0, 20)
@@ -53,112 +56,81 @@ mixed3y(rng, K, n) = [(randn(rng), Dipole(randn(rng, P3))) for _ in 1:n]
             s += (br[n*n+2m] * bi[n*n+2m] - br[n*n+2m+1] * bi[n*n+2m+1]) / 2
         end
     end
-    @test s ≈ exp(-κ * norm(x - y)) / norm(x - y) rtol = 1e-12
+    e = abs(s - exp(-κ * norm(x - y)) / norm(x - y)) / (exp(-κ * norm(x - y)) / norm(x - y))
+    @test e < 7.5e-15                                                      # measured 7.5e-16
     pts, wts = _sphere_quadrature(8)
     @test sum(wts) ≈ 4π && all(abs(norm(x) - 1) < 1e-14 for x in pts)
     @test_throws ArgumentError SphericalHarmonics(Yukawa3D(1.0); p=61)
 end
 
-# At κw = 5 the series converge slowly relative to their own far field (the
-# polynomial factors of k_n for κ̂r ≳ p), which is exponentially small against the
-# near field, so the relative tolerances are looser there.
-@testset "operators on all 316 offsets, κw = $(round(κ * w, digits=2))" for (κ, w, tc, td, tm) in ((3.0, 0.37, 1e-5, 2e-4, 1e-7), (10.0, 0.5, 2e-3, 2e-3, 1e-6))
+@testset "operators on all 316 offsets, κw = 1.11, p = 16" begin
+    κ, w = 3.0, 0.37
     K = Yukawa3D(κ)
     m = SphericalHarmonics(K; p=16)
     @test order(m) == 16 && m isa SphericalHarmonics{<:Yukawa3D}
-    ops = level_operators(m, w)
+    ops = ops_at(m, w)
     @test ops.extra.κ̂ ≈ κ * w && length(ops.extra.reps) == 34 && ops.M2L[1] isa PermutedM2L
-    e = check_m2l_all_offsets(rng, m, w, tc)
-    ed = check_m2l_all_offsets(rng, m, w, td; density=dipoles3y)
-    @info "Yukawa harmonics p = 16, κw = $(κ * w): worst offset error charges $(round(e, sigdigits=2)), dipoles $(round(ed, sigdigits=2))"
-    check_m2m(rng, m, w, tm)
-    check_m2m(rng, m, w, 10tm; density=dipoles3y)
-    check_l2l(rng, m, w, tc)
-    check_l2l(rng, m, w, td; density=mixed3y)
+    check_m2l_all_offsets(rng, m, w, 7.8e-5)                               # measured 7.8e-6
+    check_m2l_all_offsets(rng, m, w, 6.4e-4; density=charge_dipoles_y)        # measured 6.4e-5
+    check_m2m(rng, m, w, 6e-8; density=charge_dipoles_y)                   # measured 6.0e-9
+    check_l2l(rng, m, w, 5.3e-8; density=charge_dipoles_y)                 # measured 5.3e-9
     check_allocation_free(rng, m, w; m2l=false)
 end
 
 @testset "convergence in p and the Laplace limit" begin
     K = Yukawa3D(2.0)
-    e = [maximum(m2l_errors(MersenneTwister(3), SphericalHarmonics(K; p=p), 0.5)) for p in (6, 10, 14, 18)]
-    @info "Yukawa harmonics worst offset error vs p: " * join(["p = $p: $(round(x, sigdigits=2))" for (p, x) in zip((6, 10, 14, 18), e)], ", ")
-    @test e[1] > 5e[2] > 5e[3] > 5e[4] && e[4] < 1e-4
+    e = [maximum(m2l_errors(Xoshiro(3), SphericalHarmonics(K; p=p), 0.5)) for p in (6, 10, 14)]
+    @test e[1] > 5e[2] > 5e[3] && e[3] < 1.7e-4                            # measured 1.6e-2, 5.2e-4, 1.7e-5
     # a tiny κ reproduces the Laplace operators (the kernels themselves differ by κr ≈ 5e-11·|o|)
     oy = level_operators(SphericalHarmonics(Yukawa3D(1e-10); p=8), 0.5)
     ol = level_operators(SphericalHarmonics(Laplace3D(); p=8), 0.5)
-    @test maximum(abs, oy.M2M .- ol.M2M) < 1e-9 * maximum(abs, ol.M2M)
-    @test maximum(abs, oy.L2L .- ol.L2L) < 1e-9 * maximum(abs, ol.L2L)
-    @test all(maximum(abs, oy.extra.reps[c].A .- ol.extra.reps[c].A) < 1e-9 * maximum(abs, ol.extra.reps[c].A) for c in 1:34)
+    e = max(maximum(abs, oy.M2M .- ol.M2M) / maximum(abs, ol.M2M), maximum(abs, oy.L2L .- ol.L2L) / maximum(abs, ol.L2L),
+            maximum(maximum(abs, oy.extra.reps[c].A .- ol.extra.reps[c].A) / maximum(abs, ol.extra.reps[c].A) for c in 1:34))
+    @test e < 2.6e-9                                                       # measured 2.6e-10
     # low rank
     ml = SphericalHarmonics(K; p=12, tol=1e-8)
     @test level_operators(ml, 0.5).M2L[1] isa PermutedM2L{LowRankM2L{Float64}}
 end
 
-@testset "FMM end to end: $(name)" for (name, gen) in ((:uniform, uniform_points3), (:helix, helix_points), (:mixed, mixed_points3))
+@testset "FMM end to end (R14)" begin
     K = Yukawa3D(4.0)
-    N = 5000
-    pts = gen(rng, N)
-    τ = randn(rng, N)
-    targets = uniform_points3(rng, 400)
-    m = SphericalHarmonics(K; p=16)
-    f = FMM(m, pts; ppl=40, bbox=(P3(0, 0, 0), 1.0))
-    st = build_expansions(f, pts, τ)
-    @test mrd(evaluate_at_sources(f, st), direct_self(K, pts, τ)) < 1e-5
-    @test mrd(evaluate(f, st, targets), direct(K, pts, τ, targets)) < 1e-5
-    @test mrd(evaluate(f, st, targets; output=Gradient()), direct(K, pts, τ, targets; output=Gradient())) < 1e-4
-    if name == :uniform
-        τd = mixed3y(rng, K, N)
-        std = build_expansions(f, pts, τd)
-        @test mrd(evaluate(f, std, targets), direct(K, pts, τd, targets)) < 1e-4
-        @test mrd(evaluate(f, std, targets; output=Gradient()), direct(K, pts, τd, targets; output=Gradient())) < 1e-3
-        fl = FMM(SphericalHarmonics(K; p=16, tol=1e-7), pts; ppl=40, bbox=(P3(0, 0, 0), 1.0))
-        stl = build_expansions(fl, pts, τ)
-        @test mrd(evaluate(fl, stl, targets), evaluate(f, st, targets)) < 1e-6
-        @test length(f.cache) == nlevels(f)                       # one operator set per width
-        @test_throws ArgumentError DevicePlan(f)
-    end
-end
-
-@testset "dual positions" begin
-    K = Yukawa3D(3.0)
-    D1 = ForwardDiff.Dual{:dy,Float64,1}
-    dual3(p, v) = SVector(D1(p[1], ForwardDiff.Partials((v[1],))), D1(p[2], ForwardDiff.Partials((v[2],))),
-                          D1(p[3], ForwardDiff.Partials((v[3],))))
-    N = 2000
-    pts = helix_points(rng, N)
-    sd = [dual3(p, randn(rng, P3)) for p in pts]
-    τ = [(randn(rng), Dipole(randn(rng, P3))) for _ in 1:N]
-    targets = uniform_points3(rng, 300)
-    f = FMM(SphericalHarmonics(K; p=16), pts; ppl=30, bbox=(P3(0, 0, 0), 1.0))
-    st = build_expansions(f, sd, τ)
-    u = evaluate(f, st, targets)
-    uref = direct(K, sd, τ, targets)
-    vals(u) = [ForwardDiff.value.(x) for x in u]
-    parts(u) = [ForwardDiff.partials.(x, 1) for x in u]
-    @test mrd(vals(u), vals(uref)) < 1e-4
-    @test mrd(parts(u), parts(uref)) < 1e-3
-end
-
-@testset "review: derivatives at box centres" begin
-    K = Yukawa3D(3.0)
     m = SphericalHarmonics(K; p=8)
-    ops = level_operators(m, 0.5)
-    L = randn(rng, 81)
-    # the potential and gradient are differentiable at the centre (no |x̂| in the way)
-    g0 = ForwardDiff.gradient(x -> l2t(m, ops, L, x), P3(0, 0, 0))
-    @test all(isfinite, g0) && g0 ≈ l2t(m, ops, L, P3(0, 0, 0), Gradient())
-    H0 = ForwardDiff.jacobian(x -> l2t(m, ops, L, x, Gradient()), P3(0, 0, 0))
-    @test all(isfinite, H0)
-    # through the public API: a target at a leaf centre with dual coordinates
     N = 1500
-    pts = uniform_points3(rng, N); τ = randn(rng, N)
+    pts = mixed_points3(rng, N)
+    idx = 1:(N ÷ 200):N
+    tg = uniform_points3(rng, 200)
     f = FMM(m, pts; ppl=40, bbox=(P3(0, 0, 0), 1.0))
+    @test nlevels(f) >= 5 && any(f.tree.ghost)
+    @test length(f.cache) == nlevels(f)                       # one operator set per width
+    τ = randn(rng, N)
     st = build_expansions(f, pts, τ)
+    es = mrd(evaluate_at_sources(f, st)[idx], direct_self_at(K, pts, τ, idx))
+    et = mrd(evaluate(f, st, tg), direct(K, pts, τ, tg))
+    eg = mrd(evaluate(f, st, tg; output=Gradient()), direct(K, pts, τ, tg; output=Gradient()))
+    τd = charge_dipoles_y(rng, K, N)
+    std = build_expansions(f, pts, τd)
+    esd = mrd(evaluate_at_sources(f, std)[idx], direct_self_at(K, pts, τd, idx))
+    etd = mrd(evaluate(f, std, tg), direct(K, pts, τd, tg))
+    egd = mrd(evaluate(f, std, tg; output=Gradient()), direct(K, pts, τd, tg; output=Gradient()))
+    @test es < 5.2e-5 && et < 2.2e-4 && eg < 1.1e-4                        # measured 5.2e-6, 2.2e-5, 1.1e-5
+    @test esd < 6.3e-4 && etd < 6.1e-5 && egd < 1e-5                       # measured 6.3e-5, 6.1e-6, 1.0e-6
+    @test_throws ArgumentError DevicePlan(f)
+    # the derivatives of a leaf's local expansion: the gradient output against automatic
+    # differentiation of the potential, at the center (no |x̂| in the way) and away from it
     i = findfirst(f.tree.leaf)
     c = FlexibleFMM.center(f.tree, i)
-    D1 = ForwardDiff.Dual{:dc,Float64,1}
-    cd = SVector(D1(c[1], ForwardDiff.Partials((1.0,))), D1(c[2], ForwardDiff.Partials((0.0,))), D1(c[3], ForwardDiff.Partials((0.0,))))
-    u = evaluate(f, st, [cd])
+    ops = f.ops[f.tree.level[i]]
+    L = randn(rng, 81)
+    e = 0.0
+    for x in (P3(0, 0, 0), P3(0.3, -0.2, 0.25) * FlexibleFMM.width(f.tree, f.tree.level[i]))
+        g = ForwardDiff.gradient(y -> l2t(m, ops, L, y), x)
+        @test all(isfinite, g) && all(isfinite, ForwardDiff.jacobian(y -> l2t(m, ops, L, y, Gradient()), x))
+        e = max(e, norm(g - l2t(m, ops, L, x, Gradient())) / norm(g))
+    end
+    # through the public API: a target at a leaf center with dual coordinates
+    u = evaluate(f, st, [tdual.(c, P3(1, 0, 0))])
     @test isfinite(ForwardDiff.value(u[1])) && isfinite(ForwardDiff.partials(u[1], 1))
-    @test ForwardDiff.partials(u[1], 1) ≈ evaluate(f, st, [c]; output=Gradient())[1][1] rtol = 1e-8
+    gc = evaluate(f, st, [c]; output=Gradient())[1][1]
+    e = max(e, abs(ForwardDiff.partials(u[1], 1) - gc) / abs(gc))
+    @test e < 2.4e-15                                                      # measured 2.4e-16
 end

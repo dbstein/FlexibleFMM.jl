@@ -1,18 +1,23 @@
-# Determinism of the threaded passes and allocation-free hot bodies.
-using FlexibleFMM: evaluate_target, locate, nnodes, s2m!, l2t, apply!, expansion_length,
+# Determinism of the threaded passes and allocation-free hot bodies; the bookkeeping of the BLAS holds
+# (`@_threads blas`). The threaded results are compared bitwise with the serial bodies: with one thread they are
+# the serial bodies, so this file checks the threads only when run with several, as the clean run does (all cores).
+using FlexibleFMM: evaluate_target, locate, nnodes, nlevels, s2m!, l2t, apply!, expansion_length,
     operator_eltype, center, bucket_by_node, _evaluate_runs!, _evaluate_targets4,
     @_threads, @_blas_scope, _blas_threads, _blas_hold, _blas_release, _blas_cell
 
 rng = MersenneTwister(10)
 
 @testset "threaded results are bitwise reproducible and equal the serial bodies" begin
-    N = 5000
+    N = 1500
     τ = randn(rng, N)
-    # the 3D Laplace potential takes a leaf's targets four at a time in a vectorised loop
-    for (m, pts, targets, o) in ((KernelIndependent(Laplace2D(); nequiv=40), mixed_points(rng, N), uniform_points(rng, 3000), P2(0, 0)),
-                                 (BlackBox(Helmholtz2D(3.0); p=10), mixed_points(rng, N), uniform_points(rng, 3000), P2(0, 0)),
-                                 (CubeKernelIndependent{3}(Laplace3D(); p=4), mixed_points3(rng, N), uniform_points3(rng, 3000), P3(0, 0, 0)))
+    # 2D real potentials go four targets at a time, complex ones (the black box's Helmholtz,
+    # at the suite's 2D order) one at a time; the 3D Laplace potential takes a leaf's
+    # targets four at a time in a vectorised loop
+    for (m, pts, targets, o) in ((KernelIndependent(Laplace2D(); nequiv=40), mixed_points(rng, N), uniform_points(rng, 600), P2(0, 0)),
+                                 (BlackBox(Helmholtz2D(3.0); p=14), mixed_points(rng, N), uniform_points(rng, 600), P2(0, 0)),
+                                 (CubeKernelIndependent{3}(Laplace3D(); p=4), mixed_points3(rng, N), uniform_points3(rng, 600), P3(0, 0, 0)))
         f = FMM(m, pts; ppl=30, bbox=(o, 1.0))
+        @test nlevels(f) >= 4
         st = build_expansions(f, pts, τ)
         st2 = build_expansions(f, pts, τ)
         @test st.multipoles == st2.multipoles && st.locals == st2.locals
@@ -42,10 +47,10 @@ rng = MersenneTwister(10)
 end
 
 @testset "allocation-free per-target and per-leaf bodies" begin
-    N = 3000
+    N = 600
     pts = uniform_points(rng, N)
     τ = randn(rng, N)
-    for m in (KernelIndependent(Laplace2D(); nequiv=40), BlackBox(Laplace2D(); p=10),
+    for m in (KernelIndependent(Laplace2D(); nequiv=40), BlackBox(Laplace2D(); p=14),
               KernelIndependent(Helmholtz2D(3.0); nequiv=40))
         f = FMM(m, pts; ppl=30, bbox=(P2(0, 0), 1.0))
         st = build_expansions(f, pts, τ)

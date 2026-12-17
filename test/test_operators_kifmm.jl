@@ -1,31 +1,37 @@
 # Kernel-independent operators in isolation. The worst-case translation error is
 # about (r1/r2)^N = 0.547^N with N points per circle (1e-8 at N = 32, 2e-12 at
-# N = 48, rounding floor ~1e-14 near N = 64); the random-box tests below sit well
-# inside that, so the tolerances are loose.
+# N = 48, rounding floor ~1e-14 near N = 64); the checks below run at N = 60, near the
+# floor, with tolerances at about 10 times the errors measured there.
 using FlexibleFMM: KernelIndependent, level_operators, pinv_rtol, FactoredPinv, apply!,
     conditioning, OperatorCache, fit_box!, get_operators!, has_base_width
 
 rng = MersenneTwister(5)
 
-@testset "M2L on all 40 offsets: $(name)" for (name, K) in (
-        ("Laplace", Laplace2D()),
-        ("Laplace dipole test (non-symmetric)", LaplaceDipoleTest(0.7)),
-        ("Yukawa", Yukawa2D(3.0)),
-        ("Helmholtz", Helmholtz2D(4.0)))
-    check_m2l_all_offsets(rng, KernelIndependent(K; nequiv=60), 0.37, 1e-7)
+# real, non-symmetric and complex operators; kifmm.jl has no branch on Yukawa. Measured
+# here 1.0e-12, 3.2e-11, 1.9e-13 (up to 1.2e-12, 4.4e-11, 5.5e-13 over three other seeds).
+@testset "M2L on all 40 offsets: $(name)" for (name, K, tol) in (
+        ("Laplace", Laplace2D(), 1e-11),
+        ("Laplace dipole test (non-symmetric)", LaplaceDipoleTest(0.7), 4e-10),
+        ("Helmholtz", Helmholtz2D(4.0), 5e-12))
+    check_m2l_all_offsets(rng, KernelIndependent(K; nequiv=60), 0.37, tol)
 end
 
+# geometric down to the rounding floor: measured 3.0e-4, 5.0e-8, 2.2e-14, 8.2e-15 (over
+# four other seeds, ratios of 2300 to 23000 from 16 to 32, of 2.7e5 or more from 32 to 64,
+# and at most 9.4e-15 at 100)
 @testset "convergence in nequiv" begin
     e = [maximum(m2l_errors(rng, KernelIndependent(Laplace2D(); nequiv=n), 0.5)) for n in (16, 32, 64, 100)]
-    @test e[1] > 1e2 * e[2] > 1e2 * e[3] > 1e2 * e[4]
-    @test e[4] < 1e-11
+    @test e[1] > 1e3 * e[2] > 1e8 * e[3]
+    @test e[4] < 1e-13
 end
 
-@testset "M2M and L2L: $(name)" for (name, K) in (("Laplace", Laplace2D()),
-        ("non-symmetric", LaplaceDipoleTest(0.4)), ("Helmholtz", Helmholtz2D(3.0)))
+# rounding: measured (M2M, L2L) 7.0e-16, 1.6e-15; 7.8e-15, 3.7e-15; 1.5e-15, 3.5e-15 (up
+# to 3.1e-14, 6.9e-15, 4.8e-15 over three other seeds)
+@testset "M2M and L2L: $(name)" for (name, K, tol) in (("Laplace", Laplace2D(), 3e-13),
+        ("non-symmetric", LaplaceDipoleTest(0.4), 8e-14), ("Helmholtz", Helmholtz2D(3.0), 5e-14))
     m = KernelIndependent(K; nequiv=60)
-    check_m2m(rng, m, 0.61, 1e-7)
-    check_l2l(rng, m, 0.61, 1e-7)
+    check_m2m(rng, m, 0.61, tol)
+    check_l2l(rng, m, 0.61, tol)
 end
 
 @testset "pseudo-inverse and conditioning" begin
@@ -73,12 +79,13 @@ end
     o4, W4, e4 = fit_box!(c, 0.1 .* pts, (P2(0, 0), 0.25))
     @test W4 == 0.25 && e4 == -2
     @test_throws ArgumentError fit_box!(c, pts, (P2(0.5, 0.5), 1.0))
+    nbad = 0
     for _ in 1:20
         q = circle_points(rng, 30; center=P2(5rand(rng), 5rand(rng)), radius=0.3 + rand(rng))
         o5, W5, e5 = fit_box!(c, q, nothing)
-        @test all(all(o5 .<= x .<= o5 .+ W5) for x in q)
-        @test W5 == ldexp(c.W0, e5)
+        nbad += !(all(all(o5 .<= x .<= o5 .+ W5) for x in q) && W5 == ldexp(c.W0, e5))
     end
+    @test nbad == 0
     @test length(c) == 0
     a = get_operators!(c, 0); b = get_operators!(c, 0)
     @test a === b && length(c) == 1

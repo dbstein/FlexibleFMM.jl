@@ -1,18 +1,20 @@
-# Stokes: the kernel and its singularities (identities checked by automatic
-# differentiation), block assembly, both methods through the operator checks and
-# end to end, pressure and velocity-gradient outputs, dual positions, and the
-# JellySim-shaped plan API.
+# Stokes in 2D: the kernel and its singularities (identities checked by automatic
+# differentiation), block assembly, both methods through the operator checks, end to end
+# with every singularity and output each method takes (runs N: kernel independent, with the
+# flux source and the pinned pressure; O: black box, with its stokeslet, doublet and rotlet
+# moments), and the JellySim-shaped plan API on those density types (run P). The API with
+# duals and in Float32, and the slender-body pattern (dual positions through a KI
+# stokeslet+doublet FMM), are in test/extended/2d_stokes_api.jl; the square method's Stokes
+# run, with dual positions, is in test_cubeki.jl.
 using FlexibleFMM: ncomp, nlevels, locate, evaluate_target, expansion_length,
     multipole_length, local_length, partial_local_length, operator_eltype, conditioning,
     level_operators
 
-rng = MersenneTwister(15)
+rng = Xoshiro(15)
 const K2 = Stokeslet2D()
 
 randvec(rng, n) = [P2(randn(rng), randn(rng)) for _ in 1:n]
 randunit(rng, n) = [normalize(P2(randn(rng), randn(rng))) for _ in 1:n]
-dvals(u) = [ForwardDiff.value.(x) for x in u]
-dparts(u) = [ForwardDiff.partials.(x, 1) for x in u]
 
 # velocity u(t), pressure p(t) and the Stokes residual μ∇²u - ∇p, by ForwardDiff
 function stokes_residual(K, s, τ, t)
@@ -30,13 +32,16 @@ end
     @test K2(s, t) isa SMatrix{2,2,Float64}
     @test K2(s, t) ≈ transpose(K2(s, t))
     @test K2(s, t) ≈ K2(t, s)
+    ediv = eres = egrad = 0.0
     for τ in (f, Stresslet(f, ν), Doublet(g), Rotlet(0.7), (f, Stresslet(f, ν), Doublet(g), Rotlet(0.7)))
         div, res = stokes_residual(K2, s, τ, t)
-        @test abs(div) < 1e-10
-        @test norm(res) < 1e-9
-        # velocity gradient output = Jacobian of the field
-        @test target_field(K2, s, t, τ, Gradient()) ≈ ForwardDiff.jacobian(tt -> source_field(K2, s, tt, τ), t)
+        J = ForwardDiff.jacobian(tt -> source_field(K2, s, tt, τ), t)
+        ediv, eres = max(ediv, abs(div)), max(eres, norm(res))
+        egrad = max(egrad, norm(target_field(K2, s, t, τ, Gradient()) - J) / norm(J))   # the gradient output
     end
+    @test ediv < 1e-15                                # measured 5.6e-17
+    @test eres < 2e-14                                # measured 2.1e-15
+    @test egrad < 2e-15                               # measured 1.8e-16
     # the stokeslet pressure kernel
     @test target_field(K2, s, t, f, Pressure()) ≈ sum(pressure_kernel(K2, s, t) .* f)
     # the doublet is half the Laplacian of the Stokeslet and the rotlet an antisymmetric derivative
@@ -66,9 +71,7 @@ end
     srcs = uniform_points(rng, 5); tgts = uniform_points(rng, 3)
     A = kernel_matrix(K2, srcs, tgts)
     @test size(A) == (6, 10)
-    for i in 1:5, j in 1:3, a in 1:2, b in 1:2
-        @test A[(a - 1) * 3 + j, (b - 1) * 5 + i] == K2(srcs[i], tgts[j])[a, b]
-    end
+    @test all(A[(a - 1) * 3 + j, (b - 1) * 5 + i] == K2(srcs[i], tgts[j])[a, b] for i in 1:5, j in 1:3, a in 1:2, b in 1:2)
     f = randvec(rng, 5)
     u = direct(K2, srcs, f, tgts)
     @test eltype(u) == P2
@@ -113,146 +116,124 @@ rotlets(rng, K, n) = [Rotlet(randn(rng)) for _ in 1:n]
     end
 end
 
-@testset "end to end, $(mname)" for (mname, m) in (("KI nequiv=60", KernelIndependent(K2; nequiv=60)),
-                                                    ("BB p=14", BlackBox(K2; p=14)))
-    N = 5000
+# the operators of N and O, shared with run P's plans (the Stokes black box builds its
+# operators level by level, ~4 s for a tree; the plans fit their boxes to the cache's width)
+ki_stokes = KernelIndependent(K2; nequiv=60)
+ki_stokes_cache = OperatorCache(ki_stokes)
+bb_stokes = BlackBox(K2; p=14)
+bb_stokes_cache = OperatorCache(bb_stokes)
+
+# hot bodies allocation-free on a state: the evaluation at a target, for each output
+function noalloc_outputs(f, st, outputs)
+    x = P2(0.37, 0.61)
+    i = locate(f.tree, x)
+    na = 0
+    for out in outputs
+        evaluate_target(f, st, x, i, 0, out)
+        na += @allocated evaluate_target(f, st, x, i, 0, out)
+    end
+    return na
+end
+
+@testset "N: KI nequiv=60, (stokeslet, stresslet, doublet), velocity, gradient, pressure" begin
+    # stresslets carry a point source (the multipole's flux column); the pressure is right
+    # everywhere thanks to the pinned downward solve
+    N = 1500
     pts = mixed_points(rng, N)
-    tg = uniform_points(rng, 2000)
-    f = FMM(m, pts; ppl=40, bbox=(P2(0, 0), 1.0))
-    @test nlevels(f) >= 4
-    stk = randvec(rng, N); dub = randvec(rng, N); rot = [Rotlet(randn(rng)) for _ in 1:N]
-    for (name, τ) in (("stokeslets", stk), ("doublets", Doublet.(dub)), ("rotlets", rot),
-                      ("stokeslets+doublets", [(stk[i], Doublet(dub[i])) for i in 1:N]))
+    tg = uniform_points(rng, 200)
+    idx = spread_idx(N)
+    τ = [(randn(rng, P2), Stresslet(randn(rng, P2), normalize(randn(rng, P2))), Doublet(randn(rng, P2))) for _ in 1:N]
+    f = FMM(ki_stokes, pts; ppl=10, bbox=(P2(0, 0), 1.0), cache=ki_stokes_cache)
+    @test nlevels(f) >= 8
+    st = build_expansions(f, pts, τ)
+    @test eltype(st.multipoles) == Float64
+    err_t(out) = mrd(evaluate(f, st, tg; output=out), direct(K2, pts, τ, tg; output=out))
+    err_s(out) = mrd(evaluate_at_sources(f, st; output=out)[idx], direct_self_at(K2, pts, τ, idx; output=out))
+    @test max(err_t(Velocity()), err_s(Velocity())) < 4e-9      # measured 4.1e-10 (the doublets')
+    @test max(err_t(Gradient()), err_s(Gradient())) < 4e-9      # measured 3.4e-10
+    @test err_t(Pressure()) < 5e-8                              # measured 4.6e-9
+    # at the sources in the cluster, in leaves w = 2⁻¹² wide, a far-field velocity error δ
+    # makes a pressure error of about δ/w: the doublets' far field (their pressure is zero)
+    # gave a pressure of 23 where its velocity was off by 4e-3
+    @test err_s(Pressure()) < 4e-6                              # measured 4.1e-7
+    @test noalloc_outputs(f, st, (Velocity(), Gradient(), Pressure())) == 0
+end
+
+@testset "O: black box p=14, (stokeslet, doublet) and rotlets, velocity and gradient" begin
+    N = 1500
+    pts = mixed_points(rng, N)
+    tg = uniform_points(rng, 200)
+    idx = spread_idx(N)
+    f = FMM(bb_stokes, pts; ppl=10, bbox=(P2(0, 0), 1.0), cache=bb_stokes_cache)
+    @test nlevels(f) >= 8
+    # tolerances (velocity, gradient), measured (9.1e-9, 2.5e-9) and (1.2e-9, 1.4e-9): the
+    # doublets' moments are second derivatives of the interpolant, the rotlets' first
+    for (name, τ, tol) in (("(stokeslet, doublet)", [(randn(rng, P2), Doublet(randn(rng, P2))) for _ in 1:N], (1e-7, 3e-8)),
+                           ("rotlets", [Rotlet(randn(rng)) for _ in 1:N], (1.5e-8, 1.5e-8)))
         st = build_expansions(f, pts, τ)
         @test eltype(st.multipoles) == Float64
-        @test mrd(evaluate(f, st, tg), direct(K2, pts, τ, tg)) < 1e-5
-        @test mrd(evaluate_at_sources(f, st), direct_self(K2, pts, τ)) < 1e-5
-        @test mrd(evaluate(f, st, tg; output=Gradient()), direct(K2, pts, τ, tg; output=Gradient())) < 1e-4
+        err(out) = max(mrd(evaluate(f, st, tg; output=out), direct(K2, pts, τ, tg; output=out)),
+                       mrd(evaluate_at_sources(f, st; output=out)[idx], direct_self_at(K2, pts, τ, idx; output=out)))
+        @test err(Velocity()) < tol[1]
+        @test err(Gradient()) < tol[2]
+        @test noalloc_outputs(f, st, (Velocity(), Gradient())) == 0
     end
-    if m isa KernelIndependent
-        strs = [Stresslet(stk[i], normalize(dub[i])) for i in 1:N]
-        comb = [(stk[i], strs[i], Doublet(dub[i])) for i in 1:N]
-        for (name, τ) in (("stresslets", strs), ("all three", comb))
-            st = build_expansions(f, pts, τ)
-            @test mrd(evaluate(f, st, tg), direct(K2, pts, τ, tg)) < 1e-5
-            @test mrd(evaluate_at_sources(f, st), direct_self(K2, pts, τ)) < 1e-5
-            # pressure: correct everywhere thanks to the pinned downward solve
-            @test mrd(evaluate(f, st, tg; output=Pressure()), direct(K2, pts, τ, tg; output=Pressure())) < 1e-5
-            @test mrd(evaluate_at_sources(f, st; output=Pressure()), direct_self(K2, pts, τ; output=Pressure())) < 1e-5
-        end
-    else
-        @test_throws ArgumentError build_expansions(f, pts, [Stresslet(stk[i], dub[i]) for i in 1:N])
-        st = build_expansions(f, pts, stk)
-        @test_throws ArgumentError evaluate(f, st, tg; output=Pressure())
-    end
+    # the black box without its extensions (`stresslets`, `pressure`) takes no stresslets and gives no pressure
+    @test_throws ArgumentError build_expansions(f, pts, [Stresslet(randn(rng, P2), randn(rng, P2)) for _ in 1:N])
+    st = build_expansions(f, pts, [Rotlet(randn(rng)) for _ in 1:N])
+    @test_throws ArgumentError evaluate(f, st, tg; output=Pressure())
 end
 
-@testset "dual positions through a stokeslet+doublet FMM (the SBT pattern)" begin
-    DualS = ForwardDiff.Dual{:stk,Float64,1}
-    d(x, v) = DualS(x, ForwardDiff.Partials((v,)))
-    N = 3000
-    pts = circle_points(rng, N; radius=0.35)
-    V = randvec(rng, N)
-    stk = randvec(rng, N); dub = randvec(rng, N)
-    w = 0.5 .+ rand(rng, N)
-    tg = uniform_points(rng, 500)
-    m = KernelIndependent(K2; nequiv=60)
-    f = FMM(m, pts; ppl=30, bbox=(P2(0, 0), 1.0))
-    sd = [SVector(d(p[1], v[1]), d(p[2], v[2])) for (p, v) in zip(pts, V)]
-    τ = [(w[i] * stk[i], Doublet(w[i] * dub[i])) for i in 1:N]
-    st = build_expansions(f, sd, τ)
-    @test eltype(st.multipoles) == DualS
-    u = evaluate(f, st, tg)
-    uref = direct(K2, sd, τ, tg)
-    @test mrd(dvals(u), dvals(uref)) < 1e-6
-    @test mrd(dparts(u), dparts(uref)) < 1e-5
-    us = evaluate_at_sources(f, st)
-    usref = direct_self(K2, sd, τ)
-    @test mrd(dparts(us), dparts(usref)) < 1e-5
-end
-
-@testset "JellySim-shaped API" begin
-    N = 4000
+@testset "P: the JellySim-shaped API, :ki and :bb" begin
+    # on the density types of runs N (:ki, all three singularities) and O (:bb, stokeslets
+    # and doublets; its extensions, on by default, off): the weights, the source-and-target pass, the one-shot forms,
+    # the errors. The black box's extensions through the front end: test_3d.jl (R6)
+    N = 1500
     pts = mixed_points(rng, N)
-    tg = uniform_points(rng, 1500)
-    stk = randvec(rng, N); strs = randvec(rng, N); nu = randunit(rng, N); dub = randvec(rng, N)
+    tg = uniform_points(rng, 200)
+    stk, strs, nu, dub = randvec(rng, N), randvec(rng, N), randunit(rng, N), randvec(rng, N)
     w = rand(rng, N)
-    ref(τ, targets; output=Velocity()) = direct(K2, pts, τ, targets; output=output)
-    refself(τ) = direct_self(K2, pts, τ)
-    for method in (:ki, :bb)
-        plan_t = StokesFMMPlan(pts; targets=tg, method=method, nequiv=60, p=14, ppl=40)
-        plan_s = StokesFMMPlan(pts; method=method, nequiv=60, p=14, ppl=40)
+    all3 = (stokeslets=stk, stresslets=strs, stressvecs=nu, doublets=dub)
+    τw = [(w[i] * stk[i], Stresslet(w[i] * strs[i], nu[i]), Doublet(w[i] * dub[i])) for i in 1:N]
+    τ3 = [(stk[i], Stresslet(strs[i], nu[i]), Doublet(dub[i])) for i in 1:N]
+    τ2 = [(stk[i], Doublet(dub[i])) for i in 1:N]
+    ref3, ref3s = direct(K2, pts, τ3, tg), direct_self(K2, pts, τ3)
+    worst = 0.0
+    for (method, kw, τ, c) in ((:ki, all3, τ3, ki_stokes_cache), (:bb, (stokeslets=stk, doublets=dub), τ2, bb_stokes_cache))
+        ext = method === :bb ? (stresslets=false, pressure=false) : (;)
+        plan_t = StokesFMMPlan(pts; targets=tg, method=method, nequiv=60, p=14, ppl=20, cache=c, ext...)
+        plan_s = StokesFMMPlan(pts; method=method, nequiv=60, p=14, ppl=20, cache=c, ext...)
         @test plan_t.targets == tg && plan_s.targets === nothing
-        vt = Vector{P2}(undef, 1500); vs = Vector{P2}(undef, N)
-        # stokeslets with weights
-        τ = [(w[i] * stk[i],) for i in 1:N]
-        stokes_fmm_eval!(vt, plan_t; stokeslets=stk, weights=w)
-        @test mrd(vt, ref(τ, tg)) < 1e-5
-        stokes_fmm_eval!(vs, plan_s; stokeslets=stk, weights=w)
-        @test mrd(vs, refself(τ)) < 1e-5
-        # stokeslets + doublets, source and target in one pass
-        τ2 = [(stk[i], Doublet(dub[i])) for i in 1:N]
-        stokes_fmm_eval_src_trg!(vs, vt, plan_t; stokeslets=stk, doublets=dub)
-        @test mrd(vs, refself(τ2)) < 1e-5 && mrd(vt, ref(τ2, tg)) < 1e-5
-        # state reuse with a different density set allocates a new state silently
-        stokes_fmm_eval!(vt, plan_t; doublets=dub)
-        @test mrd(vt, ref(Doublet.(dub), tg)) < 1e-5
-        if method === :ki
-            τ3 = [(stk[i], Stresslet(strs[i], nu[i]), Doublet(dub[i])) for i in 1:N]
-            stokes_fmm_eval!(vt, plan_t; stokeslets=stk, stresslets=strs, stressvecs=nu, doublets=dub)
-            @test mrd(vt, ref(τ3, tg)) < 1e-5
-            pt = zeros(1500)
-            stokes_fmm_eval!(pt, plan_t; stokeslets=stk, stresslets=strs, stressvecs=nu, output=Pressure())
-            @test mrd(pt, ref([(stk[i], Stresslet(strs[i], nu[i])) for i in 1:N], tg; output=Pressure())) < 1e-5
-        end
+        @test plan_t.fmm.method isa (method === :ki ? KernelIndependent : BlackBox)
+        vt = Vector{P2}(undef, length(tg)); vs = Vector{P2}(undef, N)
+        # source and target in one pass
+        stokes_fmm_eval_src_trg!(vs, vt, plan_t; kw...)
+        worst = max(worst, mrd(vs, direct_self(K2, pts, τ)), mrd(vt, direct(K2, pts, τ, tg)))
+        # the self plan, its state reused
+        stokes_fmm_eval!(vs, plan_s; kw...)
+        st = plan_s.state
+        stokes_fmm_eval!(vs, plan_s; kw...)
+        @test plan_s.state === st
+        worst = max(worst, mrd(vs, direct_self(K2, pts, τ)))
         @test_throws ArgumentError stokes_fmm_eval!(vt, plan_t; stresslets=strs)
         @test_throws ArgumentError stokes_fmm_eval!(vt, plan_t)
         @test_throws DimensionMismatch stokes_fmm_eval!(vt, plan_t; stokeslets=stk[1:10])
-        @test_throws ArgumentError stokes_fmm_eval_src_trg!(vs, vt, plan_s; stokeslets=stk)
+        @test_throws ArgumentError stokes_fmm_eval_src_trg!(vs, vt, plan_s; kw...)
     end
-    # one-shot forms, matrix input, self by identity of the arrays
-    M = reduce(hcat, pts)
-    u1 = StokesFMMKernel(M; stokeslets=stk, nequiv=60, ppl=40)
-    @test mrd(u1, refself([(s,) for s in stk])) < 1e-5
-    u2 = StokesFMMKernel(pts; targets=pts, stokeslets=stk, doublets=dub, nequiv=60, ppl=40)
-    @test mrd(u2, refself([(stk[i], Doublet(dub[i])) for i in 1:N])) < 1e-5
-    u3 = StokesFMMKernel(pts; targets=tg, stokeslets=stk, nequiv=60, ppl=40)
-    @test mrd(u3, ref([(s,) for s in stk], tg)) < 1e-5
-    # dual positions and weights through the one-shot form
-    DualS = ForwardDiff.Dual{:api,Float64,1}
-    d(x, v) = DualS(x, ForwardDiff.Partials((v,)))
-    V = randvec(rng, N)
-    sd = [SVector(d(p[1], v[1]), d(p[2], v[2])) for (p, v) in zip(pts, V)]
-    wd = [d(w[i], randn(rng)) for i in 1:N]
-    ud = StokesFMMKernel(sd; targets=tg, stokeslets=stk, doublets=dub, weights=wd, nequiv=60, ppl=40)
-    τd = [(wd[i] * stk[i], Doublet(wd[i] * dub[i])) for i in 1:N]
-    udref = direct(K2, sd, τd, tg)
-    @test eltype(ud) == SVector{2,DualS}
-    @test mrd(dparts(ud), dparts(udref)) < 1e-5
-    # Float32 plan
-    ptsf = [SVector{2,Float32}(p) for p in pts]; stkf = [SVector{2,Float32}(s) for s in stk]
-    uf = StokesFMMKernel(ptsf; stokeslets=stkf, nequiv=40, ppl=40, precision=Float32)
-    @test eltype(uf) == SVector{2,Float32}
-    @test mrd(uf, refself([(s,) for s in stk])) < 1e-2      # single precision: ~5e-3 for Stokes
-end
-
-@testset "allocation-free Stokes bodies" begin
-    N = 2000
-    pts = uniform_points(rng, N)
-    stk = randvec(rng, N); dub = randvec(rng, N)
-    τ = [(stk[i], Doublet(dub[i])) for i in 1:N]
-    for m in (KernelIndependent(K2; nequiv=40), BlackBox(K2; p=10))
-        f = FMM(m, pts; ppl=30, bbox=(P2(0, 0), 1.0))
-        st = build_expansions(f, pts, τ)
-        x = P2(0.37, 0.61)
-        i = locate(f.tree, x)
-        for out in (Velocity(), Gradient())
-            evaluate_target(f, st, x, i, 0, out)
-            @test @allocated(evaluate_target(f, st, x, i, 0, out)) == 0
-        end
-        if m isa KernelIndependent
-            evaluate_target(f, st, x, i, 0, Pressure())
-            @test @allocated(evaluate_target(f, st, x, i, 0, Pressure())) == 0
-        end
-    end
+    @test worst < 1e-8                                # measured 1.1e-9
+    plan = StokesFMMPlan(pts; targets=tg, nequiv=60, ppl=20, cache=ki_stokes_cache)
+    vt = Vector{P2}(undef, length(tg))
+    # weights
+    stokes_fmm_eval!(vt, plan; weights=w, all3...)
+    @test mrd(vt, direct(K2, pts, τw, tg)) < 2e-11    # measured 1.6e-12
+    # pressure
+    pt = zeros(length(tg))
+    stokes_fmm_eval!(pt, plan; all3..., output=Pressure())
+    @test mrd(pt, direct(K2, pts, τ3, tg; output=Pressure())) < 5e-10   # measured 5.1e-11
+    # one-shot forms: matrix input, self by identity of the arrays, targets (the last
+    # without the cache: the plan's own operators and box)
+    u1 = StokesFMMKernel(reduce(hcat, pts); all3..., nequiv=60, ppl=20, cache=ki_stokes_cache)
+    u2 = StokesFMMKernel(pts; targets=pts, all3..., nequiv=60, ppl=20, cache=ki_stokes_cache)
+    u3 = StokesFMMKernel(pts; targets=tg, all3..., nequiv=60, ppl=20)
+    @test max(mrd(u1, ref3s), mrd(u2, ref3s), mrd(u3, ref3)) < 2.5e-11   # measured 2.2e-12
 end

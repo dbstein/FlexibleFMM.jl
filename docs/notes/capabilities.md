@@ -1,10 +1,11 @@
 # What is implemented: methods, kernels, devices, planning
 
-As of 2026-12-16 (`ka-cpu-perf`: the KernelAbstractions CPU path, the host's threaded
-loops, the host box code's products on Julia threads and the device box code's on the
-CPU backend, BLAS held through the device box code's application there and its near
-field by threads, on top of `boxcode-cuda`; the Genoa node's wisdom, and the fix of
-the wisdom's fit).
+As of 2026-12-16 (`threadteams`, which holds every development branch: the
+KernelAbstractions CPU path, the host's threaded loops, the host box code's products on
+Julia threads and the device box code's on the CPU backend, BLAS held through the device
+box code's application there and its near field by threads, on top of `boxcode-cuda`; the
+Genoa node's wisdom, and the fix of the wisdom's fit; the tests restructured into a main
+suite and extended files).
 Kept up to date as capabilities change.
 Where no test covered a combination, it was run once on an RTX A6000 on 2026-12-11
 and is marked "checked".
@@ -37,7 +38,12 @@ The package has two solvers on one tree and one set of translation passes:
   row. Both together cost up to 1.1 times a plain matvec on a GPU and 1.3–1.5 times on
   a CPU. They are on by default in `StokesFMMPlan(...; method=:bb)`, and `StokesFMMKernel`
   turns on what it needs. On a device they work with the compressed translations only
-  (`docs/bbfmm.md`).
+  (`docs/bbfmm.md`). With `pressure=true` alone, the rotlets' and doublets' pressure
+  (exactly 0) comes from the interpolated kernel's derivatives: accurate against their
+  velocity gradient (1e-5 at p = 6), not against the forces' pressure. On clustered
+  points at p = 4, against the forces' pressure, the doublets' came to 16 and the rotlets'
+  to 0.07. The source column (`stresslets=true`) took the doublets' to 0.011 and left the
+  rotlets' at 0.065 (`test/extended/3d_bb_stokes_extensions.jl`).
 - **Translations:** the square and cube methods translate by FFT on the host
   (`spectral_m2l.jl`). The black box compresses its translations (shared bases, a
   hundredth of the interpolation error) on the host and on devices; on a device,
@@ -229,9 +235,8 @@ The package has two solvers on one tree and one set of translation passes:
 - **Planning:** none for 2D box codes or the particle FMM.
 - **Metal** has not been rerun since the CUDA work (parent-pair translations, the
   Stokes planner): `docs/notes/boxcode_cuda_to_metal.md` lists what to check.
-- **Failing tests:** Yukawa 2D on the device (compile); two "POCLBackend" naming
-  checks in `test_plan.jl`; `test_fmm_laplace.jl:154`, a tolerance on the locals
-  too tight for OpenBLAS (the potentials agree to 1e-16; it passed in the last run on
-  the Genoa node). `test_boxcode.jl:882` (the host application's allocations from
-  level 3 to 4, which `Threads.@threads`' tasks took past its bound at 96 threads)
-  passes on ThreadTeams' pool, at 94 and 96 threads of the Genoa node.
+- **Failing tests:** none in the main suite (2032 passed at 96 threads of the Genoa
+  node, after the merge of `tests-restructure`). Yukawa 2D and Helmholtz 2D are not run
+  on the device: their kernels' `besselk` calls C, which POCL cannot compile. The
+  device M2L's low-rank workspace is marked `@test_broken` in
+  `test/extended/device_passes.jl`.

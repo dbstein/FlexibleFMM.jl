@@ -1,79 +1,56 @@
-# Complex-valued kernels end to end (Helmholtz) and complex densities with a real
-# kernel; Yukawa as the real-valued decaying kernel. Helmholtz is tested in the
-# low-frequency regime k·W ≤ 10: with expansions living on levels ≥ 3 (widths ≤ W/4)
-# this stays below the first check-map resonance at k·w ≈ 3.40.
-using FlexibleFMM: nlevels
+# End to end with a complex kernel, Helmholtz at k = 10 on the unit box: the kernel-
+# independent method (run C: charges and (charge, dipole) tuples, potential and gradient,
+# at the sources with the complex self term masked) and the black box (run D: its complex
+# compression, operators built per level). k·W = 10 is the low-frequency regime the
+# methods are built for: expansions live on levels ≥ 3 (widths ≤ W/4), below the first
+# check-map resonance at k·w ≈ 3.40 (kifmm.jl). The wavenumber scan is in
+# test/extended/2d_helmholtz_scan.jl. Not repeated here, since no method code branches on
+# them: Yukawa end to end (its KI pipeline is test_rings.jl's, checked against an
+# analytic solution; its BB operators are checked in test_operators_bbfmm.jl) and complex
+# densities with a real kernel on KI and BB (generic products; the square method, which
+# branches on them, keeps them in test_cubeki.jl).
+using FlexibleFMM: nlevels, operator_eltype
 
-rng = MersenneTwister(9)
+rng = Xoshiro(9)
 
-# Σ_{j≠i} K(s_j, s_i) τ_j for a subset of source indices
-function direct_self_subset(K, pts, τ, idx)
-    out = Vector{promote_type(FlexibleFMM.kernel_eltype(K, eltype(pts), eltype(pts)), eltype(τ))}(undef, length(idx))
-    Threads.@threads :dynamic for q in eachindex(idx)
-        i = idx[q]
-        acc = zero(eltype(out))
-        for j in eachindex(pts)
-            j == i && continue
-            acc += K(pts[j], pts[i]) * τ[j]
-        end
-        out[q] = acc
-    end
-    return out
-end
-
-@testset "$(kname), $(mname)" for (kname, K) in (("Helmholtz k=10", Helmholtz2D(10.0)),
-                                                ("Yukawa k=5", Yukawa2D(5.0))),
-                                   (mname, m) in (("KI nequiv=60", KernelIndependent(K; nequiv=60)),
-                                                  ("BB p=14", BlackBox(K; p=14)))
-    N = 5000
+@testset "C: KI nequiv=60, Helmholtz k=10, charges and (charge, dipole) tuples" begin
+    K = Helmholtz2D(10.0)
+    N = 1500
     pts = mixed_points(rng, N)
     τ = randn(rng, N)
-    targets = uniform_points(rng, 1500)
-    idx = rand(rng, 1:N, 1500)
-    f = FMM(m, pts; ppl=40, bbox=(P2(0, 0), 1.0))
+    tup = [(τ[i], Dipole(randn(rng, P2))) for i in 1:N]
+    tg = uniform_points(rng, 200)
+    idx = spread_idx(N)
+    m = KernelIndependent(K; nequiv=60)
+    f = FMM(m, pts; ppl=10, bbox=(P2(0, 0), 1.0))
+    @test nlevels(f) >= 8
     st = build_expansions(f, pts, τ)
-    @test eltype(st.multipoles) == FlexibleFMM.operator_eltype(m)
-    ut = evaluate(f, st, targets)
-    @test max_relative_diff(ut, direct(K, pts, τ, targets)) < 1e-7
-    us = evaluate_at_sources(f, st)
-    @test max_relative_diff(us[idx], direct_self_subset(K, pts, τ, idx)) < 1e-7
+    stt = build_expansions(f, pts, tup)
+    @test eltype(st.multipoles) == operator_eltype(m) == ComplexF64
+    ep = max(mrd(evaluate(f, st, tg), direct(K, pts, τ, tg)),
+             mrd(evaluate_at_sources(f, st)[idx], direct_self_at(K, pts, τ, idx)),
+             mrd(evaluate(f, stt, tg), direct(K, pts, tup, tg)),
+             mrd(evaluate_at_sources(f, stt)[idx], direct_self_at(K, pts, tup, idx)))
+    @test ep < 1e-11                                  # measured 7.5e-13
+    G = Gradient()
+    eg = max(mrd(evaluate(f, st, tg; output=G), direct(K, pts, τ, tg; output=G)),
+             mrd(evaluate_at_sources(f, stt; output=G)[idx], direct_self_at(K, pts, tup, idx; output=G)))
+    @test eg < 1.5e-11                                # measured 1.3e-12
 end
 
-@testset "complex densities with a real kernel" begin
-    K = Laplace2D()
-    N = 4000
-    pts = uniform_points(rng, N)
-    τ = randn(rng, ComplexF64, N)
-    targets = uniform_points(rng, 1000)
-    for m in (KernelIndependent(K; nequiv=60), BlackBox(K; p=14))
-        f = FMM(m, pts; ppl=40, bbox=(P2(0, 0), 1.0))
-        st = build_expansions(f, pts, τ)
-        @test eltype(st.multipoles) == ComplexF64
-        @test max_relative_diff(evaluate(f, st, targets), direct(K, pts, τ, targets)) < 1e-7
-        @test max_relative_diff(evaluate_at_sources(f, st), direct_self(K, pts, τ)) < 1e-7
-    end
-end
-
-@testset "Helmholtz wavenumber scan (reported, asserted only at k·W ≤ 10)" begin
-    N = 4000
-    pts = uniform_points(rng, N)
+@testset "D: black box p=14, Helmholtz k=10, charges" begin
+    K = Helmholtz2D(10.0)
+    N = 1500
+    pts = mixed_points(rng, N)
     τ = randn(rng, N)
-    targets = uniform_points(rng, 500)
-    rows = String[]
-    for k in (2.0, 5.0, 10.0, 15.0, 20.0, 30.0)
-        K = Helmholtz2D(k)
-        uex = direct(K, pts, τ, targets)
-        errs = Float64[]
-        for n in (60, 100)
-            f = FMM(KernelIndependent(K; nequiv=n), pts; ppl=40, bbox=(P2(0, 0), 1.0))
-            st = build_expansions(f, pts, τ)
-            push!(errs, max_relative_diff(evaluate(f, st, targets), uex))
-        end
-        push!(rows, "k·W = $(k): nequiv 60 → $(errs[1]), nequiv 100 → $(errs[2])")
-        if k <= 10
-            @test errs[1] < 1e-6
-            @test errs[2] < 1e-9
-        end
-    end
-    @info "Helmholtz KIFMM error vs wavenumber on the unit box\n" * join(rows, "\n")
+    tg = uniform_points(rng, 200)
+    idx = spread_idx(N)
+    m = BlackBox(K; p=14)
+    f = FMM(m, pts; ppl=10, bbox=(P2(0, 0), 1.0))
+    @test nlevels(f) >= 8
+    st = build_expansions(f, pts, τ)
+    @test eltype(st.multipoles) == operator_eltype(m) == ComplexF64
+    e = max(mrd(evaluate(f, st, tg), direct(K, pts, τ, tg)),
+            mrd(evaluate_at_sources(f, st)[idx], direct_self_at(K, pts, τ, idx)))
+    @test e < 1e-10                                   # measured 1.1e-11
 end

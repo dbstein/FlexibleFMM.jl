@@ -78,10 +78,8 @@ end
     V = chebyshev_vandermonde(x, p)
     V2 = kron(V, V)
     # V2[m, n] = T_{j}(x_a) T_{k}(y_b) with m ↔ (a,b), n ↔ (j,k), first index fastest
-    for (m, nd) in enumerate(nodes), n in 1:p^2
-        j, k = (n - 1) % p, (n - 1) ÷ p
-        @test V2[m, n] ≈ T_exact(j, nd[1]) * T_exact(k, nd[2]) atol = 1e-14
-    end
+    V2ex = [T_exact((n - 1) % p, nd[1]) * T_exact((n - 1) ÷ p, nd[2]) for nd in nodes, n in 1:p^2]
+    @test maximum(abs, V2 - V2ex) < 1e-14          # measured 7.8e-16
     c = randn(rng, p^2)
     for q in (2rand(rng, 3) .- 1, 2rand(rng, 3) .- 1)
         xq, yq = q[1], q[2]
