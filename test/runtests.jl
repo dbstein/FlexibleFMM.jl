@@ -18,7 +18,7 @@ get(ENV, "FLEXIBLEFMM_BLAS", "") == "accelerate" && (use_accelerate() || error("
 
 include("testutils.jl")
 
-@testset "FlexibleFMM" begin
+@testset verbose=true "FlexibleFMM" begin
     @testset "util" begin
         include("test_util.jl")
     end
